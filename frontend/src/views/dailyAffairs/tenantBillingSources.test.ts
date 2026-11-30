@@ -164,7 +164,8 @@ test('费用清单：选择租户后按分摊子项动态加载列与数据', ()
 })
 
 test('浮动栏双打印：打印清单（结算单）与打印目录（表格）', () => {
-  assert.match(tenant, />\s*打印清单\s*</, '必须有打印清单按钮')
+  // 第 80 轮：按钮 2 字化，文案为「打印」（生成器函数名不变）
+  assert.match(tenant, />\s*打印\s*</, '必须有打印按钮')
   assert.match(tenant, />\s*打印目录\s*</, '必须有打印目录按钮')
   assert.match(tenant, /handlePrintStatement/, '打印清单要独立实现')
   assert.match(tenant, /handlePrintCatalog/, '打印目录要独立实现')

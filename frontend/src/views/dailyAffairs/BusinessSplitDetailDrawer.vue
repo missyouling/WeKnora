@@ -60,7 +60,7 @@
                      抽屉里绝不能出现输入框或描边方框（线上「黑框」问题）。 -->
                 <span v-else-if="isStatusField(f)" class="bsd-status-text"
                   :class="statusTextClassOf(f.name, form.data[f.name])">
-                  {{ form.data[f.name] || '—' }}
+                  {{ form.data[f.name] || '' }}
                 </span>
                 <!-- 只读派生字段（年龄 / 工龄 / 系统状态）：disabled 展示，不参与手填 -->
                 <t-input v-else-if="f.readonly" :value="String(form.data[f.name] ?? '')" disabled />
@@ -292,13 +292,14 @@ const form = computed<any>(() => props.form || { data: {}, remarkParts: {}, item
 /** 只读展示值：数组拼顿号、数字按原值、空值显示 —（避免空白行看起来像丢数据）。 */
 function displayValueOf(f: any): string {
   const v = f?.remarkPart ? form.value?.remarkParts?.[f.remarkPart] : form.value?.data?.[f.name]
-  if (v === null || v === undefined || v === '') return '—'
-  if (Array.isArray(v)) return v.length ? v.join('、') : '—'
+  // 第 80 轮：空值渲染空白（铁律：严禁 `—` 占位）
+  if (v === null || v === undefined || v === '') return ''
+  if (Array.isArray(v)) return v.length ? v.join('、') : ''
   if (typeof v === 'object') return JSON.stringify(v)
   // 时间/日期字段统一格式化：不允许 ISO8601 原串（T + 微秒 + +08:00）出现在详情里。
   const label = String(f?.label || f?.name || '')
   if (f?.dataType === 'date' || /时间|日期/.test(label)) {
-    return formatCellDateTime(label, v) || '—'
+    return formatCellDateTime(label, v) || ''
   }
   return String(v)
 }

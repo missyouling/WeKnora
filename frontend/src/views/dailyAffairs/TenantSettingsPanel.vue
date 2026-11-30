@@ -66,7 +66,7 @@
               <div class="tenant-card">
                 <div class="tenant-card-head">
                   <span class="tenant-card-name">{{ t.name }}</span>
-                  <span class="tenant-card-no">{{ t.tenant_no || '—' }}</span>
+                  <span class="tenant-card-no">{{ t.tenant_no || '' }}</span>
                   <span class="tenant-card-actions">
                     <t-button variant="text" size="small" @click="openTenantForm(t)">
                       <template #icon><t-icon name="edit" size="15px" /></template>
@@ -82,8 +82,8 @@
                 </div>
                 <div class="tenant-card-grid">
                   <div class="tenant-card-item"><span class="k">分摊方式</span><span class="v">{{ t.allocation_mode || '按比例分摊' }}</span></div>
-                  <div class="tenant-card-item"><span class="k">联系人</span><span class="v">{{ t.contact || '—' }}</span></div>
-                  <div class="tenant-card-item"><span class="k">联系电话</span><span class="v">{{ t.phone || '—' }}</span></div>
+                  <div class="tenant-card-item"><span class="k">联系人</span><span class="v">{{ t.contact || '' }}</span></div>
+                  <div class="tenant-card-item"><span class="k">联系电话</span><span class="v">{{ t.phone || '' }}</span></div>
                 </div>
               </div>
               <!-- 编辑租户表单：展开在当前卡片下方 -->

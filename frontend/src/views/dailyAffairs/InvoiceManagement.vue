@@ -200,14 +200,14 @@
           <t-tooltip v-if="(row.items || []).length" :content="itemsTextOf(row)" placement="top">
             <div class="row-items">
               <div v-for="(it, i) in (row.items || []).slice(0, 1)" :key="i" class="row-items-line">
-                <span class="row-items-name">{{ it.name || '—' }}</span>
+                <span class="row-items-name">{{ it.name || '' }}</span>
                 <template v-if="it.qty !== undefined && it.qty !== null && it.qty !== ''"><span class="row-items-qty">×{{ it.qty }}</span></template>
                 <template v-if="it.price !== undefined && it.price !== null && it.price !== ''"><span class="row-items-price">{{ formatAmount(it.price) }}</span></template>
               </div>
               <div v-if="(row.items || []).length > 3" class="row-items-more">等 {{ (row.items || []).length - 3 }} 条</div>
             </div>
           </t-tooltip>
-          <span v-else class="row-muted">—</span>
+          <span v-else class="row-muted" />
         </template>
         <template #fileName="{ row }: any">
           <span class="row-text" :title="row.fileName">{{ row.fileName }}</span>
@@ -262,7 +262,7 @@
             {{ t }}
           </t-tag>
         </div>
-        <span v-else class="row-muted">—</span>
+        <span v-else class="row-muted" />
       </template>
       <!-- 税率：与主表单/明细表统一为百分比展示（输入 9 即 9%），加 % 单位提示避免割裂感。
            同样只做双向绑定、不在 @input 里过滤（原因见 BusinessSplitDetailDrawer 的
@@ -2171,7 +2171,7 @@ const itemsTextOf = (row: InvoiceRow): string =>
   (row.items || []).map((it: any) => {
     const q = it.qty !== undefined && it.qty !== null && it.qty !== '' ? ` ×${it.qty}` : ''
     const p = it.price !== undefined && it.price !== null && it.price !== '' ? ` ${formatAmount(it.price)}` : ''
-    return `${it.name || '—'}${q}${p}`
+    return `${it.name || ''}${q}${p}`
   }).join('\n')
 
 // 字段配置开启「项目明细」后，抽屉才渲染明细编辑面板

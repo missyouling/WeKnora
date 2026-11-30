@@ -112,11 +112,11 @@
           <div class="meter-table-row" :data-id="m.id" :class="{ editing: meterFormVisible && meterForm.id === m.id }" @click="toggleMeterEdit(m)">
             <span class="meter-drag-handle" title="拖动排序" @click.stop><t-icon name="move" size="14px" /></span>
             <span class="mtr-alias">{{ m.alias }}</span>
-            <span class="mtr-mono">{{ m.meter_no || '—' }}</span>
+            <span class="mtr-mono">{{ m.meter_no || '' }}</span>
             <span class="mtr-type" :title="meterTypeLabel(m.meter_type)">{{ meterKindLabel(m.meter_kind) }}</span>
             <span class="mtr-mono">{{ fmtNum(m.rate) }}</span>
             <span class="mtr-mono">{{ fmtUnitPrice(m.default_unit_price) }} 元/{{ unitLabel }}</span>
-            <span class="mtr-owner">{{ normalizeCompanyName(m.owner_unit, companyNames) || '—' }}</span>
+            <span class="mtr-owner">{{ normalizeCompanyName(m.owner_unit, companyNames) || '' }}</span>
             <span class="mtr-switch" @click.stop>
               <t-switch :model-value="!!m.enabled" size="small" @update:model-value="(v: any) => toggleEnabled(m, !!v)" />
             </span>

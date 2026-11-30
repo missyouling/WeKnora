@@ -81,7 +81,7 @@
               </template>
               <template #docType="{ row }: any">
                 <span v-if="row.doc_type" class="row-mono">{{ row.doc_type }}</span>
-                <span v-else class="row-muted">—</span>
+                <span v-else class="row-muted" />
               </template>
               <template #createdAt="{ row }: any">
                 <span class="row-mono">{{ fmtTime(row.created_at) }}</span>

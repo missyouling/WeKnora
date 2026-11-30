@@ -59,7 +59,8 @@ test('概览元信息：无气表的租户不得把 gas_fee 并进应收合计',
 
 // ---- ② 浮动工具栏 ----
 
-const BUTTON_ORDER = ['重新解析', '重新提取', '打印清单', '打印目录', '删除']
+// 第 80 轮：按钮文案 2 字化 —— 仅 打印清单→打印（打印目录本就是 4 字，保留）
+const BUTTON_ORDER = ['重新解析', '重新提取', '打印', '打印目录', '删除']
 
 function assertToolbar(src: string, label: string) {
   const start = src.indexOf('#batch-actions') >= 0 ? src.indexOf('#batch-actions') : src.indexOf('batch-bar-actions')

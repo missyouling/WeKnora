@@ -320,15 +320,15 @@ const MENUS: Record<string, MenuMeta> = {
   'maintain-archive': { label: '维保记录', scope: 'maintain', archive: true, upload: true, primaryText: '上传文件' },
   // 9 个手工录入类菜单：upload=false —— 不展示上传弹窗、历史记录卡与
   // 批量「重新解析/重新提取」（第 29 轮明确：纯手工录入，不做 OCR 提取）。
-  tire: { label: '轮胎管理', scope: 'tire', archive: false, upload: false, primaryText: '新增记录', singleCategory: '轮胎管理' },
-  inspection: { label: '年检管理', scope: 'inspection', archive: false, upload: false, primaryText: '新增记录', singleCategory: '年检管理' },
-  'fuel-charge': { label: '加油充电', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增记录', singleCategory: '加油充电' },
-  'road-toll': { label: '路桥费', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增记录', singleCategory: '路桥费' },
-  'repair-cost': { label: '维修保养费', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增记录', singleCategory: '维修保养费' },
-  'insurance-claim': { label: '保险理赔', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增记录', singleCategory: '保险理赔' },
-  violation: { label: '违章处理', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增记录', singleCategory: '违章处理' },
-  material: { label: '辅材记录', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增记录', singleCategory: '辅材记录' },
-  'car-request': { label: '请车记录', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增记录', singleCategory: '请车记录' },
+  tire: { label: '轮胎管理', scope: 'tire', archive: false, upload: false, primaryText: '新增', singleCategory: '轮胎管理' },
+  inspection: { label: '年检管理', scope: 'inspection', archive: false, upload: false, primaryText: '新增', singleCategory: '年检管理' },
+  'fuel-charge': { label: '加油充电', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '加油充电' },
+  'road-toll': { label: '路桥费', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '路桥费' },
+  'repair-cost': { label: '维修保养费', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '维修保养费' },
+  'insurance-claim': { label: '保险理赔', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '保险理赔' },
+  violation: { label: '违章处理', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '违章处理' },
+  material: { label: '辅材记录', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '辅材记录' },
+  'car-request': { label: '请车记录', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '请车记录' },
 }
 
 const meta = computed<MenuMeta>(() => MENUS[props.recordType] || MENUS.tire)

@@ -21,7 +21,7 @@
   <SettingDrawer :visible="visible" :title="title" width="680px" :min-width="680" destroy-on-close
     :confirm-loading="saving" @confirm="emit('save')" @cancel="emit('close')"
     class="meter-record-drawer" :storage-key="`weknora-utility-${category}-record-drawer-width`"
-    @update:visible="(v: boolean) => emit('update:visible', v)" @cancel="emit('close')">
+    @update:visible="(v: boolean) => emit('update:visible', v)">
     <!-- 「系统内已有数据」提示必须整行、且**在网格之外**：
          旧实现把它塞进「月份」「表计」两个 t-form-item 内部，双列 grid 里它只占 1 格，
          多出来的高度让后续所有表单项整体下移半行 → 左右两列从此错位（真机截图）。
@@ -32,9 +32,11 @@
     </div>
     <div class="mr-grid">
       <template v-for="f in fields" :key="f.key">
-        <!-- 分时电表：四段起止度整行块（替代「起度/止度」两个单项） -->
-        <div v-if="f.spec.kind === 'readings'" class="mr-field-wide">
-          <template v-if="isTimeMeter">
+        <!-- 分时电表：四段起止度整行块（替代「起度/止度」两个单项）。
+             普通表不要这个通栏容器 —— `.mr-field-wide` 会设 grid-column:1/-1，
+             把起度/止度强行挤成上下两行（第 80 轮真机踩坑）。 -->
+        <div v-if="f.spec.kind === 'readings' && isTimeMeter" class="mr-field-wide">
+          <template>
             <t-form-item v-for="p in timePeriods" :key="p.key" :label="p.label" label-width="96px">
               <div class="mr-period-pair">
                 <t-input :model-value="String(form[p.prevKey] ?? '')" type="number" placeholder="起度"
@@ -47,23 +49,26 @@
               </div>
             </t-form-item>
           </template>
-          <!-- 第 80 轮：普通表（非分时）的起度/止度改为**一行两列**，等宽对齐。
-               旧实现各占一整行，抽屉被拉成两屏，且输入框下方还挂一句红字文案 ——
-               需求要求只让组件边框变色（status=error），不再输出任何文字提示。
-               止度随起度一起渲染，所以 end_reading 这一项要跳过（见 fields 过滤）。 -->
-          <template v-else>
-            <t-form-item label="起度" label-width="96px">
-              <t-input :model-value="String(form.startReading ?? '')"
-                type="number" placeholder="起度" :status="readingInvalid ? 'error' : ''"
-                @update:model-value="(v: string) => (form.startReading = Number(v) || 0)" />
-            </t-form-item>
-            <t-form-item label="止度" label-width="96px">
-              <t-input :model-value="String(form.endReading ?? '')"
-                type="number" placeholder="止度" :status="readingInvalid ? 'error' : ''"
-                @update:model-value="(v: string) => (form.endReading = Number(v) || 0)" />
-            </t-form-item>
-          </template>
         </div>
+
+        <!-- 第 80 轮：普通表（非分时）的起度/止度改为**一行两列**，等宽对齐。
+             直接放在 .mr-grid 下（不加 mr-field-wide），两个 form-item 各占一列；
+             输入框下方不再挂红字文案，只让组件边框变色（status=error）。
+             止度随起度一起渲染，end_reading 已由 fields 过滤跳过。 -->
+        <template v-else-if="f.spec.kind === 'readings'">
+          <!-- 起度必须锚定第 1 列：否则它会顺着上一个字段落在第 2 列，
+               止度被挤到下一行（真机：起度 left=1349 / 止度 left=1020）。 -->
+          <t-form-item label="起度" label-width="96px" class="mr-start-reading">
+            <t-input :model-value="String(form.startReading ?? '')"
+              type="number" placeholder="起度" :status="readingInvalid ? 'error' : ''"
+              @update:model-value="(v: string) => (form.startReading = Number(v) || 0)" />
+          </t-form-item>
+          <t-form-item label="止度" label-width="96px">
+            <t-input :model-value="String(form.endReading ?? '')"
+              type="number" placeholder="止度" :status="readingInvalid ? 'error' : ''"
+              @update:model-value="(v: string) => (form.endReading = Number(v) || 0)" />
+          </t-form-item>
+        </template>
 
         <!-- 备注等长文本：整行 -->
         <div v-else-if="f.spec.fullWidth" class="mr-field-wide">
@@ -264,11 +269,15 @@ const fmtUnitPrice = (v: any) => {
 function readonlyText(key: string): string {
   if (key === 'rate') return `${fmtNum(props.formRate)}×`
   const v = meterArchiveValue(props.meter, key)
+  // 第 80 轮：只读空值一律渲染空白（铁律：严禁 `—` 占位）
   if (key === 'default_unit_price') {
     const s = fmtUnitPrice(v)
-    return s === '' ? '—' : `${s} 元`
+    return s === '' ? '' : `${s} 元`
   }
-  return v === '' || v == null ? '—' : String(v)
+  // 表计档案里的历史值可能本身就是「—」字符串（旧版占位符被当数据存了下来），
+  // 必须一并归一成空白，否则铁律「严禁渲染 —」在这里漏网。
+  const out = v === '' || v == null ? '' : String(v)
+  return out.trim() === '—' ? '' : out
 }
 
 </script>
@@ -286,6 +295,8 @@ function readonlyText(key: string): string {
   :deep(.t-date-picker), :deep(.t-select), :deep(.t-input), :deep(.t-textarea) { width: 100%; }
 }
 .mr-field-wide { grid-column: 1 / -1; }
+/* 起度锚定首列，止度紧随其后占第 2 列 —— 两者恒在同一行 */
+.mr-start-reading { grid-column: 1; }
 
 /* 「系统内已有数据」通栏提示：与表单网格完全解耦（不参与 grid 排版）。
    颜色取语义令牌，出现/消失都只改变自身高度，网格行高与列对齐不受影响。 */

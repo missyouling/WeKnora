@@ -24,7 +24,7 @@
         </div>
         <t-button theme="primary" variant="outline" size="small" :loading="downloading" @click="onDownloadClick">
           <template #icon><t-icon name="download" size="14px" /></template>
-          下载导入模板
+          下载模板
         </t-button>
       </div>
 
@@ -72,7 +72,7 @@
         <t-button variant="outline" size="small" @click="close">取消</t-button>
         <t-button theme="primary" size="small" :disabled="!files.length" :loading="importing"
           data-std-import-start @click="doImport">
-          开始导入
+          导入
         </t-button>
       </div>
     </div>

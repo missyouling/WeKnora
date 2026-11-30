@@ -153,11 +153,11 @@
             <t-button theme="default" variant="outline" size="small" :loading="exporting"
               data-hr-export @click="handleExportExcel">
               <template #icon><t-icon name="download" size="14px" /></template>
-              导出 Excel
+              导出
             </t-button>
             <t-button theme="default" variant="outline" size="small" :loading="printBusy" @click="handlePrint">
               <template #icon><t-icon name="print" size="14px" /></template>
-              打印清单
+              打印
             </t-button>
             <!-- 公积金：封存 / 启封（第 59 轮：按选中记录状态互斥显示 + 二次确认气泡） -->
             <template v-if="activeTab === 'hr-fund' && fundSubView === 'ledger'">
@@ -186,13 +186,13 @@
                 :disabled="!selectedRowKeys.length" data-hr-dorm-transfer
                 @click="openDormTransfer">
                 <template #icon><t-icon name="swap" size="14px" /></template>
-                办理调宿
+                调宿
               </t-button>
               <t-button theme="default" variant="outline" size="small"
                 :disabled="!selectedRowKeys.length" data-hr-dorm-checkout
                 @click="openDormCheckout">
                 <template #icon><t-icon name="logout" size="14px" /></template>
-                办理退宿
+                退宿
               </t-button>
               <!-- 第 64 轮：退宿可逆 —— 选中已退宿记录可一键恢复住宿 -->
               <t-popconfirm v-if="dormRestorableCount > 0" theme="warning"
@@ -201,7 +201,7 @@
                 placement="top" @confirm="handleRestoreStay">
                 <t-button theme="default" variant="outline" size="small" data-hr-dorm-restore @click.stop>
                   <template #icon><t-icon name="rollback" size="14px" /></template>
-                  恢复住宿
+                  恢复
                 </t-button>
               </t-popconfirm>
             </template>
@@ -235,7 +235,7 @@
               @confirm="handleBatchDelete">
               <t-button theme="danger" variant="outline" size="small" @click.stop>
                 <template #icon><t-icon name="delete" size="14px" /></template>
-                批量删除
+                删除
               </t-button>
             </t-popconfirm>
           </div>
@@ -742,7 +742,7 @@
           <t-button theme="default" variant="outline" size="small" :loading="exporting"
             data-hr-bill-export @click="exportBillExcel">
             <template #icon><t-icon name="download" size="14px" /></template>
-            导出 Excel
+            导出
           </t-button>
           <t-button theme="default" variant="outline" size="small" @click="printBillDetail">
             <template #icon><t-icon name="print" size="14px" /></template>
@@ -798,7 +798,7 @@
           <t-button theme="default" variant="outline" size="small" :loading="exporting"
             data-hr-dorm-bill-export @click="exportDormBill">
             <template #icon><t-icon name="download" size="14px" /></template>
-            导出 Excel
+            导出
           </t-button>
           <t-button theme="default" variant="outline" size="small" @click="printDormBill">
             <template #icon><t-icon name="print" size="14px" /></template>
@@ -835,7 +835,7 @@
           <t-button theme="default" variant="outline" size="small" :loading="exporting"
             data-hr-asset-alloc-export @click="exportAssetAlloc">
             <template #icon><t-icon name="download" size="14px" /></template>
-            导出 Excel
+            导出
           </t-button>
           <t-button theme="primary" size="small" data-hr-asset-alloc-close @click="assetAllocVisible = false">
             关闭
@@ -1148,15 +1148,12 @@ const initialCategory = computed(() => tabLabel.value)
 // 第 47 轮：抽屉标题用「员工详情 / 合同详情」，不再拼「花名册详情」，
 // 且 BusinessSplitDetailDrawer 已不再渲染 [P1] 页码徽标（人事模块无 PDF 分页）。
 const detailTitle = computed(() => {
-  const name = String(detailRow.value?.姓名 || detailRow.value?.name || '').trim()
   // 第 58 轮：社保正常 / 异常记录抽屉有独立标题（图 6 要求「社保记录详情 · XXX」）
   const socialRecord = activeTab.value === 'hr-social'
     && (socialSubView.value === 'normal' || socialSubView.value === 'abnormal')
   // 第 62 轮：宿舍五标签的抽屉标题必须精准匹配（严禁「新增员工 / 员工详情」）
   if (activeTab.value === 'hr-dorm') {
     const add = !detailRow.value
-    const d = editForm.value?.data || {}
-    const key = String(d['宿舍编号'] || d['房屋编号'] || d['员工姓名'] || d['资产名称'] || d['姓名'] || '').trim()
     const base = dormSubView.value === 'dorm' ? (add ? '新增宿舍' : '宿舍详情')
       : dormSubView.value === 'public' ? (add ? '新增公租房' : '公租房详情')
         : dormSubView.value === 'stay' ? (add ? '安排入住' : '住宿详情')
@@ -1808,9 +1805,9 @@ function isHeaderContext(row: any): boolean {
 }
 function colValue(row: any, colKey: string): string {
   const c = currentColumns.value.find((x) => x.colKey === colKey)
-  if (!c) return '—'
+  if (!c) return ''  // 第 80 轮：空值渲染空白，严禁 —
   if (isHeaderContext(row)) return c.title
-  return c.value?.(row) ?? '—'
+  return c.value?.(row) ?? ''
 }
 /** 公积金账户状态：正常=success / 封存=warning / 提取销户=default（灰）。 */
 /**

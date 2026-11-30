@@ -146,7 +146,7 @@
             <t-button theme="default" variant="outline" size="small" :loading="statementBusy"
               :disabled="!printableRows.length" @click="handlePrintStatement">
               <template #icon><t-icon name="file-pdf" size="14px" /></template>
-              打印清单
+              打印
             </t-button>
             <t-button theme="default" variant="outline" size="small" :loading="catalogBusy"
               :disabled="!printableRows.length" @click="handlePrintCatalog">

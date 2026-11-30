@@ -13,7 +13,7 @@
          与发票不一致的根源。 -->
     <BusinessFilterBar v-model="filterState" :fields="filterFields" search-placeholder="搜索全部字段"
       :columns="activeColDefs" :visible-keys="visibleKeys" :selected-count="selectedRowKeysArr.length"
-      settings-text="设置" hide-batch-bar :primary-action="{ text: '新增记录', icon: 'add' }"
+      settings-text="设置" hide-batch-bar :primary-action="{ text: '新增', icon: 'add' }"
       @columns-change="(v: string[]) => { visibleKeys = v; persistColumns() }"
       @reset-columns="resetColumns" @select-all-columns="selectAllColumns"
       @filter-change="load" @settings="openFieldSettings" @primary="openCreate"
@@ -69,7 +69,7 @@
           <span class="row-mono">{{ fmtNum(row.usage) }}</span>
         </template>
         <template #unit_price="{ row }: any">
-          <span class="row-mono" :class="{ 'row-dash': isTimeRow(row) }">{{ isTimeRow(row) ? '—' : fmtUnitPrice(row.unit_price) }}</span>
+          <span class="row-mono" :class="{ 'row-dash': isTimeRow(row) }">{{ isTimeRow(row) ? '' : fmtUnitPrice(row.unit_price) }}</span>
         </template>
         <template #garbage_fee="{ row }: any">
           <span class="row-mono">{{ fmtMoney(row.garbage_fee) }}</span>
@@ -81,10 +81,10 @@
           <span class="row-mono">{{ fmtMoney(row.sewage_fee) }}</span>
         </template>
         <template #subsidy="{ row }: any">
-          <span class="row-mono" :class="{ 'os-neg': Number(row.subsidy) < 0 }">{{ isTimeRow(row) ? '—' : fmtMoney(row.subsidy) }}</span>
+          <span class="row-mono" :class="{ 'os-neg': Number(row.subsidy) < 0 }">{{ isTimeRow(row) ? '' : fmtMoney(row.subsidy) }}</span>
         </template>
         <template #amount="{ row }: any">
-          <span class="row-mono" :class="{ 'row-dash': isTimeRow(row) }">{{ isTimeRow(row) ? '—' : fmtMoney(row.amount) }}</span>
+          <span class="row-mono" :class="{ 'row-dash': isTimeRow(row) }">{{ isTimeRow(row) ? '' : fmtMoney(row.amount) }}</span>
         </template>
         <template #reading_date="{ row }: any">
           <span class="row-mono">{{ row.reading_date || '' }}</span>
@@ -230,7 +230,7 @@ import MeterRecordDrawer from './MeterRecordDrawer.vue'
 import './styles/row-expand-toggle.css'
 import PrintPreviewDialog from './PrintPreviewDialog.vue'
 import type { FilterFieldSpec, FilterState } from './businessFilter'
-import { colWidthOf } from './columnWidth'
+import { colWidthOf, isNumericColumn } from './columnWidth'
 import { notifyEnergyDataChanged } from './energyCounters'
 import { filterRowsByKeyword } from './keywordFilter'
 import { collectUnits, unitMatches } from './unitLabel'
@@ -351,9 +351,33 @@ const tableColumns = computed(() => {
   const cols: any[] = [
     { colKey: 'row-select', type: 'multiple', width: 46 },
   ]
+  // 第 80 轮：必须把**真实行值**喂给列宽引擎，否则 width=0 的内容感知拿到空数组，
+  // 只能按表头算宽 —— `水表名称` 里的「公租房19-23-14」照样被截断，
+  // 短数字列也不会紧缩（真机：单价列 178px 虚胖）。
+  // 采样前 50 行足够覆盖最长文本，避免上万行时每列都全量遍历。
+  const SAMPLE = 50
   for (const c of visibleColDefs.value) {
-    // subs.width>0 精确固定（clamp 60~400 防误输入）；0/未配置自适应。
-    cols.push({ colKey: c.key, title: c.label, ellipsis: true, width: colWidthOf(c.width, c.label, []) })
+    const values = displayRows.value.slice(0, SAMPLE).map((r: any) => {
+      // `meter` 列的展示值是 meter_alias（模板插槽里读的就是它）
+      if (c.key === 'meter') return r?.meter_alias ?? ''
+      const v = r?.[c.key]
+      if (v == null) return ''
+      return typeof v === 'object' ? '' : String(v)
+    })
+    // 第 80 轮：`width>0` 用 width 严格固定；`width=0` 用 **minWidth** 而非 width。
+    // 原因：TDesign 的 table-layout:fixed 在「声明宽度之和 < 容器宽度」时会把富余
+    // 宽度按比例摊到**所有**列，导致配置 130 的列实测 164（页面越长越离谱）。
+    // 只让自适应列持 minWidth，富余宽度就全部落在它们身上，固定列才能严格等于配置值。
+    const autoW = colWidthOf(c.width, c.label, values)
+    // 三类列三种处理：
+    //   ① 显式配置 width>0 → width（严格固定，实测 = 配置值）
+    //   ② 自适应且纯数字    → width（算出来 64~88，即使被少数拉伸也不会虚胖）
+    //   ③ 自适应文本列      → minWidth（吸收全部富余宽度，长文本不被截断）
+    const pinned = Number(c.width) > 0 || isNumericColumn(values)
+    cols.push({
+      colKey: c.key, title: c.label, ellipsis: true,
+      ...(pinned ? { width: autoW } : { minWidth: autoW }),
+    })
   }
   return cols
 })

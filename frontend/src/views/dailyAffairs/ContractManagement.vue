@@ -245,7 +245,7 @@
           <t-tag v-for="t in rowTags(currentRow || {})" :key="t.id || t.name" size="small" variant="light-outline"
             class="row-tag">{{ t.name }}</t-tag>
         </div>
-        <span v-else class="row-muted">—</span>
+        <span v-else class="row-muted" />
       </template>
     </BusinessSplitDetailDrawer>
 

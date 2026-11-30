@@ -130,7 +130,11 @@ test('核算 / 费用清单 / 光伏 三张表的列定义都由 subs 派生', (
 test('表头宽度下传（改宽度要真的生效）', () => {
   // 宽度唯一权威源 = subs.width：>0 固定（clamp 60~400），0 才自适应。
   // 旧「总和 ≤1500 才生效」的预算守卫已删除——它会把用户填的宽度整体作废。
-  assert.match(meter, /width: colWidthOf\(c\.width/, '核算表必须按 subs.width 渲染')
+  // 第 80 轮：核算表列宽改为「固定列 width / 自适应用 minWidth」双轨 ——
+  // TDesign 的 table-layout:fixed 会把富余宽度摊到 minWidth 列上，
+  // 全用 width 会让配置 130 的列实测 164。两种写法都必须存在。
+  assert.match(meter, /colWidthOf\(c\.width/, '核算表必须按 subs.width 渲染')
+  assert.match(meter, /pinned \? \{ width: autoW \} : \{ minWidth: autoW \}/, '固定列用 width、自适应用 minWidth')
   assert.match(solar, /width: colWidthOf\(c\.width/, '光伏必须按 subs.width 渲染')
   assert.match(tenant, /width: Math\.min\(400, Math\.max\(cfg > 0 \? cfg : 0, minW\)\)/, '费用清单必须按 subs.width 渲染（带表头最小宽保底）')
   assert.doesNotMatch(tenant, /const budget = 1500/, '预算守卫必须删除')

@@ -116,7 +116,7 @@
                 <t-button theme="default" variant="outline" size="small" :loading="statementBusy"
                   :disabled="selectedRows.some(r => r.kind === 'pending')" @click="handlePrintStatement">
                   <template #icon><t-icon name="print" size="14px" /></template>
-                  打印清单
+                  打印
                 </t-button>
                 <t-button theme="default" variant="outline" size="small" :loading="catalogBusy"
                   :disabled="selectedRows.some(r => r.kind === 'pending')" @click="handlePrintCatalog">
@@ -223,7 +223,7 @@
                   <div class="solar-analysis">
                     <div class="solar-analysis-row">
                       <span class="solar-analysis-label">本期上网电量较上期</span>
-                      <span class="solar-analysis-value">{{ it.mom_change || '—' }}</span>
+                      <span class="solar-analysis-value">{{ it.mom_change || '' }}</span>
                     </div>
                     <div class="solar-analysis-row">
                       <span class="solar-analysis-label">年累计上网电量</span>
@@ -231,7 +231,7 @@
                     </div>
                     <div class="solar-analysis-row">
                       <span class="solar-analysis-label">税率</span>
-                      <span class="solar-analysis-value">{{ it.tax_rate || '—' }}</span>
+                      <span class="solar-analysis-value">{{ it.tax_rate || '' }}</span>
                     </div>
                     <div class="solar-analysis-row">
                       <span class="solar-analysis-label">税额</span>
@@ -239,7 +239,7 @@
                     </div>
                     <div class="solar-analysis-row">
                       <span class="solar-analysis-label">备注</span>
-                      <span class="solar-analysis-value solar-analysis-note" :title="it.remark">{{ it.remark || '—' }}</span>
+                      <span class="solar-analysis-value solar-analysis-note" :title="it.remark">{{ it.remark || '' }}</span>
                     </div>
                   </div>
                 </div>
@@ -259,7 +259,7 @@
                     </div>
                     <div class="os-row os-row--total">
                       <span>结算金额</span>
-                      <span class="os-qty">—</span>
+                      <span class="os-qty" />
                       <span class="os-amount">{{ fmtRate6(overviewTotal) }}</span>
                     </div>
                   </div>

@@ -122,6 +122,23 @@ export const NUMERIC_COL_MAX = 84
 const NUMERIC_VALUE_RE = /^-?[\d,]+(?:\.\d+)?%?$/
 
 /**
+ * 该列是否「纯数字列」（全部非空值都是数字/金额/百分比）。
+ *
+ * 页面用它决定表格列用 `width` 还是 `minWidth`：
+ * 纯数字列必须用 width —— TDesign 会把富余宽度摊到 minWidth 列上，
+ * 一旦单价列拿 minWidth，实测宽度就从 88 涨到 108，短数字列又虚胖了。
+ */
+export function isNumericColumn(values: ReadonlyArray<string | number | null | undefined>): boolean {
+  let has = false
+  for (const v of values) {
+    if (v === null || v === undefined || String(v).trim() === '') continue
+    has = true
+    if (!NUMERIC_VALUE_RE.test(String(v))) return false
+  }
+  return has
+}
+
+/**
  * 单个字符串的**渲染宽度估算**（不含 padding）。
  *
  * 中文/全角字符按 15px，ASCII 半角按 8px —— 与 `estimateColWidth` 同一口径，

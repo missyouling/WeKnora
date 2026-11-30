@@ -298,7 +298,8 @@ test('费用清单：保留的交互都还在（勾选 / 展开 / hover 浮窗 /
   assert.match(billing, /@select-change=/)
   assert.match(billing, /@expand-change=/)
   assert.match(billing, /data-tip/)
-  assert.match(billing, />\s*打印清单\s*</)
+  // 第 80 轮：按钮 2 字化 —— 打印清单→打印（打印目录保留 4 字）
+  assert.match(billing, />\s*打印\s*</)
   assert.match(billing, />\s*打印目录\s*</)
   assert.match(billing, />\s*删除\s*</)
 })

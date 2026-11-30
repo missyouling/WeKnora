@@ -76,7 +76,7 @@
                   <t-button theme="default" variant="outline" size="small" :loading="statementBusy"
                     :disabled="selectedRows.some(r => r.kind === 'pending')" @click="handlePrintStatement">
                     <template #icon><t-icon name="print" size="14px" /></template>
-                    打印清单
+                    打印
                   </t-button>
                   <t-button theme="default" variant="outline" size="small" :loading="catalogBusy"
                     :disabled="selectedRows.some(r => r.kind === 'pending')" @click="handlePrintCatalog">
@@ -263,7 +263,7 @@
                           </div>
                           <div class="os-row os-row--total">
                             <span>本期电费</span>
-                            <span class="os-qty">—</span>
+                            <span class="os-qty" />
                             <span class="os-amount" :class="{ 'os-neg': overviewTotal < 0 }">{{ fmtRate6(overviewTotal) }}</span>
                             <span class="os-amount" :class="{ 'os-neg': Number(billTotalText) < 0 }">{{ billTotalText }}</span>
                             <span class="os-state">
@@ -318,10 +318,10 @@
                             <span class="ea-c-label">{{ r.label }}</span>
                             <span class="ea-c-num">{{ fmtKwh(r.cur) }}</span>
                             <span class="ea-c-num">{{ r.curPct.toFixed(2) }}%</span>
-                            <span class="ea-c-num">{{ prevEnergy.exists ? fmtKwh(r.prev) : '—' }}</span>
-                            <span class="ea-c-num">{{ prevEnergy.exists ? r.prevPct.toFixed(2) + '%' : '—' }}</span>
+                            <span class="ea-c-num">{{ prevEnergy.exists ? fmtKwh(r.prev) : '' }}</span>
+                            <span class="ea-c-num">{{ prevEnergy.exists ? r.prevPct.toFixed(2) + '%' : '' }}</span>
                             <span class="ea-c-num" :class="{ 'ea-c-up': r.delta > 0, 'ea-c-down': r.delta < 0 }">
-                              {{ prevEnergy.exists ? (r.delta > 0 ? '+' : '') + r.delta + '%' : '—' }}
+                              {{ prevEnergy.exists ? (r.delta > 0 ? '+' : '') + r.delta + '%' : '' }}
                             </span>
                           </div>
                         </div>
