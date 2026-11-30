@@ -20,7 +20,8 @@
 <template>
   <!-- 第 69 轮：业务抽屉最小 680px（保证一行两列），可拖到 1400px（三列自适应） -->
   <SettingDrawer v-model:visible="innerVisible" :title="title" :width="drawerWidth" :storage-key="storageKey"
-    :min-width="minWidth" :max-width="maxWidth" hide-footer destroy-on-close class="bsd-drawer">
+    :min-width="minWidth" :max-width="maxWidth" destroy-on-close class="bsd-drawer"
+    @confirm="emit('save')" @cancel="close">
     <template #title>
       <slot name="title">
         <span class="detail-title-main">{{ title }}</span>
@@ -162,16 +163,21 @@
       </section>
     </div>
 
-    <div class="bsd-footer">
+    <!-- 第 80 轮：底栏从滚动体移入 SettingDrawer 的**固定 footer**（与「设置·能耗」
+         100% 同款：顶部细分隔线 / 右侧 白底描边 取消 + 唯一绿底 保存）。
+         左侧放删除与重新提取，右侧由 SettingDrawer 默认渲染 取消 / 保存。 -->
+    <template #footer-left>
       <slot name="footer-left" />
       <t-popconfirm v-if="showDelete && !readonly" content="确定删除该记录吗？该操作不可恢复" @confirm="emit('delete')">
         <t-button variant="outline" size="small" theme="danger">删除</t-button>
       </t-popconfirm>
       <t-button v-if="showReExtract && !readonly" variant="outline" size="small" @click="emit('re-extract')">重新提取</t-button>
+    </template>
+    <template #footer-right>
       <t-button variant="outline" size="small" @click="close">{{ readonly ? '关闭' : '取消' }}</t-button>
       <t-button v-if="!readonly" theme="primary" size="small" :loading="saving" :disabled="dirty === false"
         @click="emit('save')">保存</t-button>
-    </div>
+    </template>
   </SettingDrawer>
 </template>
 
@@ -703,12 +709,4 @@ function close() {
   }
 }
 
-.bsd-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--td-comp-margin-s);
-  padding: var(--td-comp-margin-m);
-  border-top: 1px solid var(--td-component-stroke);
-}
 </style>

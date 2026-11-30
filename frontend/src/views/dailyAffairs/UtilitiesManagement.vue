@@ -494,9 +494,10 @@
 
     <!-- 电量明细编辑抽屉（第 74 轮：统一走中台 SettingDrawer 底座，
          拖拽锚点与知识库文档详情抽屉 1:1，最小宽度 680px） -->
-    <SettingDrawer v-if="meterEditVisible" :visible="true" :title="'编辑电量 · ' + meterEditTitle"
-      width="680px" :min-width="680" hide-footer destroy-on-close
+    <SettingDrawer v-if="meterEditVisible" :visible="true" :title="'编辑电量'"
+      width="680px" :min-width="680" destroy-on-close
       storage-key="weknora-energy-meter-edit-width" class="energy-edit-drawer"
+      @confirm="saveEditForm" @cancel="meterEditVisible = false"
       @update:visible="(v: boolean) => (meterEditVisible = v)">
       <div class="edit-drawer-body">
         <div class="edit-field" v-for="f in meterEditFields" :key="f.key">
@@ -504,16 +505,16 @@
           <t-input :model-value="String(meterEditForm[f.key] ?? '')" type="number" size="small"
             @update:model-value="(v: string) => (meterEditForm[f.key] = Number(v) || 0)" />
         </div>
-        <div class="edit-drawer-footer">
-          <t-button theme="primary" size="small" @click="saveEditForm">保存</t-button>
-        </div>
       </div>
     </SettingDrawer>
 
     <!-- 明细列表通用编辑抽屉（居民电量/容需量/功率因素） -->
     <SettingDrawer v-if="detailEditVisible" :visible="true" :title="detailEditTitle"
-      width="680px" :min-width="680" hide-footer destroy-on-close
+      width="680px" :min-width="680" destroy-on-close
+      :confirm-loading="autoSaving"
       storage-key="weknora-energy-detail-edit-width" class="energy-edit-drawer"
+      @confirm="detailEditTarget === 'resident' ? saveResidentMeterEdit() : saveEditForm({ closeDetail: true })"
+      @cancel="detailEditVisible = false"
       @update:visible="(v: boolean) => (detailEditVisible = v)">
       <div class="edit-drawer-body">
         <div class="edit-field" v-for="f in detailEditFields" :key="f.key">
@@ -530,17 +531,14 @@
             :type="f.type === 'text' ? 'text' : 'number'" size="small"
             @update:model-value="(v: string) => (detailEditForm[f.key] = f.type === 'text' ? v : Number(v) || 0)" />
         </div>
-        <div class="edit-drawer-footer">
-          <t-button theme="primary" size="small" :loading="autoSaving"
-            @click="detailEditTarget === 'resident' ? saveResidentMeterEdit() : saveEditForm({ closeDetail: true })">保存</t-button>
-        </div>
       </div>
     </SettingDrawer>
 
     <!-- 费用行编辑抽屉 -->
-    <SettingDrawer v-if="feeItemEditVisible" :visible="true" :title="'编辑费用 · ' + feeItemEditName"
-      width="680px" :min-width="680" hide-footer destroy-on-close
+    <SettingDrawer v-if="feeItemEditVisible" :visible="true" :title="'编辑费用'"
+      width="680px" :min-width="680" destroy-on-close
       storage-key="weknora-energy-fee-edit-width" class="energy-edit-drawer"
+      @confirm="saveEditForm" @cancel="feeItemEditVisible = false"
       @update:visible="(v: boolean) => (feeItemEditVisible = v)">
       <div class="edit-drawer-body">
         <div class="edit-field">
@@ -574,16 +572,14 @@
           <label class="edit-label">说明</label>
           <div class="edit-note">{{ feeItemEditableFee ? '电费 = 电量 × 标准，自动计算' : '该费用项无法由电量×标准推导（返还/调整类），金额保留账单原值' }}</div>
         </div>
-        <div class="edit-drawer-footer">
-          <t-button theme="primary" size="small" @click="saveEditForm">保存</t-button>
-        </div>
       </div>
     </SettingDrawer>
 
     <!-- 静态字段编辑抽屉 -->
     <SettingDrawer v-if="staticEditVisible" :visible="true" :title="staticEditTitle"
-      width="680px" :min-width="680" hide-footer destroy-on-close
+      width="680px" :min-width="680" destroy-on-close
       storage-key="weknora-energy-static-edit-width" class="energy-edit-drawer"
+      @confirm="saveEditForm" @cancel="staticEditVisible = false"
       @update:visible="(v: boolean) => (staticEditVisible = v)">
       <div class="edit-drawer-body">
         <div class="field-grid">
@@ -597,9 +593,6 @@
             <t-input v-else :model-value="String(staticEditForm[f.key] ?? '')" type="number" size="small"
               @update:model-value="(v: string) => (staticEditForm[f.key] = Number(v) || 0)" />
           </div>
-        </div>
-        <div class="edit-drawer-footer">
-          <t-button theme="primary" size="small" @click="saveEditForm">保存</t-button>
         </div>
       </div>
     </SettingDrawer>
@@ -3402,13 +3395,6 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 /* 编辑抽屉 */
 .edit-drawer-body {
   padding: 8px 2px 24px;
-}
-
-.edit-drawer-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 10px;
-  border-top: 1px solid var(--td-component-stroke);
 }
 
 .edit-field {

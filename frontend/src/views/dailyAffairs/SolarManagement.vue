@@ -369,9 +369,10 @@
 
     <!-- 费用编辑抽屉（第 74 轮：统一走中台 SettingDrawer 底座，拖拽锚点与
          知识库文档详情抽屉 1:1，最小宽度 680px） -->
-    <SettingDrawer v-if="feeEditVisible" :visible="true" :title="'编辑费用 · ' + feeEditTitle"
-      width="680px" :min-width="680" hide-footer destroy-on-close
+    <SettingDrawer v-if="feeEditVisible" :visible="true" :title="'编辑费用'"
+      width="680px" :min-width="680" destroy-on-close
       storage-key="weknora-solar-fee-edit-width" class="energy-edit-drawer"
+      @confirm="saveFeeEdit" @cancel="feeEditVisible = false"
       @update:visible="(v: boolean) => (feeEditVisible = v)">
       <div class="edit-drawer-body">
         <div class="edit-field">
@@ -392,10 +393,6 @@
           <label class="edit-label">电费（元）</label>
           <t-input :model-value="String(feeEditForm.fee ?? '')" type="number" size="small"
             @update:model-value="(v: string) => { feeEditForm.fee = Number(v) || 0 }" />
-        </div>
-        <div class="edit-note">电费 = 计费数量 × 电价，自动计算；补助类（0 元）保留原值</div>
-        <div class="edit-drawer-footer">
-          <t-button theme="primary" size="small" @click="saveFeeEdit">保存</t-button>
         </div>
       </div>
     </SettingDrawer>
@@ -1788,12 +1785,6 @@ onBeforeUnmount(() => {
 /* 编辑抽屉 */
 .edit-drawer-body { display: flex; flex-direction: column; gap: 14px; }
 
-.edit-drawer-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 10px;
-  border-top: 1px solid var(--td-component-stroke);
-}
 .edit-field { display: flex; flex-direction: column; gap: 4px; }
 .edit-label { font-size: 12px; color: var(--td-text-color-secondary); }
 .edit-note { font-size: 12px; color: var(--td-text-color-secondary); line-height: 1.6; }
