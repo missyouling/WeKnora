@@ -236,6 +236,7 @@ import { filterRowsByKeyword } from './keywordFilter'
 import { collectUnits, unitMatches } from './unitLabel'
 import { sameCompany } from './companyScope'
 import { getOrgUnits } from './hrApi'
+import { METER_KIND_ALL_SENTINEL, isMeterKindAll, meterKindOf, sameMeterKind } from './meterKind'
 
 const props = defineProps<{
   category: 'water' | 'gas' | 'electricity'
@@ -530,7 +531,9 @@ const displayRows = ref<any[]>([])
 const loading = ref(true)
 // 列表滚动容器（表头列宽实测的观察对象）
 const listScrollRef = ref<HTMLElement>()
-const filters = ref<{ keyword?: string; month?: string; kind?: string; useUnit?: string }>({ keyword: '', month: undefined, kind: undefined, useUnit: undefined })
+const filters = ref<{ keyword?: string; month?: string; kind?: string; useUnit?: string }>({
+  keyword: '', month: undefined, kind: METER_KIND_ALL_SENTINEL, useUnit: undefined,
+})
 
 /**
  * 第 77 轮：表计类型筛选改为**动态取源**。
@@ -566,7 +569,12 @@ const kindFilterOptions = computed(() => {
     const ia = order.indexOf(a), ib = order.indexOf(b)
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
   })
-  return [{ label: '全部表计类型', value: '' }, ...labels.map((l) => ({ label: l, value: l }))]
+  // 第 80 轮：value 必须用**非空哨兵**。给空串时 TDesign <t-select> 判定为
+  // 「未选中」并回退显示 placeholder —— 选中「全部类型」后框内反而是灰字空框。
+  return [
+    { label: '全部类型', value: METER_KIND_ALL_SENTINEL },
+    ...labels.map((l) => ({ label: l, value: l })),
+  ]
 })
 const kindFilterText = (v: unknown) => meterKindLabelOf(v)
 
@@ -787,7 +795,11 @@ const applyFilters = () => {
   if (kw) list = filterRowsByKeyword(list, kw)
   if (filters.value.month) list = list.filter(r => r.month === filters.value.month)
   // 筛选值 = 展示标签（工商业 / 宿舍 / 公租房），空值表示全部
-  if (filters.value.kind) list = list.filter(r => kindFilterText(r.meter_kind) === filters.value.kind)
+  // 哨兵「全部类型」= 不限条件（空串同样按不限处理，兼容旧记忆值）
+  if (!isMeterKindAll(filters.value.kind)) {
+    const want = meterKindOf(filters.value.kind)
+    list = list.filter(r => sameMeterKind(kindFilterText(r.meter_kind), want))
+  }
   // 使用单位是表计档案属性：记录本身不带该字段，必须用扁平行上的 use_unit 比对
   // （旧实现读的是未联动的旧 ref，选「持睿汽车」列表仍是「重庆星达」）。
   // 第 75 轮：全称/简称等价（持睿汽车 ↔ 持睿汽车部件有限公司）

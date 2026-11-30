@@ -5,6 +5,7 @@ import {
   TEXTAREA_COL_WIDTH,
   cellClassOf,
   colWidthOf,
+  MAX_COL_WIDTH,
   ellipsisOf,
   isTextareaColumn,
   tableScrollOf,
@@ -50,10 +51,11 @@ test('多行文本列：关 ellipsis、挂折行类名', () => {
 })
 
 test('多行文本列宽：未配置宽度时走固定中等宽度，不按内容估算', () => {
-  // 一段 200 字的长文本，内容自适应会算出封顶 150，对折行展示过窄
+  // 一段 200 字的长文本：普通文本列走内容感知自适应（第 80 轮起不再封顶 150，
+  // 上限与字段配置上限一致 = 600），多行文本列仍走固定中等宽度。
   const longText = '业务流水号:2026102215000001；'.repeat(10)
   const auto = colWidthOf(0, '备注', [longText])
-  assert.equal(auto, 150, '普通文本列仍走内容自适应（封顶 150）')
+  assert.equal(auto, MAX_COL_WIDTH, '普通文本列走内容感知自适应，封顶与配置上限一致（600）')
   assert.equal(colWidthOf(0, '备注', [longText], 'textarea'), TEXTAREA_COL_WIDTH)
   // 用户显式配置的宽度优先，且仍受 clamp 保护
   assert.equal(colWidthOf(320, '备注', [longText], 'textarea'), 320)

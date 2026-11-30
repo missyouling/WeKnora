@@ -15,7 +15,11 @@
     月份/表计联动仍走父级 watch([form.month, form.meterId])，组件只透传 change 事件。
   -->
   <!-- 第 74 轮：宽度下限 680px（与知识库文档详情抽屉同规格的拖拽锚点 + 三列不挤压） -->
-  <SettingDrawer :visible="visible" :title="title" width="680px" :min-width="680" hide-footer destroy-on-close
+  <!-- 第 80 轮：底部 取消/保存 移入 SettingDrawer 的**固定 footer**（与「设置·能耗」
+       底栏 100% 同款）。旧实现把按钮放在滚动体末尾，长表单要滚到底才能保存，
+       短表单又悬在半空。 -->
+  <SettingDrawer :visible="visible" :title="title" width="680px" :min-width="680" destroy-on-close
+    :confirm-loading="saving" @confirm="emit('save')" @cancel="emit('close')"
     class="meter-record-drawer" :storage-key="`weknora-utility-${category}-record-drawer-width`"
     @update:visible="(v: boolean) => emit('update:visible', v)" @cancel="emit('close')">
     <!-- 「系统内已有数据」提示必须整行、且**在网格之外**：
@@ -41,21 +45,30 @@
                   :status="readingInvalid ? 'error' : ''"
                   @update:model-value="(v: string) => (form[p.currKey] = Number(v) || 0)" />
               </div>
-              <p v-if="p.key === 'valley' && readingInvalid" class="mr-error">各时段止度不得小于起度</p>
             </t-form-item>
           </template>
-          <t-form-item v-else :label="f.label" label-width="96px">
-            <t-input :model-value="String(form[f.formKey] ?? '')"
-              type="number" :placeholder="f.label" :status="readingInvalid ? 'error' : ''"
-              @update:model-value="(v: string) => (form[f.formKey] = Number(v) || 0)" />
-            <p v-if="readingInvalid" class="mr-error">止度不得小于起度</p>
-          </t-form-item>
+          <!-- 第 80 轮：普通表（非分时）的起度/止度改为**一行两列**，等宽对齐。
+               旧实现各占一整行，抽屉被拉成两屏，且输入框下方还挂一句红字文案 ——
+               需求要求只让组件边框变色（status=error），不再输出任何文字提示。
+               止度随起度一起渲染，所以 end_reading 这一项要跳过（见 fields 过滤）。 -->
+          <template v-else>
+            <t-form-item label="起度" label-width="96px">
+              <t-input :model-value="String(form.startReading ?? '')"
+                type="number" placeholder="起度" :status="readingInvalid ? 'error' : ''"
+                @update:model-value="(v: string) => (form.startReading = Number(v) || 0)" />
+            </t-form-item>
+            <t-form-item label="止度" label-width="96px">
+              <t-input :model-value="String(form.endReading ?? '')"
+                type="number" placeholder="止度" :status="readingInvalid ? 'error' : ''"
+                @update:model-value="(v: string) => (form.endReading = Number(v) || 0)" />
+            </t-form-item>
+          </template>
         </div>
 
         <!-- 备注等长文本：整行 -->
         <div v-else-if="f.spec.fullWidth" class="mr-field-wide">
           <t-form-item :label="f.label" label-width="96px">
-            <t-textarea :model-value="form[f.formKey]" :maxlength="500" placeholder="选填"
+            <t-textarea :model-value="form[f.formKey]" :maxlength="500" placeholder=""
               @update:model-value="(v: string) => (form[f.formKey] = v)" />
           </t-form-item>
         </div>
@@ -84,7 +97,7 @@
           </template>
 
           <!-- 文本 -->
-          <t-input v-else-if="f.spec.kind === 'text'" :model-value="String(form[f.formKey] ?? '')" placeholder="选填"
+          <t-input v-else-if="f.spec.kind === 'text'" :model-value="String(form[f.formKey] ?? '')" placeholder=""
             @update:model-value="(v: string) => (form[f.formKey] = v)" />
 
           <!-- 数值（单价 / 水费附加费）。分时电表没有单一标准单价：费用按租户分摊核算，
@@ -95,24 +108,18 @@
 
           <!-- 补差：type=number 会吞负号 → 文本 + 数字键盘，聚焦全选 -->
           <t-input v-else-if="f.spec.kind === 'signed'" :model-value="String(form[f.formKey] ?? '')" type="text"
-            inputmode="decimal" placeholder="补差金额，可为负"
+            inputmode="decimal" placeholder="补差"
             @update:model-value="(v: string) => (form[f.formKey] = v)"
             @focus="(e: any) => { const t = e?.target || e; t?.select?.() }" />
 
           <!-- 用量：派生只读 -->
           <template v-else-if="f.spec.kind === 'usage'">
-            <div class="mr-stack">
-              <div class="mr-readonly">{{ fmtNum(formUsage) }} {{ unitLabel }}</div>
-              <p class="mr-hint">{{ isTimeMeter ? '四时段电量合计' : '（止度 − 起度）× 倍率' }}</p>
-            </div>
+            <div class="mr-readonly">{{ fmtNum(formUsage) }} {{ unitLabel }}</div>
           </template>
 
           <!-- 金额：派生只读 -->
           <template v-else-if="f.spec.kind === 'amount'">
-            <div class="mr-stack">
-              <div class="mr-calc">{{ isTimeMeter ? '—' : fmtMoney(formAmount) + ' 元' }}</div>
-              <p class="mr-hint">{{ amountHint }}</p>
-            </div>
+            <div class="mr-calc">{{ isTimeMeter ? '' : fmtMoney(formAmount) + ' 元' }}</div>
           </template>
 
           <!-- 档案/倍率等只读项 -->
@@ -123,11 +130,6 @@
           </template>
         </t-form-item>
       </template>
-    </div>
-
-    <div class="mr-footer">
-      <t-button variant="outline" size="small" @click="emit('close')">取消</t-button>
-      <t-button theme="primary" size="small" :loading="saving" @click="emit('save')">保存</t-button>
     </div>
   </SettingDrawer>
 </template>
@@ -197,7 +199,8 @@ const fields = computed(() => {
         spec: meterFieldSpec(key, s.data_type),
       }
     })
-    .filter((f) => !(props.isTimeMeter && f.key === 'end_reading'))
+    // 分时表：end_reading 被四段块覆盖；普通表：end_reading 已随「起度」那行两列渲染
+    .filter((f) => f.key !== 'end_reading')
 })
 
 /**
@@ -230,10 +233,6 @@ const FORM_KEY: Record<string, string> = {
 function formKeyOf(key: string): string {
   return FORM_KEY[key] || key
 }
-
-const amountHint = computed(() =>
-  props.isTimeMeter ? '按租户分摊核算' : `自动计算 · ${fmtNum(props.formUsage)} ${unitLabel.value}`,
-)
 
 /** 分时电表的「单价」是禁用项：没有单一标准单价，费用走租户分摊。 */
 function unitPriceLocked(key: string): boolean {
@@ -281,7 +280,7 @@ function readonlyText(key: string): string {
   gap: 4px 16px;
 
   :deep(.t-form__item) { margin-bottom: 14px; }
-  // 标签单行不换行不溢出（曾出现「电费（自动计算）」压到控件上）
+  // 标签单行不换行不溢出（曾出现「电费（派生值）」压到控件上）
   :deep(.t-form__label) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   // 控件撑满列宽、右缘对齐（BSD 规范：所有输入控件 width:100%）
   :deep(.t-date-picker), :deep(.t-select), :deep(.t-input), :deep(.t-textarea) { width: 100%; }
@@ -342,15 +341,6 @@ function readonlyText(key: string): string {
 .mr-hint { margin: 2px 0 0; font-size: 12px; color: var(--td-text-color-secondary); }
 .mr-error { margin: 2px 0 0; font-size: 12px; color: var(--td-error-color); }
 
-.mr-footer {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 10px;
-  padding-top: 14px;
-  border-top: 1px solid var(--td-component-stroke);
-  margin-top: 6px;
-}
 </style>
 
 <style lang="less">

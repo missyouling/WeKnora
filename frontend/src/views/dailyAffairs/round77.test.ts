@@ -41,7 +41,7 @@ test('核算筛选：表计类型选项由当前行 + 宿舍/公租房动态汇�
   assert.match(src, /const kindFilterOptions = computed/)
   assert.match(src, /meterKindLabelOf\(r\?\.meter_kind\)/)
   assert.match(src, /archiveKinds/)
-  assert.match(src, /label: '全部表计类型'/)
+  assert.match(src, /label: '全部类型'/)
   assert.doesNotMatch(src, /meterKinds\.value\.map\(k => \(\{ label: k\.label, value: k\.value \}\)\)/, '不得再写死静态枚举')
 })
 

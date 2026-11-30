@@ -133,8 +133,11 @@ test('第70轮：12 类标准配套设施齐全', () => {
 test('第70轮：表计设置只保留工商业分组 + 底部保存/取消', () => {
   const src = read('MeterSettingsPanel.vue')
   // 第 77 轮：类型值归一为「工商业」（兼容旧 production），集合随之扩展
-  assert.match(src, /const METER_KINDS_IN_SETTINGS70 = new Set\(\['工商业', 'production'\]\)/)
-  assert.match(src, /if \(!METER_KINDS_IN_SETTINGS70\.has\(String\(m\.meter_kind \|\| ''\)\)\) continue/)
+  // 第 80 轮：集合改为引用 INDUSTRIAL_METER_KIND 常量；匹配改走归一函数
+  // （第 77 轮把库里 meter_kind 归一成「工商业」后，裸比较会让设置页恒空）
+  assert.match(src, /const METER_KINDS_IN_SETTINGS70 = new Set\(\[INDUSTRIAL_METER_KIND, 'production'\]\)/)
+  assert.match(src, /METER_KINDS_IN_SETTINGS70\.has\(raw\)/)
+  assert.match(src, /sameMeterKind\(raw, INDUSTRIAL_METER_KIND\)/)
   assert.match(src, /class="meter-save-bar" data-meter-save-bar/)
   assert.match(src, /data-meter-cancel>取消</)
   assert.match(src, /data-meter-save>保存</)

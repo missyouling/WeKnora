@@ -23,7 +23,10 @@ test('核算抽屉：分时表在起度位置整行渲染四段块，止度不�
   assert.equal(meterFieldSpec('start_reading').kind, 'readings')
   assert.equal(meterFieldSpec('end_reading').kind, 'readings')
   assert.match(drawer, /v-for="p in timePeriods"/, '分时电表必须渲染尖峰平谷四段')
-  assert.match(drawer, /f\.key === 'end_reading'/, '分时态必须跳过止度单项')
+  // 第 80 轮：普通表把起度/止度合并成一行两列，所以 end_reading 在所有形态下都跳过
+  assert.match(drawer, /f\.key !== 'end_reading'/, '止度单项必须跳过（已随起度那行两列渲染）')
+  assert.match(drawer, /form\.startReading/, '起度必须显式绑定 startReading')
+  assert.match(drawer, /form\.endReading/, '止度必须显式绑定 endReading')
 })
 
 test('核算抽屉：派生/档案字段只读，不给出可编辑输入框', () => {
@@ -67,8 +70,12 @@ test('核算抽屉：字段渲染严格来自 subs，编辑与新增共用同一
 test('核算抽屉底部只有取消/保存：删除本行必须移除', () => {
   assert.doesNotMatch(meter, />删除本行</, '核算页不得再有「删除本行」按钮')
   assert.doesNotMatch(meter, /#footer-left/, '抽屉不得再透出 footer-left 插槽')
-  assert.match(drawer, /@click="emit\('close'\)">取消</, '必须有取消')
-  assert.match(drawer, /@click="emit\('save'\)">保存</, '必须有保存')
+  // 第 80 轮：取消/保存改由 SettingDrawer 的**固定 footer** 渲染（与「设置·能耗」同款），
+  // 抽屉只需把 @cancel / @confirm 接到 emit 上，不得再自绘按钮。
+  assert.match(drawer, /@confirm="emit\('save'\)"/, '保存必须接到 SettingDrawer 的 confirm')
+  assert.match(drawer, /@cancel="emit\('close'\)"/, '取消必须接到 SettingDrawer 的 cancel')
+  assert.doesNotMatch(drawer, /hide-footer/, '不得隐藏固定 footer（否则按钮又回到滚动体里）')
+  assert.doesNotMatch(drawer, /class="mr-footer"/, '滚动体内不得再有 mr-footer')
 })
 
 test('7 处模块初始化 Loading 统一为 t-loading size=small（无文字）', () => {

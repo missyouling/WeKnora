@@ -247,6 +247,7 @@ import {
 } from '@/api/knowledge-base'
 import { getOrgUnits } from './hrApi'
 import { companyNamesOf, normalizeCompanyName } from './companyScope'
+import { INDUSTRIAL_METER_KIND, meterKindOf, sameMeterKind } from './meterKind'
 
 type MeterCategory = 'electricity' | 'water' | 'gas'
 const props = defineProps<{
@@ -350,25 +351,48 @@ const filteredMeters = computed(() => {
  * utility_meters 里的历史记录**不删除**：抄表与费用核算仍按 meter_no 引用它，
  * 这里只是把它们从设置界面移出（改价去房源档案）。
  */
-const METER_KINDS_IN_SETTINGS70 = new Set(['工商业', 'production'])
+/**
+ * 第 80 轮：已成功加载过的介质集合。
+ *
+ * 防覆写护栏的核心：只有**本介质的表计确实从后端加载过**，才允许对其执行
+ * 创建/更新/排序。否则（切介质时 meters 被重置成 []、加载失败、或用户从未
+ * 打开过该标签）保存会把空草稿当成「用户的意图」提交，形成「保存一次清空一次」
+ * 的数据事故。未加载 → 直接跳过该介质的所有写操作。
+ */
+const loadedCategories = ref<Set<string>>(new Set())
+
+const METER_KINDS_IN_SETTINGS70 = new Set([INDUSTRIAL_METER_KIND, 'production'])
+/**
+ * 第 80 轮：分组键必须**归一**后再比较。
+ *
+ * 第 77 轮把库里的 meter_kind 从 `production` 归一成中文 `工商业`，但分组键
+ * 仍取自内置项 `{ value: 'production' }`，于是 `g.key === m.meter_kind` 恒为
+ * false —— 设置页「工业表计」电表 6 / 水表 4 / 气表 1 全部显示「暂无」。
+ * 这不是数据丢失：库里 11 张表完好，纯前端键失配。
+ */
 const meterGroups = computed(() => {
   const groups = meterKinds.value
     .filter((k) => METER_KINDS_IN_SETTINGS70.has(k.value))
-    .map(k => ({ key: k.value, label: k.label, items: [] as any[] }))
+    .map(k => ({ key: meterKindOf(k.value), label: k.label, items: [] as any[] }))
+    // 归一后 'dorm' 与 'production'→'工商业' 可能同名，去重保序
+    .filter((g, i, arr) => arr.findIndex(x => x.key === g.key) === i)
   for (const m of filteredMeters.value) {
-    if (!METER_KINDS_IN_SETTINGS70.has(String(m.meter_kind || ''))) continue
-    const g = groups.find(g => g.key === m.meter_kind)
+    const raw = String(m.meter_kind || '')
+    if (!METER_KINDS_IN_SETTINGS70.has(raw) && !sameMeterKind(raw, INDUSTRIAL_METER_KIND)) continue
+    const key = meterKindOf(raw)
+    const g = groups.find(g => g.key === key)
     if (g) g.items.push(m)
   }
   return groups
 })
-const activeMeterGroup = ref<string>('production')
-const activeGroupItems = computed(() => meterGroups.value.find(g => g.key === activeMeterGroup.value)?.items || [])
+const activeMeterGroup = ref<string>(INDUSTRIAL_METER_KIND)
+const activeGroupItems = computed(() =>
+  meterGroups.value.find(g => sameMeterKind(g.key, activeMeterGroup.value))?.items || [])
 watch(meterGroups, (gs) => {
-  if (!gs.find(g => g.key === activeMeterGroup.value)) {
-    activeMeterGroup.value = (gs[0]?.key as any) || 'dorm'
+  if (!gs.some(g => sameMeterKind(g.key, activeMeterGroup.value))) {
+    activeMeterGroup.value = (gs[0]?.key as any) || INDUSTRIAL_METER_KIND
   }
-})
+}, { immediate: true })
 
 const sortMetersLocal = () => {
   meters.value = [...meters.value].sort((a: any, b: any) =>
@@ -383,6 +407,9 @@ const loadMetersOnly = async () => {
     const mets = res?.data || res || []
     meters.value = Array.isArray(mets) ? mets : []
     sortMetersLocal()
+    // 只有**真正拿到后端响应**才标记已加载：catch 分支（网络失败）不标记，
+    // 否则失败后点保存会带着空 meters 覆写后端。
+    loadedCategories.value.add(String(props.category))
   } catch { /* ignore */ } finally {
     metersLoading.value = false
   }
@@ -670,6 +697,11 @@ async function saveAllMeters(closeAfter = true) {
   savingAll.value = true
   try {
     if (meterFormVisible.value && !foldMeterForm()) return
+    // 防清表护栏：本介质未成功加载过，一律不写（绝不提交空数组覆盖后端）
+    if (!loadedCategories.value.has(String(props.category))) {
+      MessagePlugin.warning('表计尚未加载完成，请稍后重试')
+      return
+    }
     // 草稿行（本次新增、尚未落库）先创建
     for (const draft of meters.value.filter((m: any) => !m.id)) {
       await createUtilityMeter(meterPayloadOf(draft))
@@ -683,7 +715,8 @@ async function saveAllMeters(closeAfter = true) {
       await updateUtilityMeter(id, meterPayloadOf(m))
     }
     dirtyEnabled.value = new Set()
-    if (pendingSortIds.value.length) {
+    // 排序同样受「已加载」护栏保护：空列表提交 sort 会把顺序清成随机
+    if (pendingSortIds.value.length && loadedCategories.value.has(String(props.category))) {
       try {
         await sortUtilityMeters(props.category, pendingSortIds.value)
       } catch { /* 顺序失败不阻断保存 */ }
@@ -767,6 +800,8 @@ watch([activeMeterGroup, () => activeGroupItems.value], async () => {
  * 水表/气表列表也一直显示电表的 6 张表。
  */
 watch(() => props.category, async () => {
+  // 介质切换：旧介质的「已加载」凭证必须作废，新介质要重新加载成功才算数
+  loadedCategories.value.delete(String(props.category))
   meterFormVisible.value = false
   dirtyEnabled.value = new Set()
   pendingSortIds.value = []
