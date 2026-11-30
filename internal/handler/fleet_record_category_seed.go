@@ -74,90 +74,12 @@ func filt(s types.FleetCategorySub) types.FleetCategorySub {
 //
 // 顺序即左侧菜单顺序：轮胎 → 年检 → 成本 7 项（加油/路桥/维修/保险/违章/辅材/请车）。
 func fleetRecordCategorySeeds() []fleetCategorySeed {
-	return []fleetCategorySeed{
-		{
-			Scope: types.FleetCategoryScopeTire, Name: "轮胎管理", BuiltinKey: "fleet-tire", SortOrder: 1,
-			Subs: []types.FleetCategorySub{
-				filt(def(txt("车牌号"))), filt(def(txt("轮胎编号"))), def(num("金额")), def(txt("规格型号")), txt("轮胎类型"),
-				txt("适用轮位"), txt("安装轮位"), def(dt("安装日期")), num("安装里程"),
-				filt(def(txt("当前状态"))), dt("购置日期"), num("购置单价"), num("当前里程"),
-				txt("供应商"), txt("付款状态"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeInspection, Name: "年检管理", BuiltinKey: "fleet-inspection", SortOrder: 1,
-			Subs: []types.FleetCategorySub{
-				filt(def(txt("车牌号"))), filt(def(txt("年检类型"))), def(num("金额")), dt("上次年检日期"), def(dt("下次年检日期")),
-				num("到期提醒天数"), txt("提醒状态"), num("逾期天数"), filt(def(txt("办理状态"))),
-				dt("送检日期"), txt("送检人"), txt("检测站"), def(txt("检测结果")),
-				dt("检验有效期"), num("总费用"), txt("发票号"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeFleetCost, Name: "加油充电", BuiltinKey: "fleet-cost-fuel", SortOrder: 1,
-			Subs: []types.FleetCategorySub{
-				filt(def(txt("车牌号"))), filt(def(txt("交易类型"))), def(num("金额")), txt("消费类型"), txt("卡号"), def(txt("油品/电价类型")),
-				def(num("数量")), def(num("单价")), num("百公里油耗/电耗"), txt("支付方式"),
-				num("税率"), num("税额"), txt("来源发票号"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeFleetCost, Name: "路桥费", BuiltinKey: "fleet-cost-toll", SortOrder: 2,
-			Subs: []types.FleetCategorySub{
-				filt(def(txt("车牌号"))), filt(def(txt("费用类型"))), def(num("金额")), def(dt("通行起始日期")), def(dt("通行截止日期")),
-				txt("入口站/起点"), txt("出口站/终点"), txt("停车场名称"),
-				num("税率"), def(num("税额")), def(num("含税金额")), num("停车费"),
-				txt("支付方式"), txt("票据号码"), txt("来源发票号"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeFleetCost, Name: "维修保养费", BuiltinKey: "fleet-cost-repair", SortOrder: 3,
-			Subs: []types.FleetCategorySub{
-				filt(def(txt("车牌号"))), filt(def(txt("维修项目"))), def(num("金额")), def(txt("维修类别")), txt("维修厂/供应商"), txt("工单号"),
-				def(num("工时费")), def(num("材料费")), txt("发票号"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeFleetCost, Name: "保险理赔", BuiltinKey: "fleet-cost-claim", SortOrder: 4,
-			Subs: []types.FleetCategorySub{
-				filt(def(txt("车牌号"))), filt(def(txt("理赔单号"))), def(num("金额")), txt("关联保单号"), txt("保险公司"), txt("险种"),
-				def(dt("出险日期")), dt("报案日期"), txt("司机姓名"), txt("事故类型"),
-				txt("事故地点"), txt("事故责任"), def(num("定损金额")), dt("赔付日期"),
-				txt("赔付方式"), def(txt("理赔状态")), num("免赔金额"), num("自付金额"),
-				dt("结案日期"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeFleetCost, Name: "违章处理", BuiltinKey: "fleet-cost-violation", SortOrder: 5,
-			Subs: []types.FleetCategorySub{
-				filt(def(txt("车牌号"))), filt(def(txt("违章单号"))), def(num("金额")), txt("司机姓名"), def(txt("违章类型")), txt("违章行为"),
-				txt("违章地点"), txt("违章代码"), def(num("扣分")), txt("处罚决定书号"),
-				def(txt("处理状态")), txt("处理人"), dt("处理日期"), dt("缴款日期"),
-				num("缴款金额"), txt("缴款方式"), txt("是否已缴款"), txt("责任人"),
-				txt("承担方"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeFleetCost, Name: "辅材记录", BuiltinKey: "fleet-cost-material", SortOrder: 6,
-			Subs: []types.FleetCategorySub{
-				// 辅材记录：类型/数量/单价/金额 之外补「品牌规格、领用人、领用日期」，
-				// 否则该分类只有 5 个默认列，列表表头过窄（需求要求 >= 6 列）。
-				filt(def(txt("车牌号"))), filt(def(txt("类型"))), def(num("金额")), def(num("数量")),
-				def(num("单价（元）")), def(txt("品牌规格")), def(txt("领用人")), def(dt("领用日期")),
-				txt("供应商"), txt("付款状态"), area("备注"),
-			},
-		},
-		{
-			Scope: types.FleetCategoryScopeFleetCost, Name: "请车记录", BuiltinKey: "fleet-cost-request", SortOrder: 7,
-			Subs: []types.FleetCategorySub{
-				// 请车记录：事由/起止时间之外补「用车地点、随行人数、审批状态」，
-				// 否则该分类只有 4 个默认列（需求要求 >= 6 列）。
-				filt(def(txt("车牌号"))), filt(def(txt("申请人"))), def(area("事由")),
-				def(dt("开始时间")), def(dt("结束时间")), def(txt("用车地点")),
-				def(num("随行人数")), def(txt("审批状态")), txt("审批人"), area("备注"),
-			},
-		},
-	}
+	// [upstream-touch] 第 82 轮：轮胎/年检/成本 7 项的旧种子已全部下线。
+	// 存量分类与记录由 fleetMigrateRound82 迁移（停用不删除，数据不丢），
+	// 新的 4 张成本卡片由 FleetCostCardSeeds82() 在函数末尾追加。
+	seeds := []fleetCategorySeed{}
+	// 第 82 轮：4 卡片种子由 fleet_round82.go 提供（字段口径与前端 fleetCostCards.ts 同源）
+	return append(seeds, FleetCostCardSeeds82()...)
 }
 
 // mergeCategorySubs 把 expected 中**缺失**的字段追加到 existing，返回新数组与新增数。
@@ -200,6 +122,10 @@ func (h *FleetHandler) seedFleetRecordCategories(ctx context.Context) {
 	}
 	for _, tenantID := range tenantIDs {
 		h.seedFleetRecordCategoriesForTenant(ctx, tenantID)
+		// [upstream-touch] 第 82 轮：分类补完后做菜单重组迁移（幂等，见 fleet_round82.go）
+		if _, err := h.fleetMigrateRound82(ctx, tenantID); err != nil {
+			logger.Warnf(ctx, "第 82 轮车队迁移失败(tenant=%d): %v", tenantID, err)
+		}
 	}
 }
 

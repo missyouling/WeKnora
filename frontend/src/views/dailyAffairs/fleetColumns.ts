@@ -162,7 +162,13 @@ export function buildFleetColumns(
         }
         // 第 46 轮：统一格式化出口，「时间」列保留时分秒、「日期」列只到日，
         // 绝不上屏 2026-11-07T20:12:33.37663+08:00 这类原串。
-        if (dataType === 'date') return formatCellDateTime(label, v) || ''
+        if (dataType === 'date' || dataType === 'datetime') return formatCellDateTime(label, v) || ''
+        // 第 82 轮：附件型字段在列表只显示数量入口（详情抽屉里才展开文件列表）
+        if (dataType === 'attachment') {
+          const n = Array.isArray(v) ? v.length : Number(v) || 0
+          return n > 0 ? `${n} 个` : ''
+        }
+        if (dataType === 'month') return String(v).slice(0, 7)
         if (dataType === 'number') {
           // 金额语义：千分位 + 两位小数（列表金额必须带千分位，52,015.90 才读得出来）；
           // 其余数量原值，纯整数不补 .00

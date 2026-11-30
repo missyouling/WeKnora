@@ -224,7 +224,7 @@
           <RepairLineItemsEditor v-model="detailLineItems" />
         </section>
 
-        <!-- 随单附件袋：只存不解（二级维护 / 一般维修 / 车辆档案都可用） -->
+        <!-- 随单附件袋：只存不解。第 82 轮起**仅维保记录**可有（scope === 'maintain'） -->
         <section v-if="attachBagVisible" class="bsd-block" data-attach-section>
           <FleetAttachmentBag :record-id="detailRow?.id || ''" @changed="onAttachChanged" />
         </section>
@@ -314,24 +314,22 @@ interface MenuMeta {
   singleCategory?: string
 }
 
+/**
+ * 第 82 轮：车队只保留 4 个入口，菜单与侧边栏一一对应。
+ *
+ * 轮胎管理 → 维保记录的子分类卡片（轮胎更换）；
+ * 年检管理 → 下线（行驶证 → 年检日期 已自动联动）；
+ * 7 个成本二级菜单 → 成本管理页的 4 张 KPI 卡片（加油/充电/请车/理赔）。
+ */
 const MENUS: Record<string, MenuMeta> = {
   'vehicle-archive': { label: '车辆档案', scope: 'vehicle', archive: true, upload: true, primaryText: '上传证照' },
   'driver-archive': { label: '司机档案', scope: 'driver', archive: true, upload: true, primaryText: '上传证照' },
   'maintain-archive': { label: '维保记录', scope: 'maintain', archive: true, upload: true, primaryText: '上传文件' },
-  // 9 个手工录入类菜单：upload=false —— 不展示上传弹窗、历史记录卡与
-  // 批量「重新解析/重新提取」（第 29 轮明确：纯手工录入，不做 OCR 提取）。
-  tire: { label: '轮胎管理', scope: 'tire', archive: false, upload: false, primaryText: '新增', singleCategory: '轮胎管理' },
-  inspection: { label: '年检管理', scope: 'inspection', archive: false, upload: false, primaryText: '新增', singleCategory: '年检管理' },
-  'fuel-charge': { label: '加油充电', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '加油充电' },
-  'road-toll': { label: '路桥费', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '路桥费' },
-  'repair-cost': { label: '维修保养费', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '维修保养费' },
-  'insurance-claim': { label: '保险理赔', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '保险理赔' },
-  violation: { label: '违章处理', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '违章处理' },
-  material: { label: '辅材记录', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '辅材记录' },
-  'car-request': { label: '请车记录', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增', singleCategory: '请车记录' },
+  // 成本管理：单页 4 卡片，纯手工录入 + 模板导入，不做 OCR 提取。
+  cost: { label: '成本管理', scope: 'fleet-cost', archive: false, upload: false, primaryText: '新增' },
 }
 
-const meta = computed<MenuMeta>(() => MENUS[props.recordType] || MENUS.tire)
+const meta = computed<MenuMeta>(() => MENUS[props.recordType] || MENUS['vehicle-archive'])
 const menuLabel = computed(() => meta.value.label)
 const isArchive = computed(() => meta.value.archive)
 const canUpload = computed(() => meta.value.upload)
@@ -1016,14 +1014,17 @@ const drawerSubFields = computed(() => [])
 
 // ---- 第 78 轮：维修结算清单三子表 + 随单附件袋 ----
 /**
- * 附件袋可见范围：维保两个分类 + 车辆档案（证照扫描件同样需要随单附件）。
+ * 附件袋可见范围：**仅维保记录**（第 82 轮强约束）。
+ *
+ * 车辆档案、司机档案、成本管理一律不再出现附件组件 —— 证照有自己的上传链路
+ * （`上传证照`），成本台账的票据由各自的导入/附件机制承担，混在详情抽屉里
+ * 只会让「这张附件的归属」变得含混。
  *
  * 只在**已保存的记录**上显示：新建态还没有 record_id，附件无处可挂
  * （后端会以「记录不存在」拒绝，前端提前隐藏避免用户白传）。
  */
 const attachBagVisible = computed(() =>
-  !!detailRow.value?.id
-  && (meta.value.scope === 'maintain' || meta.value.scope === 'vehicle'))
+  !!detailRow.value?.id && meta.value.scope === 'maintain')
 
 /** 三子表草稿（与 editForm.data 分离：它要整体序列化进 data.line_items）。 */
 const detailLineItems = ref<RepairLineItems>({ ...EMPTY_LINE_ITEMS })

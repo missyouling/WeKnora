@@ -104,7 +104,10 @@ test('车辆档案设置：横向证照标签 + 保险单子标签仅归属保�
   const std = read('../../components/business/StandardSettingDrawer.vue')
   assert.match(std, /flatCertTabs/)
   assert.match(std, /data-cert-flat-tabs/)
-  assert.match(std, /certTab === '保险单'/)
+  // 第 82 轮：绿块单选按钮组改为下划线平级标签（与「设置 · 能耗」同款 t-tabs）
+  assert.match(std, /flat-cert-underline/)
+  assert.doesNotMatch(std, /variant="default-filled"/, '不得再用绿块单选按钮组')
+  assert.match(std, /:insurance-tabs="n === '保险单'"/, '保险单子标签只归属保险单')
   const list = read('FleetRecordList.vue')
   // 第 78 轮：维保记录也用横向平级证照标签
   assert.match(list, /:flat-cert-tabs="isArchive && \(meta\.scope === 'vehicle' \|\| meta\.scope === 'maintain'\)"/)

@@ -98,12 +98,9 @@ test('合计行勾选感知（走 listSummary，非累加列留空）', () => {
   assert.match(list, /footSpanOf/)
 })
 
-test('十二个菜单全部登记到分类 scope（无硬编码字段）', () => {
-  for (const key of [
-    'vehicle-archive', 'driver-archive', 'maintain-archive', 'tire', 'inspection',
-    'fuel-charge', 'road-toll', 'repair-cost', 'insurance-claim', 'violation',
-    'material', 'car-request',
-  ]) {
+test('四个菜单全部登记到分类 scope（无硬编码字段）', () => {
+  // 第 82 轮：车队收敛为 4 个菜单（轮胎并入维保、年检下线、成本 7 项合并为单页 4 卡）
+  for (const key of ['vehicle-archive', 'driver-archive', 'maintain-archive', 'cost']) {
     // 含连字符的 key 在对象字面量里带引号（'vehicle-archive':），两种形态都认
     assert.ok(list.includes(`'${key}':`) || list.includes(`${key}:`), `菜单 ${key} 未登记`)
   }

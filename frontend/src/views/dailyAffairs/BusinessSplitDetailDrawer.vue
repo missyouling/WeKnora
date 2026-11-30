@@ -73,6 +73,15 @@
                 <!-- 第 65 轮：月份型字段强制月份选择器，禁止手输 53q / 5353 -->
                 <t-date-picker v-else-if="f.dataType === 'month'" v-model="form.data[f.name]"
                   mode="month" value-type="YYYY-MM" format="YYYY-MM" :allow-input="false" clearable />
+                <!-- 第 82 轮：日期时间型（加油订单时间 / 充电起止时间 / 用车时间） -->
+                <t-date-picker v-else-if="f.dataType === 'datetime'" v-model="form.data[f.name]"
+                  enable-time-picker value-type="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm:ss"
+                  clearable allow-input />
+                <!-- 第 82 轮：附件型字段 —— 极简多文件直传，无分类选择。
+                     后端附件是**记录级**存储（/fleet/records/:id/attachments），
+                     没有字段维度，因此这里渲染该记录的附件袋入口；
+                     一张记录通常只配一个「附件」字段，不存在重复展示。 -->
+                <FleetAttachmentBag v-else-if="f.dataType === 'attachment'" :record-id="row?.id || ''" />
                 <!-- 第 65 轮：整数型字段（床位数 / 数量 / 入住天数）只允许非负整数 -->
                 <t-input-number v-else-if="f.dataType === 'integer'" v-model="form.data[f.name]"
                   :min="0" :decimal-places="0" :allow-input="false" theme="normal" />
@@ -184,6 +193,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
+import FleetAttachmentBag from './FleetAttachmentBag.vue'
 import DocumentPreview from '@/components/document-preview.vue'
 import ExtractQualityPanel from './ExtractQualityPanel.vue'
 import { formatItemCell, itemCellClass } from './businessFormat'

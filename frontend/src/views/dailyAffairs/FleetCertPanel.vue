@@ -73,7 +73,9 @@
           <!-- 行内展开编辑（复刻 meter-form--inline） -->
           <div v-if="editingId && editingItem" class="meter-form meter-form--inline"
             :class="{ 'is-fleet': isFleetScope }">
-            <div v-if="(!directMode || props.showCategoryName) && !props.singleCategory && !props.lockCategoryShell" class="meter-form-title">编辑{{ group.label }}</div>
+            <!-- 第 82 轮：删掉「编辑公司证照 / 编辑司机证照」大标题外壳。
+                 它是私造字段设置页的视觉残留，能耗中台与人事都没有这层。
+                 分类名仍可在下方输入框直接改（功能不变，只去掉冗余标题）。 -->
             <div v-if="(!directMode || props.showCategoryName) && !props.singleCategory && !props.lockCategoryShell" class="form-grid">
               <div class="form-item">
                 <label>{{ scopeName(group.scope) }} <span class="required">*</span></label>
@@ -1766,6 +1768,11 @@ const dataTypeOptions = [
   // 第 75 轮：金额是独立展示类型（右对齐 + 千分位 + 汇总），与 number 区分
   { label: '金额', value: 'amount' },
   { label: '日期', value: 'date' },
+  // 第 82 轮补齐中台缺失类型：成本管理 4 卡片（加油/充电）大量使用日期时间与
+  // 月份；维保记录的附件是正式字段类型（可添加/启停/调序），不再走隐藏协议。
+  { label: '日期时间', value: 'datetime' },
+  { label: '月份', value: 'month' },
+  { label: '附件', value: 'attachment' },
   { label: '数组', value: 'array' },
   { label: '明细', value: 'items' },
 ]
@@ -2337,13 +2344,6 @@ watch(activeGroup, () => { editingId.value = ''; addVisible.value = false })
     border-right: none;
     border-bottom: none;
     border-radius: 0;
-  }
-
-  .meter-form-title {
-    font-size: 14px;
-    font-weight: 600;
-    margin-bottom: 12px;
-    color: var(--td-text-color-primary);
   }
 
   .form-grid {

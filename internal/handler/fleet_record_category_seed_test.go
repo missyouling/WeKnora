@@ -11,8 +11,9 @@ import (
 // 缺任何一个 → 该菜单的六同步（列/筛选/抽屉/规则）无源，只能回退前端硬编码。
 func TestFleetRecordCategorySeedsCoverAllMenus(t *testing.T) {
 	seeds := fleetRecordCategorySeeds()
-	if len(seeds) != 9 {
-		t.Fatalf("应有 9 个记录型分类（轮胎 1 + 年检 1 + 成本 7），实际 %d", len(seeds))
+	// [upstream-touch] 第 82 轮：轮胎并入维保、年检下线、成本收敛为 4 卡片 → 只剩 4 个种子
+	if len(seeds) != 4 {
+		t.Fatalf("应有 4 个记录型分类（成本 4 卡片），实际 %d", len(seeds))
 	}
 	byScope := map[string][]fleetCategorySeed{}
 	for _, s := range seeds {
@@ -24,14 +25,15 @@ func TestFleetRecordCategorySeedsCoverAllMenus(t *testing.T) {
 		}
 		byScope[s.Scope] = append(byScope[s.Scope], s)
 	}
-	if len(byScope[types.FleetCategoryScopeTire]) != 1 {
-		t.Fatalf("轮胎应有 1 个分类，实际 %d", len(byScope[types.FleetCategoryScopeTire]))
+	// 第 82 轮：tire / inspection 不再 seed（存量由 fleetMigrateRound82 迁移）
+	if len(byScope[types.FleetCategoryScopeTire]) != 0 {
+		t.Fatalf("轮胎不应再有独立分类（已并入维保/轮胎更换），实际 %d", len(byScope[types.FleetCategoryScopeTire]))
 	}
-	if len(byScope[types.FleetCategoryScopeInspection]) != 1 {
-		t.Fatalf("年检应有 1 个分类，实际 %d", len(byScope[types.FleetCategoryScopeInspection]))
+	if len(byScope[types.FleetCategoryScopeInspection]) != 0 {
+		t.Fatalf("年检不应再有独立分类（已由行驶证联动），实际 %d", len(byScope[types.FleetCategoryScopeInspection]))
 	}
-	if len(byScope[types.FleetCategoryScopeFleetCost]) != 7 {
-		t.Fatalf("成本管理应有 7 个分类，实际 %d", len(byScope[types.FleetCategoryScopeFleetCost]))
+	if len(byScope[types.FleetCategoryScopeFleetCost]) != 4 {
+		t.Fatalf("成本管理应有 4 个分类（加油/充电/请车/理赔），实际 %d", len(byScope[types.FleetCategoryScopeFleetCost]))
 	}
 }
 
@@ -39,16 +41,12 @@ func TestFleetRecordCategorySeedsCoverAllMenus(t *testing.T) {
 func TestFleetRecordCategorySeedsHaveKeyFields(t *testing.T) {
 	// 车牌号是记录型菜单的归属键（派生台账按车牌归属、筛选器也按它派生），
 	// 每个分类都必须有。
+	// [upstream-touch] 第 82 轮：分类收敛为成本 4 卡片（轮胎并入维保后由前端种子校验）
 	want := map[string][]string{
-		"tire":       {"车牌号", "轮胎编号", "当前状态", "安装日期"},
-		"inspection": {"车牌号", "年检类型", "下次年检日期", "办理状态"},
-		"加油充电":       {"车牌号", "交易类型", "油品/电价类型", "数量", "单价"},
-		"路桥费":        {"车牌号", "费用类型", "通行起始日期", "通行截止日期", "含税金额", "税额"},
-		"维修保养费":      {"车牌号", "维修项目", "维修类别", "工时费", "材料费"},
-		"保险理赔":       {"车牌号", "理赔单号", "出险日期", "理赔状态", "定损金额"},
-		"违章处理":       {"车牌号", "违章类型", "扣分", "处理状态", "缴款金额"},
-		"辅材记录":       {"车牌号", "类型", "数量", "单价（元）"},
-		"请车记录":       {"车牌号", "申请人", "事由", "开始时间", "审批人"},
+		"加油记录": {"车牌号", "订单时间", "油量", "实付金额", "油站名称"},
+		"充电记录": {"车牌号码", "开始充电时间", "充电量", "总费用", "站点名称"},
+		"请车记录": {"车牌号", "用车时间", "运费", "平台", "驾驶人"},
+		"理赔记录": {"车牌号", "出险日期", "报案号", "理赔金额", "理赔状态"},
 	}
 	for _, s := range fleetRecordCategorySeeds() {
 		keys := make(map[string]bool, len(s.Subs))
@@ -58,7 +56,9 @@ func TestFleetRecordCategorySeedsHaveKeyFields(t *testing.T) {
 			}
 			keys[sub.Name] = true
 			switch sub.DataType {
-			case "text", "textarea", "number", "date", "select", "array", "items":
+			// [upstream-touch] 第 82 轮：数据类型正式扩展 datetime / month / amount / attachment
+			case "text", "textarea", "number", "date", "select", "array", "items",
+				"datetime", "month", "amount", "attachment":
 			default:
 				t.Fatalf("%s/%s 字段 %s 的类型不合法: %q", s.Scope, s.Name, sub.Name, sub.DataType)
 			}

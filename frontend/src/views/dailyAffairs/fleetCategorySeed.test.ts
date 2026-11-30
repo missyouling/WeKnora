@@ -12,7 +12,9 @@ import { resolveDefaultCategoryName } from './fleetColumns'
  * 一旦有人改坏某个 scope 的种子，首屏又会退回「2 张卡 + 2 列残缺表头」。
  */
 
-const MENU_SCOPES = ['vehicle', 'driver', 'maintain', 'tire', 'inspection', 'fleet-cost'] as const
+// 第 82 轮：轮胎并入维保（轮胎更换卡片）、年检下线（行驶证 → 年检日期 联动），
+// 车队只剩 4 个入口 → 4 个 scope。
+const MENU_SCOPES = ['vehicle', 'driver', 'maintain', 'fleet-cost'] as const
 
 test('每个车队 scope 都有同步种子分类，且字段非空', () => {
   for (const scope of MENU_SCOPES) {
@@ -38,7 +40,8 @@ test('有有效期的归档分类必须含「有效期」类字段（证照状�
   //   · 车辆登记证书 = 长期有效的产权凭证（票面只有发证日期）
   //   · 二级维护 = 竣工出厂合格证（第 78 轮并入原「合格证」）；质保是「质保里程 +
   //     质保天数」的额度，不是固定截止日期，无法折算成一个日期字段
-  const NO_VALIDITY = new Set(['一般维修', '车辆登记证书', '二级维护'])
+  // 第 82 轮：轮胎更换是「按磨损/里程更换」的事件台账，没有票面有效期字段。
+  const NO_VALIDITY = new Set(['一般维修', '车辆登记证书', '二级维护', '轮胎更换'])
   for (const scope of ['vehicle', 'driver', 'maintain'] as const) {
     for (const c of fleetCategorySeedsOf(scope)) {
       if (NO_VALIDITY.has(c.name)) continue
@@ -76,20 +79,21 @@ test('每个分类的默认列 >= 4（加上复选框/序号/系统列后表头 
   }
 })
 
-test('9 个手工录入菜单的默认分类都有「车牌号」（归属键）', () => {
+test('手工录入菜单的默认分类都有「车牌号」（归属键）', () => {
   // 记录型分类首个字段必须是车牌号：它既是车辆归属键，也是筛选器来源。
+  // 第 82 轮：轮胎更换并入维保；成本收敛为 4 张卡片。
   const RECORD_SCOPES: Record<string, string[]> = {
-    tire: ['轮胎管理'],
-    inspection: ['年检管理'],
-    'fleet-cost': ['加油充电', '路桥费', '维修保养费', '保险理赔', '违章处理', '辅材记录', '请车记录'],
+    maintain: ['轮胎更换'],
+    'fleet-cost': ['加油记录', '充电记录', '请车记录', '理赔记录'],
   }
   for (const [scope, names] of Object.entries(RECORD_SCOPES)) {
     const cats = fleetCategorySeedsOf(scope)
     for (const name of names) {
       const c = cats.find((x) => x.name === name)
       assert.ok(c, `${scope}/${name} 种子缺失`)
+      // 充电订单流水（京能）票面就是「车牌号码」，其余台账用「车牌号」，两者都算归属键
       assert.ok(
-        c!.subs.some((s) => s.name === '车牌号'),
+        c!.subs.some((s) => s.name === '车牌号' || s.name === '车牌号码'),
         `${scope}/${name} 缺少车牌号字段`,
       )
     }
@@ -97,11 +101,12 @@ test('9 个手工录入菜单的默认分类都有「车牌号」（归属键）
 })
 
 test('fleetCategorySeedsOf 返回浅拷贝：调用方改动不会污染常量', () => {
-  const a = fleetCategorySeedsOf('tire')
+  // 第 82 轮：tire scope 已并入 maintain，改用 maintain 验证浅拷贝
+  const a = fleetCategorySeedsOf('maintain')
   a[0].subs[0].name = '被改坏'
-  const b = fleetCategorySeedsOf('tire')
+  const b = fleetCategorySeedsOf('maintain')
   assert.notEqual(b[0].subs[0].name, '被改坏', '种子常量被调用方污染了')
-  assert.equal(FLEET_CATEGORY_SEEDS.tire[0].subs[0].name, b[0].subs[0].name)
+  assert.equal(FLEET_CATEGORY_SEEDS.maintain[0].subs[0].name, b[0].subs[0].name)
 })
 
 test('未知 scope 返回空数组（不抛错）', () => {

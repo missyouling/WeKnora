@@ -16,25 +16,30 @@
          而不是先看到一枚孤零零的「字段设置」Tab。
          第 57 轮：singleCategory 走同一容器，但用常规（能耗同款）样式，
          只隐藏分类表 / 新增分组，不再叠加 direct 的白底紧凑覆盖。 -->
-    <!-- 第 77 轮：车辆档案 —— 顶部横向证照标签（含 提取规则 与 + 新增证照） -->
-    <div v-if="flatCertTabs" class="flat-cert-wrap">
-      <div class="flat-cert-tabs" data-cert-flat-tabs>
-        <t-radio-group v-model="certTab" variant="default-filled" size="small" @change="onCertTabChange">
-          <t-radio-button v-for="n in certNames" :key="n" :value="n">{{ n }}</t-radio-button>
-          <t-radio-button value="__rules__">提取规则</t-radio-button>
-        </t-radio-group>
+    <!-- 第 82 轮：车辆档案 / 维保记录 的证照与「提取规则」改为**下划线平级标签**，
+         与「设置 · 能耗」100% 同款（t-tabs）。旧实现用 default-filled 单选按钮组，
+         视觉上是一排绿块，与能耗中台割裂；用户明确要求统一到中台样式。
+         证照名与「提取规则」都是同级 tab，「+ 新增证照」放在标签条右侧。 -->
+    <t-tabs v-if="flatCertTabs" v-model="certTab" data-cert-flat-tabs
+      class="standard-settings-tabs flat-cert-underline"
+      :lazy-load="true" @change="onCertTabChange">
+      <t-tab-panel v-for="n in certNames" :key="n" :value="n" :label="n">
+        <FleetCertPanel :scope="scope" :kb-id="kbId || ''" :initial-category="n"
+          direct show-category-name :insurance-tabs="n === '保险单'"
+          :hide-group-tabs="hideGroupTabs" drawer-managed @category-change="onCategoryChange" />
+      </t-tab-panel>
+      <t-tab-panel value="__rules__" label="提取规则">
+        <ExtractRulePanel ref="extractRef" :scope="scope" :kb-name="kbName"
+          :kb-id="kbId || ''" :active-category="lastCert" :active="certTab === '__rules__'" embedded />
+      </t-tab-panel>
+      <template #action>
         <div class="flat-cert-add">
           <t-input v-if="addCertVisible" v-model="newCertName" size="small" placeholder="证照名称"
             class="flat-cert-add-input" @enter="createCert" />
-          <t-button variant="text" size="small" @click="toggleAddCert">{{ addCertVisible ? '取消' : '+ 新增证照' }}</t-button>
+          <t-button variant="text" size="small" @click="toggleAddCert">{{ addCertVisible ? '取消' : '新增证照' }}</t-button>
         </div>
-      </div>
-      <ExtractRulePanel v-if="certTab === '__rules__'" ref="extractRef" :scope="scope" :kb-name="kbName"
-        :kb-id="kbId || ''" :active-category="lastCert" :active="true" embedded />
-      <FleetCertPanel v-else ref="panelRef" :scope="scope" :kb-id="kbId || ''" :initial-category="certTab"
-        direct show-category-name :insurance-tabs="certTab === '保险单'"
-        :hide-group-tabs="hideGroupTabs" drawer-managed @category-change="onCategoryChange" />
-    </div>
+      </template>
+    </t-tabs>
     <div v-else-if="direct || singleCategory" :class="direct ? 'standard-settings-direct' : 'standard-settings-single'">
       <FleetCertPanel ref="panelRef" :scope="scope" :kb-id="kbId || ''" :initial-category="initialCategory"
       :initial-group="initialGroup"
@@ -321,16 +326,13 @@ onUnmounted(() => window.removeEventListener('fleet-categories-changed', onCateg
  * 「单行...」。这里把内容区下限钉在 680px（小屏按 95vw 收缩），
  * 同时禁止横向滚动。
  */
-/* 第 77 轮：车辆档案横向证照标签（与提取规则平级） */
-.flat-cert-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-  min-width: 0;
-
-  :deep(.t-radio-group) { flex-wrap: nowrap; overflow-x: auto; }
+/* 第 82 轮：证照标签改为下划线平级标签（与「设置 · 能耗」同款 t-tabs）。
+   旧的 .flat-cert-tabs 绿块外壳已删除 —— 它是「私造字段设置页」的视觉来源。
+   标签条需要横向可滚：证照多时（车辆档案 8+ 个）不能换行把内容挤下去。 */
+.flat-cert-underline {
+  :deep(.t-tabs__nav-wrap) { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
+  :deep(.t-tabs__nav-item) { white-space: nowrap; flex-shrink: 0; }
+  :deep(.t-tabs__operations) { flex: 0 0 auto; margin-left: 8px; }
 }
 .flat-cert-add { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .flat-cert-add-input { width: 140px; }

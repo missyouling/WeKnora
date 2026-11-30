@@ -1,8 +1,11 @@
 <!--
   随单附件袋（第 78 轮）。
 
-  定位：维保单据在现实中是**一叠纸**——主证之外还有竣工检测单、维修发票、过程照片。
-  这些附件只需要「随单留存 + 页内秒看」，**完全不需要解析**。
+  定位：维保单据在现实中是**一叠纸**——主证之外还有各种凭证扫描件。
+  这些附件只需要「随单留存 + 页内秒看」，**完全不需要解析**，也不需要分类。
+
+  第 82 轮：**彻底删除分类下拉**（竣工检测单/维修发票/结算清单/过程照片/其它附件）。
+  用户选什么就存什么，多一层分类只是强迫用户做无意义的判断。
 
   铁律：
     · 上传走 `/fleet/records/:id/attachments`，后端纯 BYTEA 直存、零解析触发；
@@ -27,8 +30,6 @@
         <button type="button" class="attach-bag__link" data-attach-pick @click="pick">点击选择</button>
         <span class="attach-bag__drop-tip">支持 PDF / JPG / PNG / WEBP，单个 ≤ 20MB</span>
       </div>
-      <t-select v-model="tag" size="small" class="attach-bag__tag" :clearable="false"
-        data-attach-tag :options="tagOptions" />
       <input ref="fileInput" type="file" multiple class="attach-bag__file"
         accept="application/pdf,image/png,image/jpeg,image/webp" @change="onPick" />
     </div>
@@ -37,7 +38,6 @@
     <div v-else-if="!items.length" class="attach-bag__empty"></div>
     <ul v-else class="attach-bag__list">
       <li v-for="a in items" :key="a.id" class="attach-bag__row" :data-attach-id="a.id">
-        <span class="attach-bag__tag-chip">{{ a.tag }}</span>
         <button type="button" class="attach-bag__name" :title="a.file_name" @click="preview(a)">
           {{ a.file_name }}
         </button>
@@ -81,11 +81,6 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ (e: 'changed', count: number): void }>()
 
-/** 附件标签白名单（与后端 fleetAttachmentTags 同源）。 */
-const TAG_OPTIONS = ['竣工检测单', '维修发票', '结算清单', '过程照片', '其它附件']
-const tagOptions = TAG_OPTIONS.map((t) => ({ label: t, value: t }))
-const tag = ref('竣工检测单')
-
 const items = ref<FleetAttachment[]>([])
 const loading = ref(false)
 const dragOver = ref(false)
@@ -121,7 +116,9 @@ function pick() {
 async function upload(files: File[]) {
   if (!files.length || props.readonly) return
   try {
-    const res: any = await uploadFleetRecordAttachments(props.recordId, files, tag.value)
+    // 第 82 轮：不再上传分类标签 —— 用户选的文件直接作为当前记录附件留存。
+    // 后端仍保留 tag 列（历史数据兼容），传空串由后端落默认值。
+    const res: any = await uploadFleetRecordAttachments(props.recordId, files, '')
     const n = Number(res?.data?.count ?? files.length) || files.length
     MessagePlugin.success(`已上传 ${n} 个附件`)
     await load()
@@ -236,7 +233,6 @@ defineExpose({ reload: load })
     cursor: pointer;
     font-size: 13px;
   }
-  &__tag { width: 132px; flex: none; }
   &__file { display: none; }
 
   &__empty {
@@ -255,15 +251,6 @@ defineExpose({ reload: load })
     border-radius: 4px;
     background: var(--td-bg-color-secondarycontainer);
     font-size: 13px;
-  }
-  &__tag-chip {
-    flex: none;
-    font-size: 12px;
-    color: var(--td-text-color-secondary);
-    background: var(--td-bg-color-container);
-    border-radius: 3px;
-    padding: 0 6px;
-    line-height: 18px;
   }
   &__name {
     flex: 1;

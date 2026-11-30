@@ -14,6 +14,29 @@
 // 维护约定：字段清单必须与后端种子保持一致；`fleetCategorySeed.test.ts` 会校验
 // 每个 scope 都有分类、分类字段非空、且每个菜单都能派生 >= 6 个业务列。
 import type { FleetCategorySub } from './fleetCategorySubs'
+import { COST_CARDS } from './fleetCostCards'
+
+/**
+ * 成本管理 4 卡片的分类种子（第 82 轮）。
+ *
+ * 用 fleetCostCards.ts 作为唯一字段源，避免「卡片字段」与「导入映射」
+ * 维护两份清单后逐渐漂移。data_type 直接透传，is_default / filterable
+ * 由 CostField 的 default / filterable 决定。
+ */
+function costCardSeeds(): FleetCategorySeed[] {
+  return COST_CARDS.map((card) => ({
+    name: card.name,
+    subs: card.fields.map((fd) => ({
+      name: fd.name,
+      label: fd.name,
+      data_type: fd.type,
+      is_default: fd.default === true,
+      filterable: fd.filterable === true,
+      enabled: true,
+      width: 0,
+    })) as FleetCategorySub[],
+  }))
+}
 
 export interface FleetCategorySeed {
   name: string
@@ -70,112 +93,8 @@ export const FLEET_CATEGORY_SEEDS: Record<string, FleetCategorySeed[]> = {
       ],
     },
   ],
-  // ---- fleet-cost ----
-  "fleet-cost": [
-    {
-      name: "加油充电",
-      subs: [
-        f("交易类型", { def: true, filt: true }), f("消费类型"),
-        f("卡号"), f("油品/电价类型", { def: true }),
-        f("数量", { dataType: "number", def: true }), f("单价", { dataType: "number", def: true }),
-        f("百公里油耗/电耗", { dataType: "number" }), f("支付方式"),
-        f("税率", { dataType: "number" }), f("税额", { dataType: "number" }),
-        f("来源发票号"), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("金额", { dataType: "number", def: true }),
-      ],
-    },
-    {
-      name: "路桥费",
-      subs: [
-        f("费用类型", { def: true, filt: true }), f("通行起始日期", { dataType: "date", def: true }),
-        f("通行截止日期", { dataType: "date", def: true }), f("入口站/起点"),
-        f("出口站/终点"), f("停车场名称"),
-        f("税率", { dataType: "number" }), f("税额", { dataType: "number", def: true }),
-        f("含税金额", { dataType: "number", def: true }), f("停车费", { dataType: "number" }),
-        f("支付方式"), f("票据号码"),
-        f("来源发票号"), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("金额", { dataType: "number", def: true }),
-      ],
-    },
-    {
-      name: "维修保养费",
-      subs: [
-        f("维修项目", { def: true, filt: true }), f("维修类别", { def: true }),
-        f("维修厂/供应商"), f("工单号"),
-        f("工时费", { dataType: "number", def: true }), f("材料费", { dataType: "number", def: true }),
-        f("发票号"), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("金额", { dataType: "number", def: true }),
-      ],
-    },
-    {
-      name: "保险理赔",
-      subs: [
-        f("理赔单号", { def: true, filt: true }), f("关联保单号"),
-        f("保险公司"), f("险种"),
-        f("出险日期", { dataType: "date", def: true }), f("报案日期", { dataType: "date" }),
-        f("司机姓名"), f("事故类型"),
-        f("事故地点"), f("事故责任"),
-        f("定损金额", { dataType: "number", def: true }), f("赔付日期", { dataType: "date" }),
-        f("赔付方式"), f("理赔状态", { def: true }),
-        f("免赔金额", { dataType: "number" }), f("自付金额", { dataType: "number" }),
-        f("结案日期", { dataType: "date" }), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("金额", { dataType: "number", def: true }),
-      ],
-    },
-    {
-      name: "违章处理",
-      subs: [
-        f("违章单号", { def: true, filt: true }), f("司机姓名"),
-        f("违章类型", { def: true }), f("违章行为"),
-        f("违章地点"), f("违章代码"),
-        f("扣分", { dataType: "number", def: true }), f("处罚决定书号"),
-        f("处理状态", { def: true }), f("处理人"),
-        f("处理日期", { dataType: "date" }), f("缴款日期", { dataType: "date" }),
-        f("缴款金额", { dataType: "number" }), f("缴款方式"),
-        f("是否已缴款"), f("责任人"),
-        f("承担方"), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("金额", { dataType: "number", def: true }),
-      ],
-    },
-    {
-      name: "辅材记录",
-      subs: [
-        f("类型", { def: true, filt: true }), f("数量", { dataType: "number", def: true }),
-        f("单价（元）", { dataType: "number", def: true }), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("金额", { dataType: "number", def: true }),
-        f("品牌规格", { def: true }), f("领用人", { def: true }),
-        f("领用日期", { dataType: "date", def: true }), f("供应商"),
-        f("付款状态"),
-      ],
-    },
-    {
-      name: "请车记录",
-      subs: [
-        f("申请人", { def: true, filt: true }), f("事由", { dataType: "textarea", def: true }),
-        f("开始时间", { dataType: "date", def: true }), f("结束时间", { dataType: "date" }),
-        f("审批人"), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("用车地点", { def: true }),
-        f("随行人数", { dataType: "number", def: true }), f("审批状态", { def: true }),
-      ],
-    },
-  ],
-  // ---- inspection ----
-  "inspection": [
-    {
-      name: "年检管理",
-      subs: [
-        f("年检类型", { def: true, filt: true }), f("检验周期"),
-        f("上次年检日期", { dataType: "date" }), f("下次年检日期", { dataType: "date", def: true }),
-        f("到期提醒天数", { dataType: "number" }), f("提醒状态"),
-        f("逾期天数", { dataType: "number" }), f("办理状态", { def: true }),
-        f("送检日期", { dataType: "date" }), f("送检人"),
-        f("检测站"), f("检测结果", { def: true }),
-        f("检验有效期", { dataType: "date" }), f("总费用", { dataType: "number" }),
-        f("发票号"), f("备注", { dataType: "textarea" }),
-        f("车牌号", { def: true, filt: true }), f("金额", { dataType: "number", def: true }),
-      ],
-    },
-  ],
+  // ---- fleet-cost（第 82 轮：4 张卡片，字段由 fleetCostCards.ts 单一来源派生）----
+  "fleet-cost": costCardSeeds(),
   // ---- maintain ----
   // 第 78 轮：维保记录收敛为 2 个核心业务分类。
   // 原「合格证」并入「二级维护」（二级维护竣工出厂合格证 + 质量保证卡本就是同一份单据），
@@ -221,11 +140,9 @@ export const FLEET_CATEGORY_SEEDS: Record<string, FleetCategorySeed[]> = {
         f("质量检验员", { def: true }), f("承修方电话"),
       ],
     },
-  ],
-  // ---- tire ----
-  "tire": [
     {
-      name: "轮胎管理",
+      // 第 82 轮：原「轮胎管理」并入维保，字段沿用（一枚轮胎一条记录）。
+      name: "轮胎更换",
       subs: [
         f("轮胎编号", { def: true, filt: true }), f("品牌", { def: true }),
         f("规格型号", { def: true }), f("轮胎类型"),

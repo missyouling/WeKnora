@@ -10,24 +10,13 @@
     <div class="fleet-main">
       <div class="fleet-layout">
         <!-- 侧边栏菜单 -->
+        <!-- 第 82 轮：侧边栏极简为 4 项单级入口。
+             旧的「成本管理」折叠组 + 7 个二级子菜单整体下线 —— 它们现在是
+             「成本管理」页里的 4 张 KPI 卡片，侧边栏不再承载第二层导航。 -->
         <div class="fleet-sidebar">
           <div v-for="item in sideItems" :key="item.key" class="fleet-side-item"
             :class="{ active: activeTab === item.key }" @click="switchTab(item.key)">
             <t-icon :name="item.icon" size="16px" /><span>{{ item.label }}</span>
-          </div>
-          <div class="fleet-side-group">
-            <div class="fleet-side-group-head" @click="costOpen = !costOpen">
-              <t-icon name="money" size="16px" /><span>成本管理</span>
-              <t-icon :name="costOpen ? 'chevron-up' : 'chevron-down'" size="14px" class="fleet-side-group-arrow" />
-            </div>
-            <transition name="side-group">
-              <div v-if="costOpen" class="fleet-side-group-items">
-                <div v-for="item in costItems" :key="item.key" class="fleet-side-item fleet-side-item--sub"
-                  :class="{ active: activeTab === item.key }" @click="switchTab(item.key)">
-                  <t-icon :name="item.icon" size="15px" /><span>{{ item.label }}</span>
-                </div>
-              </div>
-            </transition>
           </div>
         </div>
         <!-- 内容区：12 个菜单统一三段式中台布局（KPI + 工具栏 + 列表 + 抽屉）。
@@ -42,43 +31,26 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import FleetRecordList from './FleetRecordList.vue'
 
+/**
+ * 第 82 轮：车队只保留 4 个单级入口。
+ *
+ * 轮胎管理并入「维保记录 → 轮胎更换」卡片；年检管理下线（年检已由
+ * 行驶证 → 年检日期 自动联动）；成本管理改为单页 4 卡片。
+ */
 const sideItems = [
   { key: 'vehicle-archive', label: '车辆档案', icon: 'view-module' },
   { key: 'driver-archive', label: '司机档案', icon: 'user' },
   { key: 'maintain-archive', label: '维保记录', icon: 'tools' },
-  { key: 'tire', label: '轮胎管理', icon: 'circle' },
-  { key: 'inspection', label: '年检管理', icon: 'check-rectangle' },
+  { key: 'cost', label: '成本管理', icon: 'money' },
 ]
-
-const costItems = [
-  { key: 'fuel-charge', label: '加油充电', icon: 'thunder' },
-  { key: 'road-toll', label: '路桥费', icon: 'map' },
-  { key: 'repair-cost', label: '维修保养费', icon: 'tools' },
-  { key: 'insurance-claim', label: '保险理赔', icon: 'wallet' },
-  { key: 'violation', label: '违章处理', icon: 'flag' },
-  { key: 'material', label: '辅材记录', icon: 'tag' },
-  { key: 'car-request', label: '请车记录', icon: 'calendar' },
-]
-
-// 成本管理折叠状态：默认展开，记忆到 localStorage（Q6 决策）。
-const COST_OPEN_KEY = ['weknora', 'fleet', 'cost', 'open'].join('-')
-const costOpen = ref((() => {
-  try {
-    const saved = localStorage.getItem(COST_OPEN_KEY)
-    return saved === null ? true : saved === '1'
-  } catch { return true }
-})())
-watch(costOpen, (v) => {
-  try { localStorage.setItem(COST_OPEN_KEY, v ? '1' : '0') } catch { /* ignore */ }
-})
 
 const route = useRoute()
 const router = useRouter()
-const validTabs = [...sideItems, ...costItems].map((i) => i.key)
+const validTabs = sideItems.map((i) => i.key)
 const queryTab = route.query.tab as string
 const activeTab = ref(validTabs.includes(queryTab) ? queryTab : 'vehicle-archive')
 const switchTab = (key: string) => {
