@@ -1162,13 +1162,15 @@ const detailTitle = computed(() => {
         : dormSubView.value === 'stay' ? (add ? '安排入住' : '住宿详情')
           : dormSubView.value === 'asset' ? (add ? '新增资产' : '资产详情')
             : (add ? '新增费用记录' : '费用详情')
-    return key ? `${base} · ${key}` : base
+    // 第 80 轮：去掉「 · 编号」后缀，标题固定 4~6 字
+    return base
   }
   const base = !detailRow.value ? '新增员工'
     : socialRecord ? '社保记录详情'
       : activeTab.value === 'hr-contract' ? '合同详情'
         : rosterStatusView.value === '离职' ? '离职详情' : '员工详情'
-  return name ? `${base} · ${name}` : base
+  // 第 80 轮：去掉「 · 姓名」后缀
+  return base
 })
 
 /**

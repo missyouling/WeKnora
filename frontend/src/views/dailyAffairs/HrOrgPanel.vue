@@ -68,7 +68,6 @@
           <span class="org-form__label">是否为租户</span>
           <div class="org-form__switch">
             <t-switch v-model="activeUnit.is_tenant" data-org-tenant-switch />
-            <span class="org-form__hint">开启后可维护租户档案与分摊子项</span>
           </div>
         </div>
         <template v-if="activeUnit.is_tenant">

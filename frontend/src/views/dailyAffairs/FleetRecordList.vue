@@ -171,7 +171,8 @@
 
     <!-- 详情抽屉：左 PDF 预览 + 右 subs 驱动表单 -->
     <BusinessSplitDetailDrawer v-model:visible="detailVisible" :title="detailTitle" :row="detailRow"
-      :page-no="detailPageNo" :form="editForm" :fields="drawerFields" :sub-fields="drawerSubFields"
+      :page-no="detailPageNo" :total-pages="detailTotalPages"
+      :form="editForm" :fields="drawerFields" :sub-fields="drawerSubFields"
       :supports-sub-fields="false" :dirty="detailDirty" :saving="saving" :storage-key="'weknora-fleet-detail-width'"
       :show-preview="!!detailKnowledgeId" :block-title="menuLabel" @save="saveDetail" @delete="onDetailDelete">
       <template #field-车牌号>
@@ -977,7 +978,22 @@ const detailKnowledgeId = computed(() =>
   detailRow.value?.doc_knowledge_id || detailRow.value?.data?.['源文件ID'] || '',
 )
 const detailPageNo = computed(() => Number(detailRow.value?.data?.['页码']) || 1)
-const detailTitle = computed(() => `${menuLabel.value}详情${detailRow.value?.file_name ? ' · ' + detailRow.value.file_name : ''}`)
+// 第 80 轮：抽屉标题极简化为 4 字（`档案详情` / `维保详情` / `成本详情`）。
+// 旧实现把源文件名拼进标题，再叠加错误渲染的 P1 页码标，长成
+// 「车辆档案详情 · 道路运输许可证正本2023.3.20.pdfP1」。
+const detailTitle = computed(() => {
+  const scope = meta.value.scope
+  if (scope === 'maintain') return '维保详情'
+  if (scope === 'fleet-cost') return '成本详情'
+  if (scope === 'vehicle' || scope === 'driver') return '档案详情'
+  return `${menuLabel.value}详情`
+})
+/** 源文件总页数：>1 才允许显示页码胶囊（单页文件不出现 P1）。 */
+const detailTotalPages = computed(() => {
+  const d = detailRow.value?.data || {}
+  const n = Number(d['总页数'] ?? d['页数'] ?? d['page_count'] ?? 0)
+  return Number.isFinite(n) && n > 0 ? n : 1
+})
 
 const drawerFields = computed(() => {
   const base = (activeSubs.value || [])

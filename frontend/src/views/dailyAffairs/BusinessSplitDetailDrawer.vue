@@ -24,10 +24,11 @@
     <template #title>
       <slot name="title">
         <span class="detail-title-main">{{ title }}</span>
-        <!-- 物理页码胶囊：与列表 P 标同一套绿底样式。此前用 row-page-badge，
-             而该类只在父页面 scoped 样式里定义、命中不到子组件，渲染成裸文本，
-             标题变成「发票详情 · 26507903330500014563P9」。 -->
-        <span v-if="pageNo >= 1" class="bsd-page-badge">P{{ pageNo }}</span>
+        <!-- 物理页码胶囊：与列表 P 标同一套绿底样式。
+             第 80 轮：仅当**同一源文件实际拆分为 > 1 页**时才显示 ——
+             单页文件（车辆档案、维保单据等）恒显示 P1 属于串用发票分页标，
+             标题会变成「档案详情 · xxx.pdfP1」。 -->
+        <span v-if="totalPages > 1 && pageNo >= 1" class="bsd-page-badge">P{{ pageNo }}</span>
       </slot>
     </template>
 
@@ -194,6 +195,8 @@ const props = withDefaults(defineProps<{
   /** 第 48 轮：按分组渲染（花名册 11 分组），为空时退回单块渲染 */
   groups?: { key: string; label: string; fields: any[] }[]
   pageNo?: number
+  /** 源文件总页数（第 80 轮）：<=1 时隐藏页码标，避免单页文件出现 P1 */
+  totalPages?: number
   /** 表单状态（父级持有，组件只绑定） */
   form: any
   fields?: DetailFieldMeta[]
@@ -238,6 +241,7 @@ const props = withDefaults(defineProps<{
   title: '',
   row: null,
   pageNo: 0,
+  totalPages: 1,
   fields: () => [],
   subFields: () => [],
   supportsSubFields: false,

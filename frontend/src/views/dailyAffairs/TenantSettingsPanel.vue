@@ -29,7 +29,7 @@
                 </div>
                 <div class="form-item">
                   <label>租户编号</label>
-                  <t-input v-model="tenantForm.tenant_no" placeholder="选填" />
+                  <t-input v-model="tenantForm.tenant_no" placeholder="" />
                 </div>
                 <div class="form-item">
                   <label>分摊方式</label>
@@ -37,23 +37,23 @@
                 </div>
                 <div class="form-item">
                   <label>租赁日期</label>
-                  <t-date-picker v-model="tenantForm.lease_start" format="YYYY-MM-DD" value-type="YYYY-MM-DD" placeholder="选填" clearable />
+                  <t-date-picker v-model="tenantForm.lease_start" format="YYYY-MM-DD" value-type="YYYY-MM-DD" placeholder="" clearable />
                 </div>
                 <div class="form-item">
                   <label>租赁年限（年）</label>
-                  <t-input v-model.number="tenantForm.lease_years" type="number" placeholder="选填" />
+                  <t-input v-model.number="tenantForm.lease_years" type="number" placeholder="" />
                 </div>
                 <div class="form-item">
                   <label>单位联系人</label>
-                  <t-input v-model="tenantForm.contact" placeholder="选填" />
+                  <t-input v-model="tenantForm.contact" placeholder="" />
                 </div>
                 <div class="form-item">
                   <label>联系电话</label>
-                  <t-input v-model="tenantForm.phone" placeholder="选填" />
+                  <t-input v-model="tenantForm.phone" placeholder="" />
                 </div>
                 <div class="form-item form-item--full">
                   <label>备注</label>
-                  <t-textarea v-model="tenantForm.remark" :maxlength="500" placeholder="选填" />
+                  <t-textarea v-model="tenantForm.remark" :maxlength="500" placeholder="" />
                 </div>
               </div>
               <div class="form-actions">
@@ -96,7 +96,7 @@
                   </div>
                   <div class="form-item">
                     <label>租户编号</label>
-                    <t-input v-model="tenantForm.tenant_no" placeholder="选填" />
+                    <t-input v-model="tenantForm.tenant_no" placeholder="" />
                   </div>
                   <div class="form-item">
                     <label>分摊方式</label>
@@ -104,23 +104,23 @@
                   </div>
                   <div class="form-item">
                     <label>租赁日期</label>
-                    <t-date-picker v-model="tenantForm.lease_start" format="YYYY-MM-DD" value-type="YYYY-MM-DD" placeholder="选填" clearable />
+                    <t-date-picker v-model="tenantForm.lease_start" format="YYYY-MM-DD" value-type="YYYY-MM-DD" placeholder="" clearable />
                   </div>
                   <div class="form-item">
                     <label>租赁年限（年）</label>
-                    <t-input v-model.number="tenantForm.lease_years" type="number" placeholder="选填" />
+                    <t-input v-model.number="tenantForm.lease_years" type="number" placeholder="" />
                   </div>
                   <div class="form-item">
                     <label>单位联系人</label>
-                    <t-input v-model="tenantForm.contact" placeholder="选填" />
+                    <t-input v-model="tenantForm.contact" placeholder="" />
                   </div>
                   <div class="form-item">
                     <label>联系电话</label>
-                    <t-input v-model="tenantForm.phone" placeholder="选填" />
+                    <t-input v-model="tenantForm.phone" placeholder="" />
                   </div>
                   <div class="form-item form-item--full">
                     <label>备注</label>
-                    <t-textarea v-model="tenantForm.remark" :maxlength="500" placeholder="选填" />
+                    <t-textarea v-model="tenantForm.remark" :maxlength="500" placeholder="" />
                   </div>
                 </div>
                 <div class="form-actions">

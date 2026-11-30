@@ -13,9 +13,8 @@
 <template>
   <div class="attach-bag" data-attach-bag>
     <div class="attach-bag__head">
-      <span class="attach-bag__title">相关附件</span>
+      <span class="attach-bag__title">附件</span>
       <span class="attach-bag__count" v-if="items.length">{{ items.length }} 个</span>
-      <span class="attach-bag__hint">仅随单留存，不做解析</span>
     </div>
 
     <!-- 拖拽区 + 标签选择：标签统一作用于本批 -->

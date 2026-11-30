@@ -1326,9 +1326,8 @@ const openDetail = async (row: ContractRow) => {
   fillEditForm()
 }
 
-const detailTitle = computed(() =>
-  currentRow.value?.contract_no ? `合同详情 · ${currentRow.value.contract_no}` : '合同详情'
-)
+// 第 80 轮：标题极简化，去掉合同编号后缀
+const detailTitle = computed(() => '合同详情')
 
 // 提取质量与溯源：详情接口的 custom_metadata（多份合同时按当前合同定位 index）。
 // 详情未返回前为空质量 → 面板静默，不抢占视觉。

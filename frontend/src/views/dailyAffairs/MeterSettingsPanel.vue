@@ -66,11 +66,11 @@
           </div>
           <div class="form-item">
             <label>管理人员</label>
-            <t-input v-model="meterForm.manager" placeholder="选填" />
+            <t-input v-model="meterForm.manager" placeholder="" />
           </div>
           <div class="form-item">
             <label>联系方式</label>
-            <t-input v-model="meterForm.contact" placeholder="选填" />
+            <t-input v-model="meterForm.contact" placeholder="" />
           </div>
           <div class="form-item">
             <label>抄表方式</label>
@@ -82,12 +82,12 @@
           <div class="form-item">
             <label>安装日期</label>
             <t-date-picker v-model="meterForm.install_date" format="YYYY-MM-DD" value-type="YYYY-MM-DD"
-              placeholder="选填" clearable style="width: 100%" />
+              placeholder="" clearable style="width: 100%" />
           </div>
         </div>
         <div class="form-item form-item--full">
           <label>备注</label>
-          <t-textarea v-model="meterForm.remark" :maxlength="500" placeholder="选填" />
+          <t-textarea v-model="meterForm.remark" :maxlength="500" placeholder="" />
         </div>
         <!-- 第 77 轮：内嵌抽屉时不再有第二套保存/取消，只留「收起」把草稿并回列表 -->
         <div class="meter-form-actions">
@@ -170,11 +170,11 @@
               </div>
               <div class="form-item">
                 <label>管理人员</label>
-                <t-input v-model="meterForm.manager" placeholder="选填" />
+                <t-input v-model="meterForm.manager" placeholder="" />
               </div>
               <div class="form-item">
                 <label>联系方式</label>
-                <t-input v-model="meterForm.contact" placeholder="选填" />
+                <t-input v-model="meterForm.contact" placeholder="" />
               </div>
               <div class="form-item">
                 <label>抄表方式</label>
@@ -186,12 +186,12 @@
               <div class="form-item">
                 <label>安装日期</label>
                 <t-date-picker v-model="meterForm.install_date" format="YYYY-MM-DD" value-type="YYYY-MM-DD"
-              placeholder="选填" clearable style="width: 100%" />
+              placeholder="" clearable style="width: 100%" />
               </div>
             </div>
             <div class="form-item form-item--full">
               <label>备注</label>
-              <t-textarea v-model="meterForm.remark" :maxlength="500" placeholder="选填" />
+              <t-textarea v-model="meterForm.remark" :maxlength="500" placeholder="" />
             </div>
             <div class="meter-form-actions">
               <template v-if="props.embedded">

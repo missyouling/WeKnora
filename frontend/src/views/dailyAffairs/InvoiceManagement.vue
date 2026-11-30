@@ -1680,9 +1680,9 @@ const openDetail = async (row: InvoiceRow) => {
   } catch { /* 详情刷新失败不影响查看 */ }
 }
 
-const detailTitle = computed(() =>
-  currentRow.value?.invoiceNo ? `发票详情 · ${currentRow.value.invoiceNo}` : '发票详情'
-)
+// 第 80 轮：抽屉标题极简化 —— 只保留 4 字「发票详情」，不再拼发票号
+// （长编号会把标题挤到一行放不下，且编号在表单里已经有了）。
+const detailTitle = computed(() => '发票详情')
 
 // ---- 字段编辑 + 手动保存 ----
 // 明细子列口径（单一权威源 = 分类字段配置中 items 字段的 sub_fields，设置抽屉可编辑）。

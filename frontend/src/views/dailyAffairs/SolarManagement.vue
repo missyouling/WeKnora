@@ -902,7 +902,8 @@ const activeMenu = ref<'overview' | 'grid-fee' | 'subsidy-fee' | 'meter'>('overv
 const detailForm = ref<Record<string, any>>({})
 
 const it = computed(() => currentRow.value?.item || {})
-const detailTitle = computed(() => currentRow.value?.fileName || '账单详情')
+// 第 80 轮：标题极简化，不再回落源文件名（长文件名会把标题撑爆）
+const detailTitle = computed(() => '账单详情')
 const currentStatus = computed(() => (currentRow.value ? statusOf(currentRow.value) : { label: '--', theme: 'default' as const }))
 const metricPeriod = computed(() => metricPeriodOf(it.value))
 

@@ -4,7 +4,6 @@
     <div class="header">
       <div class="header-title">
         <h2>能耗管理</h2>
-        <p class="header-subtitle">市电、光伏账单自动解析归档；电、水、气按表计录入自动汇总</p>
       </div>
     </div>
 

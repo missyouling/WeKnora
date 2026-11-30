@@ -1009,9 +1009,8 @@ const filterFields = computed<FilterFieldSpec[]>(() => [
 ])
 const onVisibleColKeysChange = (keys: string[]) => { visibleColKeys.value = keys }
 
-const detailTitle = computed(() =>
-  currentRow.value?.apNo ? `公告详情 · ${currentRow.value.apNo}` : '公告详情'
-)
+// 第 80 轮：标题极简化，去掉编号后缀
+const detailTitle = computed(() => '公告详情')
 
 // 提取质量与溯源：详情接口的 custom_metadata（多条记录时按当前记录定位 index）。
 // 详情未返回前为空质量 → 面板静默，不抢占视觉。

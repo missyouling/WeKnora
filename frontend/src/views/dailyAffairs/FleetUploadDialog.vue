@@ -2,12 +2,11 @@
   <t-dialog :visible="visible" :header="dialogTitle" width="640px" :footer="false" placement="center"
     class="fleet-upload-dialog" @close="onClose" @update:visible="(v: boolean) => (v || onClose())">
     <div class="fu-body">
-      <!-- 证照类型选择 -->
+      <!-- 证照类型选择：必填靠 Label 前的红色星号表达，不再挂一整句解释文案 -->
       <div class="fu-type-row">
-        <span class="fu-type-label">{{ typeFieldLabel }}</span>
+        <span class="fu-type-label"><em class="fu-required">*</em>{{ typeFieldLabel }}</span>
         <t-select v-model="selectedType" :options="typeOptions" :placeholder="typeFieldLabel"
           class="fu-type-select" style="width: 220px" />
-        <span class="fu-type-tip">{{ typeTip }}</span>
       </div>
 
       <!-- 拖拽/点击选择区 -->
@@ -57,7 +56,6 @@
 
       <!-- 底部操作 -->
       <div class="fu-footer">
-        <span class="fu-footer-tip">关闭弹窗后任务在后台继续执行</span>
         <t-button variant="outline" size="small" @click="onClose">关闭</t-button>
       </div>
     </div>
@@ -140,7 +138,6 @@ const scopeDesc = computed(() => getScope(props.scope))
 const isInvoice = computed(() => scopeDesc.value?.kind === 'invoice')
 const dialogTitle = computed(() => props.title || `上传${scopeDesc.value?.uploadNoun || '证照'}`)
 const typeFieldLabel = computed(() => scopeDesc.value?.uploadTypeLabel || '证照类型')
-const typeTip = computed(() => scopeDesc.value?.uploadTypeTip || `必须选择${typeFieldLabel.value}，上传后按所选类型归类提取`)
 
 // 证照类型选项必须响应式：父组件 uploadTypeOptions 随分类加载/设置变更更新，
 // 若用一次性求值会冻结为初始快照（分类尚未加载时只有内置类型，自定义类型缺失）
@@ -598,16 +595,18 @@ onBeforeUnmount(() => {
   gap: 10px;
   margin-bottom: 14px;
 
+  /* 必填星号：替代整句「必须选择证照类型…」解释文案（第 80 轮） */
+  .fu-required {
+    font-style: normal;
+    color: var(--td-error-color);
+    margin-right: 2px;
+  }
   .fu-type-label {
     font-size: 13px;
     color: var(--td-text-color-primary);
     white-space: nowrap;
   }
 
-  .fu-type-tip {
-    font-size: 12px;
-    color: var(--td-text-color-placeholder);
-  }
 }
 
 .fu-dropzone {

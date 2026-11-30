@@ -68,7 +68,7 @@
               </div>
               <div class="cfg-field cfg-field--wide">
                 <label>备注</label>
-                <t-textarea v-model="card.remark" size="small" :maxlength="200" placeholder="选填" :autosize="{ minRows: 1, maxRows: 3 }" />
+                <t-textarea v-model="card.remark" size="small" :maxlength="200" placeholder="" :autosize="{ minRows: 1, maxRows: 3 }" />
               </div>
             </div>
             <div class="cfg-footer">

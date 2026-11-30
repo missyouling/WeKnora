@@ -16,11 +16,14 @@ test('上传弹窗证照类型必选：删除「自动识别」，占位符为�
   assert.equal(getScope('invoice')?.uploadTypeLabel, '发票类型')
 })
 
-test('上传提示文案明确必选：必须选择证照类型，按所选类型归类提取', () => {
-  // 文案收进 registry：车队保留「必须选择…」口径，发票为「选择发票类型…」
-  assert.equal(getScope('vehicle')?.uploadTypeTip, '必须选择证照类型，上传后按所选类型归类提取')
-  assert.equal(getScope('invoice')?.uploadTypeTip, '选择发票类型，上传后按所选类型归档归类')
-  assert.match(dialog, /uploadTypeTip/)
+test('上传弹窗必填以红色星号表达，不再渲染冗长解释文案（第 80 轮）', () => {
+  // 需求：删掉「必须选择证照类型，上传后按所选类型归类提取」这类 AI 化引导句，
+  // 必填语义改由 Label 前的红色 * 承担。
+  assert.match(dialog, /fu-required/, '必须存在必填星号元素')
+  assert.match(dialog, /<em class="fu-required">\*<\/em>/, '星号必须在 Label 前')
+  assert.doesNotMatch(dialog, /fu-type-tip/, '不得再渲染解释性提示文案')
+  assert.doesNotMatch(dialog, /uploadTypeTip\}`/, '不得在模板里回落到 uploadTypeTip 文案')
+  assert.doesNotMatch(dialog, /关闭弹窗后任务在后台继续执行/, '底部冗余提示必须删除')
 })
 
 test('未选择证照类型时禁止添加文件并提示', () => {
