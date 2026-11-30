@@ -98,13 +98,12 @@ test('computeAutoColumnWidth：表头比内容宽时以表头为准', () => {
   assert.ok(w >= textRenderWidth('交易后余额'), '表头不得被截断')
 })
 
-test('computeAutoColumnWidth：受 minW/maxW 夹取', () => {
-  const tiny = computeAutoColumnWidth({ label: 'A', values: ['1'], width: 0, minW: 70, maxW: 400 })
-  assert.ok(tiny >= 70)
-  const huge = computeAutoColumnWidth({
-    label: 'X', values: ['超'.repeat(120)], width: 0, minW: 70, maxW: 400,
-  })
-  assert.equal(huge, 400, '超长内容必须被 maxW 夹住')
+test('computeAutoColumnWidth：第 81 轮起 minW/maxW 由固定口径取代', () => {
+  // 新口径：下限 MIN_NATURAL_WIDTH=64（且不低于表头宽），长文本上限 LONG_TEXT_CAP=260
+  const tiny = computeAutoColumnWidth({ label: 'A', values: ['1'], width: 0 })
+  assert.ok(tiny >= 64, `最小宽不得低于 64，实际 ${tiny}`)
+  const huge = computeAutoColumnWidth({ label: 'X', values: ['超'.repeat(120)], width: 0 })
+  assert.equal(huge, 260, '超长内容必须被 LONG_TEXT_CAP=260 夹住')
 })
 
 test('computeAutoColumnWidth：空行集不崩且不小于表头宽', () => {

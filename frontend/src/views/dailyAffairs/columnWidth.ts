@@ -109,13 +109,33 @@ export function tableScrollOf(
 //
 // 本引擎的规则（全站唯一出口）：
 //   · width > 0            → 严格按用户配置的像素宽（仅做 60~600 安全夹取）
-//   · width === 0 纯数字列 → clamp(内容宽, 64, 84)，短数字列绝不虚胖
-//   · width === 0 其它列   → clamp(max(表头宽, 最大单元格宽) + 28, minW, maxW)
-//                           默认 maxW=600（与字段配置上限一致），不提前砍内容
+//   · width === 0          → naturalWidth = max(headerMinWidth, contentWidth, 64)
+//                           其中 headerMinWidth = measure(label) + 24 + 10，
+//                                contentWidth  = measure(最长采样) + 24 + 8（长文本夹 260）
+//
+// 第 81 轮修正（上一轮的两处偏差）：
+//   ① 纯数字列曾被强行封顶 84px —— 5 字表头（垃圾处置费 / 二次供水费 /
+//      污水处理费）在 84px 里放不下，表头被省略。现改为**表头零截断硬下限**：
+//      任何列的自然宽都 >= measure(表头) + 24 + 10，与是否数字列无关。
+//   ② 富余宽度不再靠 minWidth 倾倒给文本列（那会让「抄表人」虚胖到 108px），
+//      改为所有列显式 width + `distributeSurplus` 克制均摊（每列 <=16px），
+//      残余空白交给页面追加的 `__spacer__` 弹性列。
 // ---------------------------------------------------------------------------
 
-/** 短数字列的宽度区间：`倍率`/`单价`/`补差`/`起度`/`止度`/`床位数` 都落在这里。 */
-export const NUMERIC_COL_MIN = 64
+/** 单元格左右 padding 之和（t-size-s 实测 12 + 12）。 */
+export const CELL_H_PADDING = 24
+/** 表头额外缓冲：给排序图标与视觉呼吸留位。 */
+export const HEADER_BUFFER = 10
+/** 内容额外缓冲：防止字体渲染差异导致最后一字被省略。 */
+export const CONTENT_BUFFER = 8
+/** 长文本列上限：备注这类可折行列不参与撑宽，超过即夹住。 */
+export const LONG_TEXT_CAP = 260
+/** 任何列的自然宽下限。 */
+export const MIN_NATURAL_WIDTH = 64
+
+/** @deprecated 第 81 轮起不再对数字列单独封顶，保留导出仅为兼容旧引用。 */
+export const NUMERIC_COL_MIN = MIN_NATURAL_WIDTH
+/** @deprecated 同上：84px 封顶已废除（它截断 5 字表头）。 */
 export const NUMERIC_COL_MAX = 84
 
 /** 纯数字/金额/百分比（允许千分位与负号），用于判定「短数字列」。 */
@@ -162,45 +182,103 @@ export interface AutoColumnWidthArgs {
   minW?: number
   /** 自适应上限，默认 MAX_COL_WIDTH(600) */
   maxW?: number
+  /** 表格容器宽度（仅作上下文，富余宽度由 distributeSurplus 处理） */
+  containerWidth?: number
+}
+
+/**
+ * 表头硬下限：`measure(label) + padding + buffer`。
+ *
+ * 这是「表头零省略」的唯一保证。5 字表头（垃圾处置费）→ 75 + 24 + 10 = 109px，
+ * 上一轮被 84px 封顶后显示成「垃圾处置…」，就是缺了这道下限。
+ */
+export function headerMinWidthOf(label: string): number {
+  return Math.ceil(textRenderWidth(label) + CELL_H_PADDING + HEADER_BUFFER)
+}
+
+/**
+ * 内容宽：`measure(最长采样) + padding + buffer`，长文本按 LONG_TEXT_CAP 夹住。
+ *
+ * 空白/未采样时返回 0，由调用方与表头下限取大 —— 空表格也不该塌成 64px。
+ */
+function contentWidthOf(values: ReadonlyArray<string | number | null | undefined>): number {
+  let maxW = 0
+  for (const v of values) {
+    if (v === null || v === undefined) continue
+    const s = String(v).trim()
+    if (!s) continue
+    const w = textRenderWidth(s)
+    if (w > maxW) maxW = w
+  }
+  if (maxW === 0) return 0
+  return Math.ceil(maxW + CELL_H_PADDING + CONTENT_BUFFER)
+}
+
+/**
+ * 一列的自适应自然宽 = max(表头下限, 内容宽, 64)。
+ *
+ * 注意这里**不区分数字列与文本列**：数字列的表头同样要完整显示，
+ * 而数字内容本身窄（`5.22` 32px），自然宽会落到表头下限（64~82），
+ * 所以「短数字列紧缩」与「表头不省略」可以同时成立。
+ */
+export function naturalWidthOf(
+  label: string,
+  values: ReadonlyArray<string | number | null | undefined>,
+): number {
+  const header = headerMinWidthOf(label)
+  const content = Math.min(contentWidthOf(values), LONG_TEXT_CAP)
+  return Math.max(header, content, MIN_NATURAL_WIDTH)
 }
 
 /**
  * 计算一列的最终像素宽（全站唯一出口）。
  *
- * 纯数字列额外收紧到 64~84：一屏能放下更多列，且数字右对齐后视觉不散。
- * 其它列按「表头与最长内容取大 + 28 padding」计算，不做 150 封顶 ——
- * 这是「长文本不被截断」与「短数字不虚胖」能同时成立的关键。
+ * `width > 0` → 严格取配置值（仅做 60~600 安全夹取，绝不因容器宽而拉伸）；
+ * `width === 0`（或未配置） → `naturalWidthOf`。
+ *
+ * `containerWidth` 参数在此函数内**不参与计算** —— 富余宽度由
+ * `distributeSurplus` 统一处理，避免「同一列在不同容器下算出不同宽」。
+ * 保留该参数只是为了让调用方把上下文传进来（便于将来扩展）。
  */
 export function computeAutoColumnWidth(args: AutoColumnWidthArgs): number {
   const configured = Number(args.width) || 0
-  // width > 0：严格落实用户配置（仍夹在安全区间，防 9999 撑爆表格）
   if (configured > 0) {
     return Math.min(Math.max(configured, MIN_COL_WIDTH), MAX_COL_WIDTH)
   }
+  return naturalWidthOf(args.label, args.values)
+}
 
-  const headerW = textRenderWidth(args.label)
-  let maxCellW = 0
-  let allNumeric = true
-  let hasValue = false
-  for (const v of args.values) {
-    if (v === null || v === undefined || String(v).trim() === '') continue
-    hasValue = true
-    const s = String(v)
-    if (allNumeric && !NUMERIC_VALUE_RE.test(s)) allNumeric = false
-    const w = textRenderWidth(s)
-    if (w > maxCellW) maxCellW = w
-  }
+/**
+ * 富余宽度克制均摊（每列增幅上限 16px）。
+ *
+ * 这是「宽屏下短文本列虚胖」的根治手段。TDesign 的 table-layout:fixed 会把
+ * 富余宽度按比例灌给各列，`抄表人`（李永娇）因此从 79px 涨到 108px。
+ * 本函数把「允许的增幅」算出来，页面据此给列加宽；剩余空白交给 spacer 列。
+ *
+ * @param naturalWidths 每列的自然宽（固定列传配置值）
+ * @param autoFlags     该列是否为自适应（true 才允许加宽；固定列必须 false）
+ * @param containerWidth 表格容器实测宽度
+ * @returns 与输入等长的增幅数组（固定列恒 0）
+ */
+export function distributeSurplus(
+  naturalWidths: ReadonlyArray<number>,
+  autoFlags: ReadonlyArray<boolean>,
+  containerWidth: number,
+): number[] {
+  const total = naturalWidths.reduce((s, w) => s + w, 0)
+  const out = naturalWidths.map(() => 0)
+  if (!Number.isFinite(containerWidth) || containerWidth <= 0) return out
+  const surplus = containerWidth - total
+  // 容器比内容窄（或刚好相等）：严格按自然宽渲染，出现横向滚动条
+  if (surplus <= 0) return out
 
-  // 纯数字列（且确有数值）：只容纳数字与表头，收紧到 64~84
-  if (hasValue && allNumeric) {
-    const want = Math.max(headerW, maxCellW) + 28
-    const lo = args.minW ?? NUMERIC_COL_MIN
-    const hi = args.maxW ?? NUMERIC_COL_MAX
-    return Math.min(Math.max(Math.ceil(want), lo), Math.min(hi, NUMERIC_COL_MAX))
-  }
+  const autoIdx = autoFlags.map((f, i) => (f ? i : -1)).filter((i) => i >= 0)
+  if (!autoIdx.length) return out
 
-  const want = Math.max(headerW, maxCellW) + 28
-  const lo = args.minW ?? NUMERIC_COL_MIN
-  const hi = args.maxW ?? MAX_COL_WIDTH
-  return Math.min(Math.max(Math.ceil(want), lo), hi)
+  // 每个自适应列最多加 PER_COL_MAX，剩余空白由页面追加的 spacer 列吸收
+  const PER_COL_MAX = 16
+  const per = Math.min(Math.floor(surplus / autoIdx.length), PER_COL_MAX)
+  if (per <= 0) return out
+  for (const i of autoIdx) out[i] = per
+  return out
 }

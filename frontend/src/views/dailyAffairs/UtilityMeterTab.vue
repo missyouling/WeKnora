@@ -230,7 +230,7 @@ import MeterRecordDrawer from './MeterRecordDrawer.vue'
 import './styles/row-expand-toggle.css'
 import PrintPreviewDialog from './PrintPreviewDialog.vue'
 import type { FilterFieldSpec, FilterState } from './businessFilter'
-import { colWidthOf, isNumericColumn } from './columnWidth'
+import { colWidthOf, distributeSurplus } from './columnWidth'
 import { notifyEnergyDataChanged } from './energyCounters'
 import { filterRowsByKeyword } from './keywordFilter'
 import { collectUnits, unitMatches } from './unitLabel'
@@ -351,12 +351,17 @@ const tableColumns = computed(() => {
   const cols: any[] = [
     { colKey: 'row-select', type: 'multiple', width: 46 },
   ]
-  // 第 80 轮：必须把**真实行值**喂给列宽引擎，否则 width=0 的内容感知拿到空数组，
-  // 只能按表头算宽 —— `水表名称` 里的「公租房19-23-14」照样被截断，
-  // 短数字列也不会紧缩（真机：单价列 178px 虚胖）。
+  // 第 81 轮：列宽统一口径 —— **所有业务列都显式 width**，富余宽度不再靠
+  // minWidth 倾倒给文本列（那会让「抄表人」在宽屏下从 79px 涨到 108px 虚胖）。
+  //
+  // 计算分三步：
+  //   ① 每列先算自然宽（width>0 取配置值，否则 naturalWidth）；
+  //   ② 用容器实测宽算「克制均摊」（每列 <=16px）叠加到自适应列上；
+  //   ③ 剩余空白由末尾 `__spacer__` 弹性列吸收，固定列 100% 像素精确。
+  //
   // 采样前 50 行足够覆盖最长文本，避免上万行时每列都全量遍历。
   const SAMPLE = 50
-  for (const c of visibleColDefs.value) {
+  const defs = visibleColDefs.value.map((c) => {
     const values = displayRows.value.slice(0, SAMPLE).map((r: any) => {
       // `meter` 列的展示值是 meter_alias（模板插槽里读的就是它）
       if (c.key === 'meter') return r?.meter_alias ?? ''
@@ -364,19 +369,32 @@ const tableColumns = computed(() => {
       if (v == null) return ''
       return typeof v === 'object' ? '' : String(v)
     })
-    // 第 80 轮：`width>0` 用 width 严格固定；`width=0` 用 **minWidth** 而非 width。
-    // 原因：TDesign 的 table-layout:fixed 在「声明宽度之和 < 容器宽度」时会把富余
-    // 宽度按比例摊到**所有**列，导致配置 130 的列实测 164（页面越长越离谱）。
-    // 只让自适应列持 minWidth，富余宽度就全部落在它们身上，固定列才能严格等于配置值。
-    const autoW = colWidthOf(c.width, c.label, values)
-    // 三类列三种处理：
-    //   ① 显式配置 width>0 → width（严格固定，实测 = 配置值）
-    //   ② 自适应且纯数字    → width（算出来 64~88，即使被少数拉伸也不会虚胖）
-    //   ③ 自适应文本列      → minWidth（吸收全部富余宽度，长文本不被截断）
-    const pinned = Number(c.width) > 0 || isNumericColumn(values)
+    return {
+      key: c.key,
+      label: c.label,
+      natural: colWidthOf(c.width, c.label, values),
+      auto: !(Number(c.width) > 0),
+    }
+  })
+  const extra = distributeSurplus(
+    defs.map((d) => d.natural),
+    defs.map((d) => d.auto),
+    tableContainerWidth.value,
+  )
+  defs.forEach((d, i) => {
+    cols.push({ colKey: d.key, title: d.label, ellipsis: true, width: d.natural + extra[i] })
+  })
+  // 弹性填充列：只在有富余空白时出现；无标题、无内容、不参与六同步/导出/字段筛选
+  const used = cols.reduce((sum, c) => sum + (Number(c.width) || 0), 0)
+  const rest = Math.floor(tableContainerWidth.value - used)
+  if (tableContainerWidth.value > 0 && rest > 2) {
     cols.push({
-      colKey: c.key, title: c.label, ellipsis: true,
-      ...(pinned ? { width: autoW } : { minWidth: autoW }),
+      colKey: '__spacer__',
+      title: '',
+      width: rest,
+      className: 'meter-spacer-col',
+      // 空白列不响应排序/筛选，也不显示 hover 之外的任何装饰
+      cell: () => '',
     })
   }
   return cols
@@ -555,6 +573,19 @@ const displayRows = ref<any[]>([])
 const loading = ref(true)
 // 列表滚动容器（表头列宽实测的观察对象）
 const listScrollRef = ref<HTMLElement>()
+/**
+ * 表格容器实测宽度（第 81 轮）。
+ *
+ * 列宽计算需要它来判断「是否有富余空白」：sum(列宽) >= 容器 → 严格按列宽渲染、
+ * 出现横向滚动条；sum < 容器 → 允许克制均摊 + spacer 吸收。
+ * 用 ResizeObserver 而非一次性测量，窗口缩放/侧栏收起都能跟上。
+ */
+const tableContainerWidth = ref(0)
+/** 把容器宽度同步进 ref（ResizeObserver 与首屏共用）。 */
+function syncContainerWidth() {
+  const wrap = listScrollRef.value
+  if (wrap) tableContainerWidth.value = wrap.clientWidth
+}
 const filters = ref<{ keyword?: string; month?: string; kind?: string; useUnit?: string }>({
   keyword: '', month: undefined, kind: METER_KIND_ALL_SENTINEL, useUnit: undefined,
 })
@@ -1569,7 +1600,11 @@ onMounted(() => {
     measureTableColumns()
     const wrap = listScrollRef.value
     if (wrap && typeof ResizeObserver !== 'undefined') {
-      columnResizeObserver = new ResizeObserver(() => measureTableColumns())
+      syncContainerWidth()
+      columnResizeObserver = new ResizeObserver(() => {
+        syncContainerWidth()
+        measureTableColumns()
+      })
       columnResizeObserver.observe(wrap)
     }
   })
@@ -2353,4 +2388,12 @@ onBeforeUnmount(() => {
   }
 }
 
+
+/* 第 81 轮：弹性填充列 —— 吸收富余空白，视觉上必须"隐形"：
+   无竖线边框、无内容、行 hover 底色与相邻单元格贯通（继承 tr 背景即可）。 */
+.meter-spacer-col {
+  border-right: none !important;
+  padding: 0 !important;
+}
+.meter-spacer-col::after { content: none !important; }
 </style>
