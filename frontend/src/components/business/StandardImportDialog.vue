@@ -80,11 +80,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useAttrs, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 
 export interface ImportModeOption { label: string; value: string }
 
+const attrs = useAttrs()
 const props = withDefaults(defineProps<{
   visible: boolean
   /** 弹窗标题，默认「导入」。 */
@@ -180,11 +181,32 @@ const fmtSize = (n: number): string => {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
-const isExcel = (name: string): boolean => /\.(xlsx|xls)$/i.test(String(name || ''))
+/**
+ * 允许的扩展名：**由 `accept` prop 决定**，不再硬编码 xlsx/xls。
+ *
+ * 为什么必须动态（第 83 轮）：成本台账的加油明细导出成 `.csv`（实际是
+ * `PK\x03\x04` 的 xlsx）。硬编码白名单会把用户选中的文件直接丢掉，
+ * 表现为「选了文件但底部导入按钮一直是灰的」——真机踩过。
+ */
+const allowedExts = computed<string[]>(() => {
+  const exts = String(props.accept || '')
+    .split(',')
+    .map((x) => x.trim().replace(/^\./, '').toLowerCase())
+    .filter(Boolean)
+  return exts.length ? exts : ['xlsx', 'xls']
+})
+
+const isExcel = (name: string): boolean => {
+  const ext = String(name || '').toLowerCase().split('.').pop() || ''
+  return allowedExts.value.includes(ext)
+}
 
 function addFiles(list: File[]) {
   const ok = list.filter((f) => isExcel(f.name))
-  if (!ok.length) { MessagePlugin.warning('请选择 .xlsx 或 .xls 文件'); return }
+  if (!ok.length) {
+    MessagePlugin.warning(`请选择 ${allowedExts.value.map((e) => '.' + e).join(' / ')} 文件`)
+    return
+  }
   files.value = props.multiple ? [...files.value, ...ok] : [ok[0]]
   // 第 64 轮：文件名里的费款所属期自动预填月份（用户仍可手改）
   if (props.monthRequired && !month.value) {
@@ -217,10 +239,11 @@ function downloadBlob(blob: any, name: string) {
 }
 
 async function onDownloadClick() {
-  if (!props.onDownload) return
+  const downloadHandler = resolveHandler('onDownload')
+  if (!downloadHandler) return
   downloading.value = true
   try {
-    downloadBlob(await props.onDownload(), `${props.moduleLabel || '导入'}模板.xlsx`)
+    downloadBlob(await downloadHandler(), `${props.moduleLabel || '导入'}模板.xlsx`)
   } catch (e: any) {
     MessagePlugin.error(e?.message || '模板下载失败')
   } finally {
@@ -228,8 +251,32 @@ async function onDownloadClick() {
   }
 }
 
+/**
+ * 解析导入/下载回调。
+ *
+ * 为什么不能直接用 `props.onImport`：Vue 3 对 `on` 前缀属性有特殊处理，
+ * `:on-import` 在不同编译路径下可能落在 attrs 而不是 props 上，导致
+ * `props.onImport === undefined` → doImport 静默 return（点了没反应，
+ * 且没有任何提示）。这里 props 与 attrs 双读，两种写法都能用。
+ */
+function resolveHandler(name: 'onImport' | 'onDownload') {
+  const direct = (props as any)[name]
+  if (typeof direct === 'function') return direct
+  const a = attrs as Record<string, any>
+  const cands = [a[name], a[`on-${name === 'onImport' ? 'import' : 'download'}`], a[name.toLowerCase()]]
+  const fn = cands.find((x) => typeof x === 'function')
+  return typeof fn === 'function' ? fn : undefined
+}
+
 async function doImport() {
-  if (!files.value.length || !props.onImport) return
+  const importHandler = resolveHandler('onImport')
+  if (!files.value.length || !importHandler) {
+    if (!importHandler) {
+      // 静默失败会让「点了导入没反应」无从排查，至少给出可见提示
+      MessagePlugin.error('导入未就绪，请刷新页面后重试')
+    }
+    return
+  }
   if (props.monthRequired && !/^\d{4}-\d{2}$/.test(month.value)) {
     MessagePlugin.warning('请选择账单月份（YYYY-MM）')
     return
@@ -237,7 +284,7 @@ async function doImport() {
   importing.value = true
   try {
     emit('update:month', month.value)
-    const count = await props.onImport(files.value, mode.value)
+    const count = await importHandler(files.value, mode.value)
     MessagePlugin.success(`成功导入 ${count} 条 ${props.moduleLabel}记录`)
     emit('imported', count)
     close()

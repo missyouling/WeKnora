@@ -85,6 +85,8 @@ var fleetRecordTypes = map[string]bool{
 	types.FleetRecordViolation:       true,
 	types.FleetRecordMaterial:        true,
 	types.FleetRecordCarRequest:      true,
+	// [upstream-touch] 第 82 轮：成本管理收敛为单页 4 卡片，菜单 key 为 cost
+	"cost": true,
 	// 历史类型（v1，兼容旧数据）
 	types.FleetRecordMaintain:  true,
 	types.FleetRecordFuel:      true,

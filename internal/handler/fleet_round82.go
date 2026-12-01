@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"net/url"
 	"io"
 	"strings"
 
@@ -77,7 +78,15 @@ func readImportRows(data []byte) ([][]string, error) {
 //
 // 中石油加油明细导出成「消费记录」Sheet；用 excelize 直接读 sheets[0]
 // 可能读到导出工具留下的空 Sheet1，于是「解析出 0 行」。
-var xlsxPreferredSheets = []string{"消费记录", "订单流水", "充电记录", "加油记录", "Sheet1"}
+var xlsxPreferredSheets = []string{"消费记录", "订单流水", "Sheet", "充电记录", "加油记录", "Sheet1"}
+
+// rawCellOpts 强制按**原始文本**读单元格（第 83 轮）。
+//
+// 为什么必须开 RawCellValue：`订单号` 25 位、`充电订单号` 32 位、`卡号` 18 位
+// 这类超长单号一旦走 excelize 的默认数值格式化，会被压成 `2.6103E+24` 之类
+// 的科学计数法 —— 用于「合并更新」去重时全部撞车，导入后条数变 1。
+// 开 RawCellValue 后数字单元格返回 `<v>` 里的原始字符串，逐位保真。
+var rawCellOpts = excelize.Options{RawCellValue: true}
 
 // readXLSXRows 读 xlsx：先按业务 Sheet 名找，找不到再取第一个**非空** Sheet。
 func readXLSXRows(data []byte) ([][]string, error) {
@@ -96,14 +105,14 @@ func readXLSXRows(data []byte) ([][]string, error) {
 			if name != want {
 				continue
 			}
-			if rows, rerr := f.GetRows(name); rerr == nil && hasAnyCell(rows) {
+			if rows, rerr := f.GetRows(name, rawCellOpts); rerr == nil && hasAnyCell(rows) {
 				return rows, nil
 			}
 		}
 	}
 	// ② 退回第一个非空 Sheet
 	for _, name := range sheets {
-		if rows, rerr := f.GetRows(name); rerr == nil && hasAnyCell(rows) {
+		if rows, rerr := f.GetRows(name, rawCellOpts); rerr == nil && hasAnyCell(rows) {
 			return rows, nil
 		}
 	}
@@ -171,6 +180,15 @@ func detectCSVDelimiter(text string) rune {
 }
 
 // ---------------------------------------------------------------- 分类迁移
+
+/**
+ * fleetCostRecordType82 成本台账在 fleet_records 里的 record_type。
+ *
+ * 注意区分：**record_type = "cost"**（菜单 key），**scope = "fleet-cost"**（分类表）。
+ * 两者不同 —— 早期当成同一个值，导致导入的记录 record_type="fleet-cost"
+ * 不在合法白名单里，normalize 静默跳过，表现为「导入成功但 0 条」。
+ */
+const fleetCostRecordType82 = "cost"
 
 // 第 82 轮成本卡片名（顺序即卡片顺序）。
 // 与前端 fleetCostCards.ts 的 COST_CARDS 同源；字段由 FleetCostCardSeeds82 提供。
@@ -282,7 +300,7 @@ func (h *FleetHandler) fleetMigrateRound82(ctx context.Context, tenantID int64) 
 		}
 		stat["legacy_disabled"]++
 		r := db.Table("fleet_records").
-			Where("tenant_id = ? AND record_type = ? AND sub_category = ?", tenantID, "fleet-cost", name).
+			Where("tenant_id = ? AND record_type = ? AND sub_category = ?", tenantID, fleetCostRecordType82, name).
 			Update("sub_category", target)
 		if r.Error != nil {
 			logger.Warnf(ctx, "第 82 轮迁移成本记录失败: %v", r.Error)
@@ -558,6 +576,16 @@ func (h *FleetHandler) ImportFleetRecords82(c *gin.Context) {
 		c.Error(badRequest82("缺少 sub_category"))
 		return
 	}
+	// 导入模式：append（仅追加）/ merge（合并更新，默认）/ replace（全量覆盖）
+	mode := strings.ToLower(strings.TrimSpace(c.PostForm("mode")))
+	switch mode {
+	case "":
+		mode = "merge"
+	case "append", "merge", "replace":
+	default:
+		c.Error(badRequest82("不支持的导入模式: " + mode))
+		return
+	}
 	card := costCardDefinition82(subCategory)
 	if card == nil {
 		c.Error(badRequest82("不支持的导入分类: " + subCategory))
@@ -597,6 +625,18 @@ func (h *FleetHandler) ImportFleetRecords82(c *gin.Context) {
 		return
 	}
 
+	// replace（全量覆盖）：先软删本卡片全部存量记录，再整批写入
+	if mode == "replace" {
+		now0 := timeNowUTC()
+		if err := h.db.WithContext(ctx).Model(&types.FleetRecord{}).
+			Where("tenant_id = ? AND record_type = ? AND sub_category = ? AND deleted_at IS NULL",
+				tenantID, "fleet-cost", subCategory).
+			Update("deleted_at", now0).Error; err != nil {
+			c.Error(badRequest82("全量覆盖前清理失败: " + err.Error()))
+			return
+		}
+	}
+
 	created, updated, skipped := 0, 0, 0
 	now := timeNowUTC()
 	for _, raw := range rows[1:] {
@@ -623,12 +663,14 @@ func (h *FleetHandler) ImportFleetRecords82(c *gin.Context) {
 				identity = strings.TrimSpace(fmt.Sprint(v))
 			}
 		}
-		// 已有同身份键的记录 → 合并更新（幂等，不翻倍）
-		if identity != "" {
+		// 已有同身份键的记录 → 合并更新（幂等，不翻倍）。
+		// append（仅追加）模式跳过查重：同一份文件重复导入就会翻倍 —— 这是用户
+		// 明确选择的语义（「我只是想把这份表再加一遍」），不能替他做去重决策。
+		if mode == "merge" && identity != "" {
 			var exist []types.FleetRecord
 			_ = h.db.WithContext(ctx).
 				Where("tenant_id = ? AND record_type = ? AND sub_category = ? AND deleted_at IS NULL",
-					tenantID, "fleet-cost", subCategory).
+					tenantID, fleetCostRecordType82, subCategory).
 				Find(&exist).Error
 			var hit *types.FleetRecord
 			for i := range exist {
@@ -658,15 +700,47 @@ func (h *FleetHandler) ImportFleetRecords82(c *gin.Context) {
 		rec := types.FleetRecord{
 			ID:          uuid.NewString(),
 			TenantID:    int64(tenantID),
-			RecordType:  "fleet-cost",
+			RecordType:  fleetCostRecordType82,
 			SubCategory: subCategory,
 			Data:        data,
 			CreatedAt:   now,
 			UpdatedAt:   now,
 		}
+		// 通用列必须落库：列表按 record_month 筛账期、KPI 按 amount 汇总、
+		// 车辆归属按 vehicle_id 关联。只写 Data 会让「导入成功但列表 0 条」。
+		if tf := costCardTimeField82[subCategory]; tf != "" {
+			if raw, ok := data[tf]; ok {
+				if ds := recordDateOf82(fmt.Sprint(raw)); ds != "" {
+					rec.RecordDate = ds
+					rec.RecordMonth = ds[:7]
+				}
+			}
+		}
+		if af := costCardAmountField82[subCategory]; af != "" {
+			if raw, ok := data[af]; ok {
+				rec.Amount = toNum82(raw)
+			}
+		}
+		if err := normalizeFleetRecord(&rec); err != nil {
+			skipped++
+			continue
+		}
 		if err := h.db.WithContext(ctx).Create(&rec).Error; err != nil {
 			skipped++
 			continue
+		}
+		// 车牌 → 车辆档案归属（有车牌但没有档案时自动补建，与手工录入同口径）
+		if pf := costCardPlateField82[subCategory]; pf != "" {
+			if plate, ok := data[pf]; ok {
+				rec.VehicleID = ""
+				if s2, ok2 := plate.(string); ok2 && strings.TrimSpace(s2) != "" {
+					h.resolveFleetVehicle(ctx, int64(tenantID), &rec)
+					if rec.VehicleID != "" {
+						_ = h.db.WithContext(ctx).Model(&types.FleetRecord{}).
+							Where("id = ?", rec.ID).Update("vehicle_id", rec.VehicleID).Error
+					}
+				}
+			}
 		}
 		created++
 	}
@@ -675,9 +749,31 @@ func (h *FleetHandler) ImportFleetRecords82(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"created": created, "updated": updated, "skipped": skipped,
-			"matched_columns": len(colMap), "total_rows": len(rows) - 1,
+			"mode": mode, "matched_columns": len(colMap), "total_rows": len(rows) - 1,
 		},
 	})
+}
+
+// toNum82 把任意值转成 float（失败返回 0）。
+func toNum82(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case float32:
+		return float64(x)
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case string:
+		c := strings.ReplaceAll(strings.ReplaceAll(x, ",", ""), "¥", "")
+		c = strings.TrimSpace(c)
+		var f float64
+		if _, err := fmt.Sscanf(c, "%f", &f); err == nil {
+			return f
+		}
+	}
+	return 0
 }
 
 // coerceImportValue82 按字段类型把文本转成合适的 Go 值。
@@ -719,6 +815,70 @@ var costCardIdentity82 = map[string]string{
 	"理赔记录": "报案号",
 }
 
+/**
+ * costCardTimeField82 各卡片的**时间主键**（用来推导 record_date / record_month）。
+ *
+ * 必须先落通用列再入库：列表按 record_month 做账期筛选，只写 Data 不写
+ * RecordMonth 的话，导入 21 条在接口里查得到、在列表里却「共 0 条」——
+ * 这是第 83 轮真机踩到的坑。
+ */
+var costCardTimeField82 = map[string]string{
+	"加油记录": "订单时间",
+	"充电记录": "开始充电时间",
+	"请车记录": "用车时间",
+	"理赔记录": "出险日期",
+}
+
+/** costCardAmountField82 各卡片的主金额列（写入通用 amount 列，费用汇总用）。 */
+var costCardAmountField82 = map[string]string{
+	"加油记录": "实付金额",
+	"充电记录": "总费用",
+	"请车记录": "运费",
+	"理赔记录": "理赔金额",
+}
+
+/** costCardPlateField82 各卡片的车牌字段（车辆归属键）。 */
+var costCardPlateField82 = map[string]string{
+	"加油记录": "车牌号",
+	"充电记录": "车牌号码",
+	"请车记录": "车牌号",
+	"理赔记录": "车牌号",
+}
+
+// recordDateOf82 把「2026-10-30 09:19:45」「2026-11-02」等文本归一成 YYYY-MM-DD。
+//
+// 支持的分隔符：空格 / T；只取日期部分，不做时区换算（导出表都是本地时间）。
+func recordDateOf82(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// 先按空白或 T 切出日期段
+	if i := strings.IndexAny(s, " T"); i > 0 {
+		s = s[:i]
+	}
+	// 允许 2026/10/30
+	s = strings.ReplaceAll(s, "/", "-")
+	parts := strings.Split(s, "-")
+	if len(parts) != 3 {
+		return ""
+	}
+	y, m, d := parts[0], parts[1], parts[2]
+	if len(y) != 4 {
+		return ""
+	}
+	if len(m) == 1 {
+		m = "0" + m
+	}
+	if len(d) > 2 {
+		d = d[:2]
+	}
+	if len(d) == 1 {
+		d = "0" + d
+	}
+	return y + "-" + m + "-" + d
+}
+
 // costCardDefinition82 取某张卡片的导入定义；不支持的分类返回 nil。
 func costCardDefinition82(name string) *costCardDef82 {
 	identity, ok := costCardIdentity82[name]
@@ -735,4 +895,34 @@ func costCardDefinition82(name string) *costCardDef82 {
 // badRequest82 构造 400 错误（避免各处重复 import errors 包别名）。
 func badRequest82(msg string) error {
 	return errors.NewBadRequestError(msg)
+}
+
+// FleetImportTemplate83 下载某张成本卡片的导入模板（CSV，UTF-8 BOM）。
+//
+// 列 = 该卡片**启用字段**（is_default 不参与：模板要给全字段，用户按需填）。
+// 第 83 轮：模板绝不含「序号」列 —— 序号是原表导出的行号，不是业务身份，
+// 带上它会让用户在导入时误以为要自己编号。
+func (h *FleetHandler) FleetImportTemplate83(c *gin.Context) {
+	subCategory := strings.TrimSpace(c.Query("sub_category"))
+	card := costCardDefinition82(subCategory)
+	if card == nil {
+		c.Error(badRequest82("不支持的模板分类: " + subCategory))
+		return
+	}
+	headers := make([]string, 0, len(card.fields))
+	for _, f := range card.fields {
+		if f.Name == "序号" || strings.EqualFold(f.Name, "no") {
+			continue
+		}
+		headers = append(headers, f.Name)
+	}
+	var buf bytes.Buffer
+	// UTF-8 BOM：Excel 双击打开不乱码（GBK 环境也一样）
+	buf.WriteString("\ufeff")
+	w := csv.NewWriter(&buf)
+	_ = w.Write(headers)
+	w.Flush()
+	filename := card.name + "导入模板.csv"
+	c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(filename))
+	c.Data(200, "text/csv; charset=utf-8", buf.Bytes())
 }

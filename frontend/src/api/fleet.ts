@@ -363,3 +363,31 @@ export function fleetAttachmentViewUrl(id: string) {
 export function deleteFleetAttachment(id: string) {
   return del(`/api/v1/fleet/attachments/${id}`)
 }
+
+// ---------------------------------------------------------------------------
+// 第 83 轮：成本台账模板导入
+// ---------------------------------------------------------------------------
+
+/**
+ * 导入成本台账原文件（multipart 透传）。
+ *
+ * **严禁前端按文本解析 .csv**：中石油导出的 `.csv` 实际是 `PK\x03\x04` 的 xlsx，
+ * 浏览器按文本读会得到乱码。这里只负责把 File 原样 POST 上去，格式判定
+ * （魔数嗅探）与解析全部由后端完成。
+ *
+ * @param subCategory 卡片名（加油记录 / 充电记录 / 请车记录 / 理赔记录）
+ * @param mode        导入模式：append 仅追加 / merge 合并更新 / replace 全量覆盖
+ */
+export function importFleetCostRecords(subCategory: string, file: File, mode: string) {
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('sub_category', subCategory)
+  fd.append('mode', mode)
+  fd.append('record_type', 'fleet-cost')
+  return postUpload('/api/v1/fleet/records/import', fd)
+}
+
+/** 下载某张卡片的导入模板（CSV，列 = 该卡片启用字段）。 */
+export function fleetImportTemplateUrl(subCategory: string) {
+  return `/api/v1/fleet/records/import-template?sub_category=${encodeURIComponent(subCategory)}`
+}

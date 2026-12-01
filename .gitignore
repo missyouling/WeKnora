@@ -92,3 +92,7 @@ supabase.txt
 
 # graphify 代码图谱产物（本地生成，体积约 500MB）
 graphify-out/
+
+# 第 83 轮：真实业务样表（中石油加油明细 / 京能充电流水）只用于本地与 VM 端到端验算，
+# 含真实车牌、卡号、会员手机号，禁止入库。CI 上缺失时 TestRound83 自动 skip。
+internal/handler/testdata/

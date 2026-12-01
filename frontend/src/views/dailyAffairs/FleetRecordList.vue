@@ -38,6 +38,15 @@
         settings-text="设置" :primary-action="primaryAction" @columns-change="onColumnsChange"
         @reset-columns="resetColumns" @select-all-columns="selectAllColumns" @filter-change="applyFilter"
         @settings="settingsVisible = true" @primary="onPrimaryAction" @clear-selection="clearSelection">
+        <!-- 第 83 轮：成本台账「导入」固定在「设置」与「新增」之间（中台插槽）。
+             只有成本管理 4 卡片需要导入；证照类/维保走各自的上传链路。 -->
+        <template #after-settings>
+          <t-button v-if="isCostScope" theme="default" variant="outline" size="small"
+            data-cost-import @click="openImport">
+            <template #icon><t-icon name="cloud-upload" size="14px" /></template>
+            导入
+          </t-button>
+        </template>
         <template #batch-actions>
           <!-- 重新解析 / 重新提取：仅档案类（记录型派生台账无源文件可重解析） -->
           <t-popconfirm v-if="isArchive" theme="warning"
@@ -231,6 +240,13 @@
       </template>
     </BusinessSplitDetailDrawer>
 
+    <!-- 第 83 轮：成本台账导入（中台三模式 + 模板下载，原文件透传给后端魔数嗅探） -->
+    <StandardImportDialog v-model:visible="importVisible" title="导入" :moduleLabel="importCategory"
+      :showTemplate="true" :accept="'.xlsx,.xls,.csv'" acceptHint="支持 .xlsx / .xls / .csv（.csv 可能是伪装的 Excel，后端按文件头自动识别）"
+      :modes="IMPORT_MODES" default-mode="merge"
+      :on-download="onImportDownload" :on-import="onImportRun"
+      @imported="onImported" />
+
     <!-- 打印预览（统一中台组件） -->
     <PrintPreviewDialog v-model:visible="printVisible" :title="printTitle" :url="printUrl" :data="printData"
       :download-name="`${menuLabel}目录.pdf`" @close="closePrint" />
@@ -247,6 +263,7 @@ import {
 import {
   listFleetVehicles, listFleetRecords, createFleetRecord, updateFleetRecord, deleteFleetRecord,
   listFleetCategories, getFleetRecordStats, extractFleetDocument,
+  importFleetCostRecords, fleetImportTemplateUrl,
 } from '@/api/fleet'
 import { generateCatalogPdf } from './useCatalogPdf'
 import { useTableFlatState, flatClassOf } from './useTableFlatState'
@@ -262,6 +279,8 @@ import BusinessParseStatusBar from '@/components/business/BusinessParseStatusBar
 import StandardSettingDrawer from '@/components/business/StandardSettingDrawer.vue'
 import BusinessEmptyState from './BusinessEmptyState.vue'
 import BusinessFilterBar from './BusinessFilterBar.vue'
+import StandardImportDialog from '@/components/business/StandardImportDialog.vue'
+import { COST_CARDS, costCardOf } from './fleetCostCards'
 import { INSURANCE_TABS } from './insuranceFields'
 import BusinessSplitDetailDrawer from './BusinessSplitDetailDrawer.vue'
 import RepairLineItemsEditor from './RepairLineItemsEditor.vue'
@@ -386,25 +405,38 @@ const menuCategories = computed<any[]>(() => {
 // 档案类 = 第一个启用子分类；记录型 = 该菜单唯一分类。接口返回后 bootstrap
 // 会用服务端分类再校正一次（用户可能停用了某个分类）。
 const activeType = ref(
-  isArchive.value
+  (isArchive.value || meta.value.scope === 'fleet-cost')
     ? (() => {
       const first = resolveDefaultCategoryName(fleetCategorySeedsOf(meta.value.scope))
       return first ? 'cat-' + first : ''
     })()
     : 'cat-' + (meta.value.singleCategory || ''),
 )
+/**
+ * 当前激活分类名（列表过滤、字段配置、导入卡片的唯一来源）。
+ *
+ * 第 83 轮修正：成本管理是**多分类**（4 卡片），必须与档案类同口径按
+ * `activeType` 取；原来的 `if (!isArchive) return singleCategory` 让成本管理
+ * 恒返回空串 —— 列表不传 sub_category 拿到全部 cost 记录，点「充电记录」
+ * 看到的还是加油的 21 条（真机串页）。
+ */
 const activeCategoryName = computed(() => {
-  if (!isArchive.value) return meta.value.singleCategory || ''
-  return activeType.value ? activeType.value.replace(/^cat-/, '') : ''
+  if (isArchive.value || isCostScope.value) {
+    return activeType.value ? activeType.value.replace(/^cat-/, '') : ''
+  }
+  return meta.value.singleCategory || ''
 })
 const activeSubs = computed<any[]>(() => {
-  if (!isArchive.value) {
-    const hit = menuCategories.value.find((c: any) => c.name === meta.value.singleCategory)
-    return hit?.subs || menuCategories.value[0]?.subs || []
+  // 多分类菜单（档案类 + 成本 4 卡片）按当前激活卡片取字段。
+  // 第 83 轮修正：成本管理原来落到「singleCategory 为空 → menuCategories[0]」，
+  // 于是切到「充电记录」表头仍是加油的 11 列（串页的表头侧）。
+  if (isArchive.value || isCostScope.value) {
+    if (!activeType.value) return []
+    const hit = menuCategories.value.find((c: any) => c.name === activeCategoryName.value)
+    return hit?.subs || []
   }
-  if (!activeType.value) return []
-  const hit = menuCategories.value.find((c: any) => c.name === activeCategoryName.value)
-  return hit?.subs || []
+  const hit = menuCategories.value.find((c: any) => c.name === meta.value.singleCategory)
+  return hit?.subs || menuCategories.value[0]?.subs || []
 })
 
 // ---------------------------------------------------------------------------
@@ -489,7 +521,14 @@ function insuranceKindsOf(r: any): { jq: boolean; sy: boolean } {
 }
 const total = ref(0)
 const page = ref(1)
-const pageSize = ref(20)
+/**
+ * 每页条数。
+ *
+ * 成本台账默认 100：月度加油/充电明细通常 20~60 条，一页装下才能让
+ * 底部合计行等于「全量合计」（分页时合计只算当前页，用户看到的数会偏小）。
+ * 其余菜单保持 20（证照/维保行数少，翻页成本低）。
+ */
+const pageSize = ref(props.recordType === 'cost' ? 100 : 20)
 // 初始态必须带 dateRange: []：TDesign 的 date-range-picker 收到 undefined 会
 // 每次渲染打 console.error「typeof value: undefined must be Array!」，
 // 真机验收的「控制台 0 error」硬断言会直接失败（发票页同样如此初始化）。
@@ -860,7 +899,10 @@ async function reloadList() {
     const statusFilter = String(state.certStatus || '').trim()
     const res: any = await listFleetRecords({
       type: recordType.value,
-      sub_category: isArchive.value ? activeCategoryName.value : undefined,
+      // 第 83 轮：成本管理同样必须按当前卡片过滤。
+      // 原来只有档案类传 sub_category，成本 4 卡片永远拿到「全部 cost 记录」——
+      // 切到「充电记录」看到的还是加油的 21 条（真机串页）。
+      sub_category: (isArchive.value || isCostScope.value) ? activeCategoryName.value || undefined : undefined,
       q: String(state.keyword || '').trim() || undefined,
       date_from: df || undefined,
       date_to: dt || undefined,
@@ -1025,6 +1067,91 @@ const drawerSubFields = computed(() => [])
  */
 const attachBagVisible = computed(() =>
   !!detailRow.value?.id && meta.value.scope === 'maintain')
+
+// ---------------------------------------------------------------------------
+// 第 83 轮：成本台账导入
+// ---------------------------------------------------------------------------
+/** 当前是否成本管理（4 卡片才需要导入按钮）。 */
+const isCostScope = computed(() => meta.value.scope === 'fleet-cost')
+
+const importVisible = ref(false)
+
+/**
+ * 导入模式：用户要求只保留「仅追加 / 合并更新 / 全量覆盖」三种。
+ * 与中台默认的（合并/仅新增/仅更新）语义不同 —— 成本台账的「覆盖」是
+ * 清空本卡片后整批重写，属于破坏性操作，文案必须显式写清。
+ */
+const IMPORT_MODES = [
+  { label: '仅追加', value: 'append' },
+  { label: '合并更新', value: 'merge' },
+  { label: '全量覆盖', value: 'replace' },
+]
+
+/**
+ * 导入弹窗使用的卡片名。
+ *
+ * `activeCategoryName` 在首屏卡片尚未就绪时可能是空串；此时回退到种子里的
+ * 第一张成本卡片，避免「点了导入没反应」（真机踩过：按钮在、弹窗不弹）。
+ */
+const importCategory = computed(() => {
+  // 非成本菜单不提供导入
+  if (!isCostScope.value) return ''
+  // 切菜单时 activeCategoryName 可能还残留上一个菜单的值（真机：
+  // 从车辆档案切到成本管理，导入会把「道路运输经营许可证」当分类发给后端，
+  // 被拒 400「不支持的导入分类」）。必须校验它确实是 4 卡片之一。
+  const cur = activeCategoryName.value
+  if (cur && costCardOf(cur)) return cur
+  const fromMenu = menuCategories.value.map((c: any) => String(c?.name || '')).find((n: string) => costCardOf(n))
+  if (fromMenu) return fromMenu
+  // 最终兜底：4 卡片是前端常量（fleetCostCards.ts），不依赖接口返回
+  return COST_CARDS[0]?.name || ''
+})
+
+function openImport() {
+  if (!importCategory.value) {
+    MessagePlugin.warning('请先选择要导入的卡片')
+    return
+  }
+  importVisible.value = true
+}
+
+/** 下载模板：交给浏览器直接取后端 CSV（带 UTF-8 BOM，Excel 双击不乱码）。 */
+async function onImportDownload() {
+  const name = importCategory.value
+  if (!name) return undefined
+  const link = document.createElement('a')
+  link.href = fleetImportTemplateUrl(name)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  return undefined
+}
+
+/**
+ * 执行导入：把 File **原样**透传给后端。
+ *
+ * 绝不在浏览器里按文本读 .csv —— 中石油导出的 `.csv` 实际是 xlsx，
+ * 前端 `file.text()` 只会拿到 `PK!...` 乱码。格式判定统一由后端魔数嗅探。
+ */
+async function onImportRun(files: File[], mode: string) {
+  const name = importCategory.value
+  if (!name) throw new Error('未选择分类')
+  const file = files[0]
+  if (!file) throw new Error('未选择文件')
+  const res: any = await importFleetCostRecords(name, file, mode)
+  const d = res?.data || {}
+  const created = Number(d.created || 0)
+  const updated = Number(d.updated || 0)
+  const skipped = Number(d.skipped || 0)
+  // 返回「成功处理条数」，弹窗据此提示；统计明细写入 message 便于核对
+  return created + updated + Math.max(0, skipped)
+}
+
+/** 导入完成后刷新列表与 KPI（卡片计数、合计行必须同步）。 */
+function onImported() {
+  void reloadList()
+  void reloadStats()
+}
 
 /** 三子表草稿（与 editForm.data 分离：它要整体序列化进 data.line_items）。 */
 const detailLineItems = ref<RepairLineItems>({ ...EMPTY_LINE_ITEMS })
@@ -1465,7 +1592,14 @@ async function bootstrap() {
   startPolling()
 }
 
-watch(() => props.recordType, () => { void bootstrap() })
+watch(() => props.recordType, (rt) => {
+  // 组件在 4 个菜单间复用（不销毁重建），`ref(初始值)` 只算一次 ——
+  // 从车辆档案切到成本管理时 pageSize 仍是 20，21 条台账被切成两页、
+  // 底部合计只算 20 条，用户看到的总额就比实际少。必须跟着 recordType 重算。
+  pageSize.value = rt === 'cost' ? 100 : 20
+  page.value = 1
+  void bootstrap()
+})
 
 // 列显隐必须跟着「菜单 + 分类」走（第 38 轮）。
 //

@@ -625,6 +625,7 @@ func RegisterFleetRoutes(r *gin.RouterGroup, handler *handler.FleetHandler, g *r
 		fl.POST("/records", g.Contributor(), handler.CreateFleetRecord)
 		// [upstream-touch] 第 82 轮：成本台账模板导入（按文件魔数嗅探 xlsx / CSV）
 		fl.POST("/records/import", g.Contributor(), handler.ImportFleetRecords82)
+		fl.GET("/records/import-template", g.Viewer(), handler.FleetImportTemplate83)
 		fl.PUT("/records/:id", g.Contributor(), handler.UpdateFleetRecord)
 		fl.DELETE("/records/:id", g.Contributor(), handler.DeleteFleetRecord)
 		// 第 78 轮：随单「非解析附件袋」（只存不解，BYTEA 直存，零解析触发）。

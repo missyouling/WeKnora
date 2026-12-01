@@ -148,8 +148,11 @@ export function buildFleetColumns(
       width: Number.isFinite(width) && width > 0 ? Math.round(width) : undefined,
       raw: (row: any) => {
         const v = read(row)
-        if (dataType === 'number') {
-          const n = Number(v)
+        // 第 83 轮：`amount` 必须与 `number` 一样返回数值。
+        // 之前只判 number，金额列一律返回 0 → 底部合计行的
+        // 应收/折扣/实付全是 0.00（真机：油量 3,411.27 正确、三个金额列全 0）。
+        if (dataType === 'number' || dataType === 'amount') {
+          const n = Number(String(v ?? '').replace(/,/g, ''))
           return Number.isFinite(n) ? n : 0
         }
         return 0
