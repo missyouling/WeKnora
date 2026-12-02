@@ -10,7 +10,11 @@
     :min-width="680" :max-width="1480" :storage-key="storageKey" :confirm-loading="saving"
     cancel-text="取消" confirm-text="保存" class="energy-settings-drawer"
     @cancel="onCancel" @confirm="onConfirm">
-    <t-tabs v-model="activeTab" class="energy-settings-tabs" :lazy-load="true" @change="onTabChange">
+    <!-- 第 85 轮：全部面板常驻（lazy-load=false）。
+         旧实现 lazy-load=true 会在切标签时重建面板内容，市电账单里改的
+        「默认表头 / 启用字段 / 列宽」在切走的瞬间被 subs 重新覆盖，
+        点底部保存也救不回来（跨标签草稿丢失）。 -->
+    <t-tabs v-model="activeTab" class="energy-settings-tabs" :lazy-load="false" @change="onTabChange">
       <!-- ① 能耗账单：仅保留账单分类子标签（第 76 轮精简） -->
       <t-tab-panel value="bill" label="能耗账单">
         <div class="energy-bill-switch" data-energy-bill-switch>
@@ -189,6 +193,21 @@ watch(() => props.visible, (v) => {
 watch(() => [props.initialTab, props.initialCategory], () => { if (props.visible) syncFromProps() })
 
 onMounted(() => { void loadCostTenants(); void loadBillCategories() })
+
+/**
+ * 第 85 轮：切标签前静默提交上一个面板。
+ *
+ * TDesign TabPanel 在切走后会卸载内容（真机实测 DOM 只剩当前面板），
+ * FleetCertPanel 实例随之销毁，草稿（默认表头 / 启用字段 / 列宽 / 新增字段）
+ * 在切走瞬间丢失，底部保存也无从提交。这里在切换前把旧面板落库，
+ * 保证底部「保存」时全部标签的变更都已完整持久化。
+ */
+watch(activeTab, async (next, prev) => {
+  if (!prev || prev === next) return
+  const panel = panels.value[prev]
+  if (!panel?.commitPendingEdit) return
+  try { await panel.commitPendingEdit(true) } catch { /* 面板自己提示校验错误 */ }
+})
 
 function onTabChange(val: string | number) {
   if (val === 'rules') {

@@ -100,6 +100,7 @@ test('第72轮：设置抽屉底部「取消」真关闭，不再留白壳', () 
   assert.match(drawer, /function onFooterCancel\(\) \{[\s\S]{0,200}emit\('update:visible', false\)/)
   assert.match(drawer, /await panelRef\.value\?\.commitPendingEdit\?\.\(\)/)
   const panel = read('FleetCertPanel.vue')
-  assert.match(panel, /async function commitPendingEdit\(\): Promise<void>/)
+  // 第 85 轮：增加 silent 参数（能耗切标签时静默提交），函数签名同步放宽。
+  assert.match(panel, /async function commitPendingEdit\(silent = false\): Promise<void>/)
   assert.match(panel, /function discardPendingEdit\(\): void/)
 })

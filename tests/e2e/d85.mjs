@@ -134,6 +134,12 @@ const styleInfo = async () => p.evaluate(`(() => {
   };
 })()`);
 const closeDrawer = async () => {
+  const anyRoot = await p.evaluate(`!!${visibleRoot}`).catch(() => false);
+  if (!anyRoot) {
+    await p.keyboard.press("Escape").catch(() => {});
+    await sleep(1200);
+    return false;
+  }
   const hit = await p.evaluate(`(() => {
     const d = ${visibleDrawer};
     if (!d) return false;
@@ -177,7 +183,14 @@ const fieldNames = async () => p.evaluate(`(() => {
 // ==========================================================================
 const styleResults = {};
 const grabStyle = async (key) => {
-  styleResults[key] = { drawer: await drawerInfo(), style: await styleInfo() };
+  let snap = { drawer: await drawerInfo(), style: await styleInfo() };
+  // 首屏偶发慢渲染：字段根节点没挂上时重开一次（不掩盖真实失败，只吸收抖动）。
+  if (!snap.style?.hasRoot) {
+    await clickText("设置");
+    await waitRoot();
+    snap = { drawer: await drawerInfo(), style: await styleInfo() };
+  }
+  styleResults[key] = snap;
 };
 
 // A1 人事花名册设置
@@ -215,6 +228,7 @@ await shot("A-maintain");
 await closeDrawer();
 
 // A4 成本加油记录
+await closeDrawer();
 await p.evaluate(() => {
   const it = Array.from(document.querySelectorAll(".fleet-side-item")).find((e) => (e.innerText || "").trim() === "成本管理");
   if (it) it.click();
@@ -252,8 +266,15 @@ const styleOk = Object.entries(styleResults).every(([, v]) =>
   && /rgb\(235, 238, 245\)/.test(v.style.rowBorder)
   && v.style.hasLegacyTitle === false
   && v.drawer?.saveCount === 1 && v.drawer?.cancelCount === 1);
+const styleDetail = Object.fromEntries(Object.entries(styleResults).map(([k, v]) => [k, {
+  title: v.drawer?.title || "",
+  root: v.style?.hasRoot, row: v.style?.hasRow,
+  bg: v.style?.containerBg, cr: v.style?.containerRadius,
+  rbg: v.style?.rowBg, rr: v.style?.rowRadius, rb: v.style?.rowBorder,
+  legacy: v.style?.hasLegacyTitle, save: v.drawer?.saveCount, cancel: v.drawer?.cancelCount,
+}]));
 ok("A1 五处设置：同一浅灰容器 + 白色圆角卡片行 + 无「字段配置」标题 + 唯一底部保存/取消",
-  styleOk, JSON.stringify(styleResults));
+  styleOk, JSON.stringify(styleDetail));
 
 // ==========================================================================
 // B 车队一卡一设 + 提取规则列 + 六同步免重置
@@ -349,8 +370,65 @@ await shot("B-insurance");
 await closeDrawer();
 
 // ==========================================================================
+// B6 能耗设置跨标签草稿：市电账单改默认表头 → 切电费核算 → 点保存 → 已落库
+// ==========================================================================
+const apiIsDefault = async (scope, cat, field) => p.evaluate(async ({ sc, c, f, token }) => {
+  const r = await fetch(`/api/v1/fleet/categories?scope=${sc}`, { headers: { Authorization: `Bearer ${token}` } });
+  const j = await r.json();
+  const hit = (j.data || []).find((x) => x.name === c);
+  const sub = (hit?.subs || []).find((x) => x.name === f);
+  return sub ? !!sub.is_default : null;
+}, { sc: scope, c: cat, f: field, token: TK });
+
+await go("/platform/daily-affairs/utilities", 14000);
+await waitCards(12);
+await clickText("设置");
+await waitRoot();
+// 能耗抽屉只显示当前分组的字段（默认「账单概况」），不必与列表表头对名字：
+// 取第一个可写字段即可验证「切标签草稿不丢」。
+const billField = await p.evaluate(`(() => {
+  const root = ${visibleRoot};
+  if (!root) return "";
+  const row = Array.from(root.querySelectorAll("[data-sfcf-row]")).find((r) => !r.classList.contains("is-locked"));
+  return row ? (row.getAttribute("data-sfcf-field") || "") : "";
+})()`);
+const billBefore = billField ? await apiIsDefault("energy", "市电账单", billField) : null;
+const billToggled = billField ? await toggleDefault(billField) : false;
+// 切到另一个标签（旧实现会把市电的草稿丢掉）
+await p.evaluate(() => {
+  const tab = Array.from(document.querySelectorAll(".t-tabs__nav-item")).find((x) => (x.innerText || "").trim() === "电费核算");
+  if (tab) tab.click();
+});
+await sleep(7000);
+const billSaved = await saveDrawer(13000);
+const billAfter = billField ? await apiIsDefault("energy", "市电账单", billField) : null;
+ok("B6 能耗跨标签：市电改默认表头 → 切电费核算 → 保存，变更完整落库",
+  !!billField && billToggled && billSaved && billBefore !== null && billAfter === !billBefore,
+  JSON.stringify({ billField, billBefore, billAfter, billToggled, billSaved }));
+await closeDrawer();
+
+// 还原市电默认表头
+if (billField && billToggled) {
+  await clickText("设置");
+  await waitRoot();
+  await toggleDefault(billField);
+  await p.evaluate(() => {
+    const tab = Array.from(document.querySelectorAll(".t-tabs__nav-item")).find((x) => (x.innerText || "").trim() === "电费核算");
+    if (tab) tab.click();
+  });
+  await sleep(6000);
+  await saveDrawer(12000);
+  const restored = await apiIsDefault("energy", "市电账单", billField);
+  ok("B7 能耗还原默认表头成功", restored === billBefore, JSON.stringify({ billField, restored }));
+}
+await closeDrawer();
+
+// ==========================================================================
 // C 成本管理 4 卡片各自独立设置
 // ==========================================================================
+// B6 已跳到能耗页面，必须先回到车队再切「成本管理」侧边项。
+await go("/platform/daily-affairs/fleet?tab=vehicle-archive", 15000);
+await ensureCards();
 await p.evaluate(() => {
   const it = Array.from(document.querySelectorAll(".fleet-side-item")).find((e) => (e.innerText || "").trim() === "成本管理");
   if (it) it.click();

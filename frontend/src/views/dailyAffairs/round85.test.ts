@@ -149,4 +149,9 @@ test('能耗设置抽屉：底部唯一保存会提交各标签面板草稿', ()
   assert.match(src, /await panels\.value\.bill\?\.commitPendingEdit\?\.\(\)/, '能耗账单标签必须提交')
   assert.match(src, /confirm-text="保存"/)
   assert.equal((src.match(/confirm-text="保存"/g) || []).length, 1, '只允许一套底部保存')
+  // 第 85 轮：TDesign 切标签会卸载面板内容 → 切走前必须静默提交，
+  // 否则市电账单的默认表头/启用字段变更在切标签瞬间丢失。
+  assert.match(src, /:lazy-load="false"/, '面板必须常驻，不按标签懒渲染')
+  assert.match(src, /watch\(activeTab, async \(next, prev\)/, '切标签要监听前后标签')
+  assert.match(src, /panel\.commitPendingEdit\(true\)/, '切走前静默提交旧面板')
 })

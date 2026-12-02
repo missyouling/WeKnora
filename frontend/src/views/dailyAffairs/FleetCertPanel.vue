@@ -1115,7 +1115,7 @@ const addRowLabel = computed(() => getScope(props.scope)?.addLabel || `新增${g
  * 抽屉底部按钮因此必须先把草稿提交（保存）或明确丢弃（取消），
  * 而不是直接关抽屉留下「改了没生效」的错觉。
  */
-async function commitPendingEdit(): Promise<void> {
+async function commitPendingEdit(silent = false): Promise<void> {
   if (addVisible.value) {
     await commitAdd()
     return
@@ -1125,7 +1125,7 @@ async function commitPendingEdit(): Promise<void> {
   const entries = [...draftCache.entries()]
   const currentId = editingId.value
   if (editingId.value) {
-    await commitEdit()
+    await commitEdit(silent)
   }
   for (const [id, draft] of entries) {
     if (id === currentId) continue
@@ -2159,7 +2159,7 @@ async function persistCategory(item: any, name: string, fields: EditableField[])
   void syncFieldsToTenantItems(item, fields)
 }
 
-async function commitEdit() {
+async function commitEdit(silent = false) {
   let item = groupItems.value.find((it: any) => it.id === editingId.value)
   // 第 62 轮：单分类直出模式下，分类数据还在路上时用户就点了「保存」——
   // 旧实现 editingId 为空直接 return，表现为「点保存毫无反应、抽屉不关」。
@@ -2177,7 +2177,8 @@ async function commitEdit() {
   saving.value = true
   try {
     await persistCategory(item, name, fieldsEditable.value)
-    MessagePlugin.success(item.id.startsWith('builtin-') ? '证照类型已创建' : '已保存')
+    // 第 85 轮：跨标签切换时的静默提交不打扰用户（能耗设置抽屉）。
+    if (!silent) MessagePlugin.success(item.id.startsWith('builtin-') ? '证照类型已创建' : '已保存')
     // 第 85 轮：字段配置与提取规则同一次「保存」落库。
     // 规则整体回传（GET 时已按最新 subs 对齐），只把用户改过的 regex 覆盖回去。
     if (props.showExtractRule) {
