@@ -126,6 +126,10 @@ func (h *FleetHandler) seedFleetRecordCategories(ctx context.Context) {
 		if _, err := h.fleetMigrateRound82(ctx, tenantID); err != nil {
 			logger.Warnf(ctx, "第 82 轮车队迁移失败(tenant=%d): %v", tenantID, err)
 		}
+		// [upstream-touch] 第 84 轮：清理「请车记录」混入的 6 个历史旧字段
+		if _, err := h.hrCleanDispatchLegacyFields84(ctx, tenantID); err != nil {
+			logger.Warnf(ctx, "第 84 轮清理请车记录旧字段失败(tenant=%d): %v", tenantID, err)
+		}
 	}
 }
 

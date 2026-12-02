@@ -68,3 +68,24 @@
 .t-select-option.t-is-selected:not(.t-is-disabled):not(:has(.t-checkbox)) {
   gap: 8px;
 }
+
+/**
+ * 第 84 轮：表格隐形弹性列 `__spacer__`。
+ *
+ * 所有数据列改为固定 width 后，富余空白由这一列吸收。它必须「看不见」：
+ * 无标题、无竖线、无背景、无 hover，否则右侧会多出一条莫名奇妙的空列。
+ * 列宽由 TDesign 用 minWidth:1 自动伸展，不参与六同步/导出/打印。
+ */
+.t-table td.da-spacer-col,
+.t-table th.da-spacer-col {
+  border-right: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+.t-table tbody tr:hover td.da-spacer-col {
+  background: transparent !important;
+}
+.t-table tfoot td.da-spacer-col {
+  background: transparent !important;
+  border-right: none !important;
+}

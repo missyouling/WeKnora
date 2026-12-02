@@ -12,7 +12,7 @@
 //   · 列宽优先 subs.width（clamp 60~400），再回落内置 w，最后自适应；
 //   · 金额列必须走 fmtAmount 渲染（TDesign 默认会把浮点残留直接上屏）。
 
-import { formatDate, formatDateTime } from './formatDateTime'
+import { formatCellDateTime } from './formatDateTime'
 
 /** 列表列定义（页面与「字段配置」同源）。 */
 export interface ColDef {
@@ -95,7 +95,10 @@ export function makeAmountCell(
     // 空值直接给空串：`fmtAmount` 的 fallback 是 ''，但先判一次可以避免
     // 把 `0` 与 `undefined` 交给同一个分支（0 必须上屏，缺值必须留白）。
     if (v === undefined || v === null || v === '') return ''
-    if (isDate) return (/日期/.test(label) ? formatDate(v) : formatDateTime(v)) || ''
+    // 第 84 轮：统一走中台出口（类型优先 + 截止/到期类兜底）。
+    // 原来只按「日期」二字分派，`交费截止` 不含「日期」就被 formatDateTime 拖出
+    // 一条 `00:00:00` 尾巴（真机：2026-11-09 00:00:00）。
+    if (isDate) return formatCellDateTime(label, v, c.fieldType) || ''
     return fmtAmount(v)
   }
 }

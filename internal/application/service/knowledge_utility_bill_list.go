@@ -174,6 +174,10 @@ func (s *BusinessExtractService) ListUtilityBillRecords(ctx context.Context, kbI
 		)
 	})
 
+	// [upstream-touch] 第 84 轮：补全「上期电量」（库里全为 0，见 utility_prev_kwh84.go）。
+	// 必须在排序之后、分页之前 —— 补全要按账期取上一期，且分页只需要算当前页用到的值。
+	fillPrevKwhFromPeriods(records)
+
 	total := len(records)
 	start := (filter.Page - 1) * filter.PageSize
 	if start > total {

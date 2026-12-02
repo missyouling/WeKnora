@@ -294,7 +294,8 @@ import FleetUploadDialog from './FleetUploadDialog.vue'
 import FleetUploadHistoryDrawer from './FleetUploadHistoryDrawer.vue'
 import OilCardPanel from './FleetOilCardPanel.vue'
 import EtcPanel from './FleetEtcPanel.vue'
-import { colWidthOf, ellipsisOf, cellClassOf, tableScrollOf } from './columnWidth'
+import { colWidthOf, ellipsisOf, cellClassOf, tableScrollOf, withSpacerColumn } from './columnWidth'
+import { clearColumnCache, clearColumnCacheByPrefix } from './columnStorage'
 import { useTableHeaderFix } from './useTableHeaderFix'
 import { buildFootRow, footSpanOf, summaryScopeRows } from './listSummary'
 // 第 66 轮：合计行搬出纵向滚动容器（滚动条不再贯穿合计栏）
@@ -484,6 +485,13 @@ function onKpiCardClick(card: any) {
   if (activeType.value === card.typeValue) return
   activeType.value = card.typeValue
   page.value = 1
+  // 第 84 轮：切卡**瞬间同步**清空，不留一帧旧数据给新表头。
+  // 只靠 reloadList 内部的「key 变化才清空」不够 —— 那一帧 new activeType 已生效、
+  // rows 还是上一张卡片的，TDesign 会按新列定义渲染旧行（车牌号残影）。
+  rows.value = []
+  total.value = 0
+  selectedKeys.value = new Set()
+  loading.value = true
   initColumns()
   reloadList()
 }
@@ -658,7 +666,7 @@ const tableColumns = computed(() => {
     { colKey: 'row-select', type: 'multiple', width: 44 },
   ]
   const vis = visibleCols.value
-  vis.forEach((c, i) => {
+  vis.forEach((c) => {
     const values = rows.value.slice(0, 30).map((r) => c.value(r))
     // minWidth 是**列的下限**（证照状态/提取状态需要 100px，否则表头会被
     // TDesign 的 ellipsis 截成「证照状」）。有下限时按它兜住估计值。
@@ -678,14 +686,15 @@ const tableColumns = computed(() => {
         : (_h: any, params: any) => c.value(params?.row),
       dataType: c.dataType,
     }
-    // 最后一列给 minWidth（随视口伸展），其余给固定 width —— 与发票页一致
-    if (i === vis.length - 1) base.minWidth = w
-    else base.width = w
+    // 第 84 轮：**所有数据列一律固定 width**，富余空白交给末尾隐形 spacer 列。
+    // 原实现让最后一列拿 minWidth，TDesign 会把富余全灌给它（真机：最后一列
+    // 比其他列宽出 100+px，整行看着「没对齐」）。
+    base.width = w
     const cls = cellClassOf(c)
     if (cls) base.className = cls
     cols.push(base)
   })
-  return cols
+  return withSpacerColumn(cols)
 })
 
 const tableScroll = computed(() => tableScrollOf(visibleCols.value))
@@ -705,6 +714,24 @@ const filterFields = computed<FilterFieldSpec[]>(() => {
   const out: FilterFieldSpec[] = [
     { key: 'keyword', type: 'keyword', placeholder: '搜索全部字段' },
   ]
+  // 第 84 轮：成本 4 卡片按各自**时间主键**提供起止日期筛选（紧邻搜索框右侧）。
+  // 台账查询几乎都是「查某段时间的加油/充电」，没有日期区间只能靠肉眼翻页。
+  // 每张卡片的时间字段语义不同，用 placeholder 标注清楚，避免用户猜。
+  if (isCostScope.value) {
+    const hint: Record<string, string> = {
+      加油记录: '订单时间',
+      充电记录: '开始充电时间',
+      请车记录: '用车时间',
+      理赔记录: '出险日期',
+    }
+    out.push({
+      key: 'dateRange',
+      type: 'date-range',
+      placeholder: hint[activeCategoryName.value] || '起止日期',
+      icon: 'time',
+    })
+    return out
+  }
   if (!isArchive.value) return out
   // 证照状态：三个归档菜单都有（有效 / 即将到期 / 已过期）。
   // 第 78 轮：一般维修没有证照状态列，筛选框同步隐藏（否则筛了永远 0 条）。
@@ -863,7 +890,16 @@ function applyFilter() { page.value = 1; reloadList() }
 let filterWatchReady = false
 watch(filterState, () => { if (filterWatchReady) scheduleFilter() }, { deep: true })
 
+/**
+ * 请求序号（第 84 轮）：每次 reloadList 自增，响应落地前校验。
+ *
+ * 切卡片时前一个卡片的请求可能还在路上，它比新请求晚返回就会把旧数据
+ * 写进新表头（残影/串页）。用单调递增序号丢弃任何过期响应。
+ */
+let listReqSeq = 0
+
 async function reloadList() {
+  const mySeq = ++listReqSeq
   loading.value = true
   // 清空旧行**只在切换数据源时**做（菜单/分类/筛选条件变化），
   // 不能无条件清空：同一数据源的分页/轮询刷新也走这里，
@@ -873,7 +909,10 @@ async function reloadList() {
   // 判据：当前请求的 key 与上次成功渲染的 key 不同才清空。
   const reqKey = [
     recordType.value,
-    isArchive.value ? activeCategoryName.value : meta.value.singleCategory,
+    // 第 84 轮：成本 4 卡片也是多分类，必须参与「数据源是否变化」的判据。
+    // 原来这里取 singleCategory（成本为空串），切卡片时 key 不变 → 不清空 rows
+    // → 新表头下短暂渲染旧卡片的行（真机：充电记录的车牌闪现到请车记录）。
+    (isArchive.value || isCostScope.value) ? activeCategoryName.value : meta.value.singleCategory,
     JSON.stringify(filterState.value || {}),
     page.value,
     pageSize.value,
@@ -909,6 +948,8 @@ async function reloadList() {
       page: statusFilter ? 1 : page.value,
       page_size: statusFilter ? 200 : pageSize.value,
     })
+    // 过期响应直接丢弃：不写 rows/total，也不解除 loading（由最新请求负责）
+    if (mySeq !== listReqSeq) return
     const data = res?.data || {}
     let items: any[] = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : []
     let totalNum = Number(data.total) || items.length
@@ -946,7 +987,8 @@ async function reloadList() {
   } catch (e: any) {
     MessagePlugin.error(e?.message || '加载失败')
   } finally {
-    loading.value = false
+    // 过期请求不得解除 loading（新请求还在飞，提前关会闪一下「无数据」）
+    if (mySeq === listReqSeq) loading.value = false
   }
 }
 
@@ -1314,7 +1356,19 @@ function onPrimaryAction() {
 
 function onUploadDone() { reloadList(); reloadStats(); loadPending() }
 function onHistoryChanged() { reloadList(); reloadStats() }
-function onSettingsSaved() { reloadCategories().then(() => { initColumns(); reloadList() }) }
+/**
+ * 设置抽屉保存成功（第 84 轮）。
+ *
+ * 保存后必须**先清当前视图的列缓存**再重建列 —— 否则 initColumns 会把
+ * 用户刚改的「默认表头 / 启用字段」用旧存档盖回去，表现为「保存了没生效，
+ * 非要去 [☰ 字段] 点重置」。同时清掉本菜单全部卡片（一卡一设后每个卡片
+ * 有独立存档），保证切到别的卡片也是新配置。
+ */
+function onSettingsSaved() {
+  clearColumnCache([STORAGE_KEY.value])
+  clearColumnCacheByPrefix(`weknora-fleet-${meta.value.scope}-`)
+  reloadCategories().then(() => { initColumns(); reloadList() })
+}
 
 const extraTabLabel = computed(() =>
   props.recordType === 'fuel-charge' ? '油卡配置' : props.recordType === 'road-toll' ? 'ETC 配置' : '',
@@ -1552,7 +1606,10 @@ async function bootstrap() {
   //
   // 现在：① 用同步种子（与后端 seed 同源）立即重置焦点，第一帧的请求就带对分类；
   //       ② 服务端分类到位后若校正了焦点，再补一次列表请求。
-  if (isArchive.value) {
+  // 第 84 轮：成本 4 卡片同样是多分类，进入菜单必须默认激活**首卡**。
+  // 原来只对档案类重置焦点，成本管理会沿用上一个菜单的分类名（如「行驶证」），
+  // 于是列表带着不存在的 sub_category 去查 → 0 条，用户必须先点一下卡片才有数据。
+  if (isArchive.value || isCostScope.value) {
     const seeded = resolveDefaultCategoryName(fleetCategorySeedsOf(meta.value.scope))
     activeType.value = seeded ? 'cat-' + seeded : ''
   }
@@ -1565,7 +1622,7 @@ async function bootstrap() {
   await Promise.all([loadVehicles(), ensureKb()])
   await catsP
   // 分类到位后用服务端数据校正默认焦点（种子里的第一个分类可能被用户停用/改名）
-  if (isArchive.value) {
+  if (isArchive.value || isCostScope.value) {
     const first = resolveDefaultCategoryName(menuCategories.value)
     const want = first ? 'cat-' + first : ''
     if (want !== activeType.value) {

@@ -1,11 +1,7 @@
 <template>
   <div class="utilities-management-container biz-page">
     <!-- 顶部 -->
-    <div class="header">
-      <div class="header-title">
-        <h2>能耗管理</h2>
-      </div>
-    </div>
+    <StandardPageHeader title="能耗管理" subtitle="账单归档、水电气核算与费用清单管理" />
 
     <!-- 加载中 -->
     <div v-if="loading && activeTab === 'electricity'" class="loading-area">
@@ -661,6 +657,8 @@ import {
   onMounted,
   onBeforeUnmount,
 } from 'vue'
+import { clearColumnCache, clearColumnCacheByPrefix } from './columnStorage'
+import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import { useTableHeaderFix } from './useTableHeaderFix'
 import { ENERGY_OPEN_SETTINGS_EVENT } from './energyViewColumns'
 import { countMeterRows, billingRowCount, historyStats, ENERGY_DATA_CHANGED_EVENT, notifyEnergyDataChanged } from './energyCounters'
@@ -2299,6 +2297,17 @@ const switchTab = (tab: EnergyTab) => {
 }
 // 设置变更后：重载字段配置并刷新列表
 const onSettingsChanged = async () => {
+  /**
+   * 第 84 轮：保存后先清列缓存再重建列定义。
+   *
+   * 能耗下 5 个视图各有独立缓存键（市电 `weknora-utility-electricity-columns-v5`、
+   * 水电煤气 `weknora-utility-meter-{category}-columns-v4`、光伏
+   * `weknora-solar-columns-v1`、费用清单自带键）。不清就会「设置里改了默认表头、
+   * 列表还是旧列」，必须手动点 [☰ 字段] → 重置才生效。
+   */
+  clearColumnCacheByPrefix('weknora-utility-')
+  clearColumnCacheByPrefix('weknora-solar-')
+  clearColumnCache([COLUMN_STORAGE_KEY])
   await loadFieldConfigs()
   loadFiles(true)
   // 专属设置 Tab 里改了表计 / 租户：背后的列表与记录表单要跟着刷新

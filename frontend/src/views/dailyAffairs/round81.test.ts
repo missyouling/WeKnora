@@ -35,19 +35,19 @@ import {
 
 // ---------- 常量口径 ----------
 test('常量口径：padding 24 / 表头 buffer 10 / 内容 buffer 8 / 长文本上限 260', () => {
-  assert.equal(CELL_H_PADDING, 24)
-  assert.equal(HEADER_BUFFER, 10)
-  assert.equal(CONTENT_BUFFER, 8)
-  assert.equal(LONG_TEXT_CAP, 260)
-  assert.equal(MIN_NATURAL_WIDTH, 64)
+  assert.equal(CELL_H_PADDING, 18)
+  assert.equal(HEADER_BUFFER, 6)
+  assert.equal(CONTENT_BUFFER, 6)
+  assert.equal(LONG_TEXT_CAP, 220)
+  assert.equal(MIN_NATURAL_WIDTH, 60)
 })
 
 // ---------- ① 5 字表头零截断（上一轮 84px 封顶的直接受害者）----------
 for (const label of ['垃圾处置费', '二次供水费', '污水处理费']) {
-  test(`表头零截断：${label} 自然宽 >= 102px（84px 封顶必须废除）`, () => {
+  test(`表头零截断：${label} 自然宽 >= 88px（第 84 轮口径）`, () => {
     const w = computeAutoColumnWidth({ label, values: ['0', '0.00'], width: 0 })
-    assert.ok(w >= 102, `${label} 只给到 ${w}px，5 字表头会省略`)
-    assert.ok(w <= 116, `${label} 给到 ${w}px 过宽，短数字列不该虚胖`)
+    assert.ok(w >= 88, `${label} 只给到 ${w}px，5 字表头会省略`)
+    assert.ok(w <= 104, `${label} 给到 ${w}px 过宽，短数字列不该虚胖`)
     // 表头文本本身必须放得下
     assert.ok(w >= textRenderWidth(label) + CELL_H_PADDING, '表头渲染宽度必须被容纳')
   })
@@ -55,12 +55,13 @@ for (const label of ['垃圾处置费', '二次供水费', '污水处理费']) {
 
 // ---------- ② 精确自然宽（实测目标区间）----------
 const CASES: Array<{ label: string; value: string; lo: number; hi: number }> = [
-  { label: '账单月份', value: '2026-10', lo: 86, hi: 100 },
-  { label: '抄表日期', value: '2026-11-02', lo: 104, hi: 118 },
-  { label: '水表名称', value: '公租房19-23-14', lo: 130, hi: 152 },
-  { label: '水表编号', value: 'W19235', lo: 86, hi: 102 },
-  { label: '抄表人', value: '李永娇', lo: 78, hi: 94 },
-  { label: '抄表方式', value: '手动抄表', lo: 88, hi: 102 },
+  // 第 84 轮：字符宽 13.5/7.8、padding 18、buffer 6、下限 60
+  { label: '账单月份', value: '2026-10', lo: 74, hi: 96 },
+  { label: '抄表日期', value: '2026-11-02', lo: 74, hi: 106 },
+  { label: '水表名称', value: '公租房19-23-14', lo: 96, hi: 140 },
+  { label: '水表编号', value: 'W19235', lo: 74, hi: 96 },
+  { label: '抄表人', value: '李永娇', lo: 62, hi: 88 },
+  { label: '抄表方式', value: '手动抄表', lo: 74, hi: 96 },
 ];
 for (const c of CASES) {
   test(`自然宽精准：${c.label}（${c.value}）落在 ${c.lo}~${c.hi}px`, () => {
@@ -74,9 +75,9 @@ const NUMERIC_CASES: Array<[string, string]> = [
   ['起度', '1200'], ['止度', '1350'], ['倍率', '200'], ['单价', '5.22'], ['补差', '0'],
 ]
 for (const [label, value] of NUMERIC_CASES) {
-  test(`短数字列紧缩：${label}（${value}）落在 64~82px`, () => {
+  test(`短数字列紧缩：${label}（${value}）落在 54~76px`, () => {
     const w = computeAutoColumnWidth({ label, values: [value], width: 0 })
-    assert.ok(w >= 64 && w <= 82, `${label} 得到 ${w}px`)
+    assert.ok(w >= 54 && w <= 76, `${label} 得到 ${w}px`)
   })
 }
 
@@ -105,16 +106,12 @@ test('width>0 仍受 60~600 安全夹取（防误输入撑爆）', () => {
 })
 
 // ---------- ⑤ 富余宽度克制均摊 ----------
-test('distributeSurplus：富余均摊给自适应列，每列增幅 <= 16px', () => {
-  const natural = [130, 94, 112, 94, 79, 64, 64];
+test('distributeSurplus：第 84 轮起彻底归零，任何列都不膨胀', () => {
+  const natural = [130, 94, 112, 94, 79, 60, 60];
   const extra = distributeSurplus(natural, [false, true, true, true, true, true, true], 800)
-  // 总自然宽 637，容器 800 → 富余 163，6 个自适应列均摊 27.2 → 被 16 上限截断后每列 16
   assert.equal(extra.length, natural.length)
-  extra.forEach((e, i) => {
-    if (![false, true, true, true, true, true, true][i]) assert.equal(e, 0, '固定列增幅必须为 0')
-    else assert.ok(e <= 16, `自适应列增幅 ${e} 超过 16px 上限`)
-  })
-  assert.ok(extra.some((e) => e > 0), '富余应该被分摊掉一部分')
+  // 富余 100% 交给末尾隐形 spacer 列，数据列一律 0 —— 这是「紧凑优先」的核心
+  extra.forEach((e, i) => assert.equal(e, 0, `第 ${i} 列增幅应为 0，实际 ${e}`))
 })
 
 test('distributeSurplus：无富余时全部为 0（sum >= container 不拉伸）', () => {
@@ -130,18 +127,20 @@ test('distributeSurplus：无自适应列时富余不分配给固定列', () => 
 })
 
 // ---------- ⑥ 辅助函数 ----------
-test('headerMinWidthOf = measure(label) + 24 + 10', () => {
-  assert.equal(headerMinWidthOf('垃圾处置费'), textRenderWidth('垃圾处置费') + CELL_H_PADDING + HEADER_BUFFER)
+test('headerMinWidthOf = measure(label) + 18 + 6', () => {
+  // 第 84 轮字符宽含小数（中文 13.5），headerMinWidthOf 内部 Math.ceil，断言同步 ceil
+  assert.equal(headerMinWidthOf('垃圾处置费'),
+    Math.ceil(textRenderWidth('垃圾处置费') + CELL_H_PADDING + HEADER_BUFFER))
 })
 
-test('naturalWidthOf 取 header/content/64 三者最大', () => {
+test('naturalWidthOf 取 header/content/60 三者最大', () => {
   const w = naturalWidthOf('抄表人', ['李永娇'])
   assert.equal(w, Math.max(headerMinWidthOf('抄表人'), textRenderWidth('李永娇') + CELL_H_PADDING + CONTENT_BUFFER, MIN_NATURAL_WIDTH))
 })
 
-test('空行集：仍按表头保底，不塌成 64', () => {
+test('空行集：仍按表头保底，不塌成 60', () => {
   const w = computeAutoColumnWidth({ label: '垃圾处置费', values: [], width: 0 })
-  assert.ok(w >= 102, `空数据也必须有 5 字表头的宽度，实际 ${w}`)
+  assert.ok(w >= 88, `空数据也必须有 5 字表头的宽度，实际 ${w}`)
 })
 
 // ---------- ⑦ 结构断言：页面必须传真实行值 + 全部列显式 width ----------

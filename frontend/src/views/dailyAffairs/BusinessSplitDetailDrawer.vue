@@ -309,7 +309,7 @@ function displayValueOf(f: any): string {
   // 时间/日期字段统一格式化：不允许 ISO8601 原串（T + 微秒 + +08:00）出现在详情里。
   const label = String(f?.label || f?.name || '')
   if (f?.dataType === 'date' || /时间|日期/.test(label)) {
-    return formatCellDateTime(label, v) || ''
+    return formatCellDateTime(label, v, f?.dataType) || ''
   }
   return String(v)
 }

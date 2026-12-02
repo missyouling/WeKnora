@@ -610,8 +610,16 @@ func (h *FleetHandler) ListFleetRecords(c *gin.Context) {
 	// 与卡片数字共用「record_type + sub_category」同一条件 → 点开行数必然等于卡片数字。
 	subCategory := strings.TrimSpace(c.Query("sub_category"))
 	keyword := strings.TrimSpace(c.Query("q"))
-	dateFrom := strings.TrimSpace(c.Query("date_from"))
-	dateTo := strings.TrimSpace(c.Query("date_to"))
+	// 第 84 轮：同时接受 start_date / end_date（成本台账的语义化参数名）。
+	// 两套名字等价，保留 date_from/date_to 以兼容既有调用方。
+	dateFrom := strings.TrimSpace(c.Query("start_date"))
+	if dateFrom == "" {
+		dateFrom = strings.TrimSpace(c.Query("date_from"))
+	}
+	dateTo := strings.TrimSpace(c.Query("end_date"))
+	if dateTo == "" {
+		dateTo = strings.TrimSpace(c.Query("date_to"))
+	}
 	page, pageSize := normalizeFleetPage(atoiSafe(c.Query("page")), atoiSafe(c.Query("page_size")))
 
 	q := h.db.WithContext(ctx).Model(&types.FleetRecord{}).

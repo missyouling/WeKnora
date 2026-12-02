@@ -12,6 +12,8 @@
 -->
 <template>
   <div class="biz-page hr-page" :data-hr-tab="activeTab">
+    <!-- 第 84 轮：统一页头（与能耗/车队/发票同一组件，切模块时顶部视觉不跳） -->
+    <StandardPageHeader title="人事管理" subtitle="员工花名册、劳动合同、社保公积金与宿舍管理" />
     <!-- ① 顶部 KPI：3 张卡，包裹 div 带 data-hr-kpi-group 便于真机断言 -->
     <div class="overview-group" data-hr-kpi-group>
       <DashboardKpiGroup :loading="false" :skeleton="false" :cards="kpiCards" :active-type="activeTab"
@@ -883,6 +885,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import DashboardKpiGroup from '@/components/business/DashboardKpiGroup.vue'
 import StandardSettingDrawer from '@/components/business/StandardSettingDrawer.vue'
@@ -906,7 +909,7 @@ import StandardImportDialog from '@/components/business/StandardImportDialog.vue
 import { listFleetCategories } from '@/api/fleet'
 import { useTableFlatState, flatClassOf } from './useTableFlatState'
 import { useTableHeaderFix } from './useTableHeaderFix'
-import { colWidthOf, ellipsisOf, cellClassOf, tableScrollOf } from './columnWidth'
+import { colWidthOf, ellipsisOf, cellClassOf, tableScrollOf, withSpacerColumn } from './columnWidth'
 import { buildFootRow, footSpanOf, summaryScopeRows, type SummaryColumn } from './listSummary'
 // 第 66 轮：合计行搬出纵向滚动容器（滚动条不再贯穿合计栏）
 import { installListFootHoistAll } from './listFootHoist'
@@ -1717,7 +1720,7 @@ const tableColumns = computed(() => {
   const vis = currentColumns.value.filter(
     (c) => c.colKey === 'row-select' || visibleColKeys.value.includes(c.colKey),
   )
-  vis.forEach((c, i) => {
+  vis.forEach((c) => {
     // 勾选列：不带 fixed（第 38 轮起全站取消冻结列）
     if (c.colKey === 'row-select') {
       cols.push({ colKey: 'row-select', type: 'multiple', width: 44 })
@@ -1742,17 +1745,19 @@ const tableColumns = computed(() => {
         dataType: c.dataType,
       }
       if (cfgWidth > 0) {
-        // 第 53 轮硬性要求：配置了列宽就 width 与 minWidth 同时钉死，
-        // 既不被自适应覆盖，也不被「最后一列拉伸」吃掉。
+        // 配置了列宽就 width 与 minWidth 同时钉死，既不被自适应覆盖，
+        // 也不被「最后一列拉伸」吃掉。
         base.width = cfgWidth
         base.minWidth = cfgWidth
-      } else if (i === vis.length - 1) base.minWidth = w
-      else base.width = w
+      } else {
+        // 第 84 轮：自适应列固定 width，富余交给末尾隐形 spacer 列
+        base.width = w
+      }
     const cls = cellClassOf(c)
     if (cls) base.className = cls
     cols.push(base)
   })
-  return cols
+  return withSpacerColumn(cols)
 })
 const tableScroll = computed(() => tableScrollOf(visibleCols.value))
 

@@ -68,11 +68,28 @@ export function formatDate(v: unknown): string {
  * 会在列表里拖一条 `00:00:00` 尾巴（第 58 轮图 5）。它们本质是日期，
  * 统一只输出 `YYYY-MM-DD`。
  */
-const DATE_ONLY_COL = /参保时间|出生日期|工作日期|参保日期|缴费起止|缴费起始|缴费终止/
+const DATE_ONLY_COL = /参保时间|出生日期|工作日期|参保日期|缴费起止|缴费起始|缴费终止|账单周期|账期|期间/
 
-export function formatCellDateTime(colKey: string, v: unknown): string {
+/**
+ * 「截止 / 到期」类列：语义是纯日期。
+ *
+ * 第 84 轮新增 —— 交费截止、合同到期、保险到期这些字段名里不带「日期」二字，
+ * 原来会被当成普通字符串原样输出，拖一条 `00:00:00` 尾巴。
+ */
+const DATE_DEADLINE = /截止|到期|有效期止|失效日期|终止日期/
+
+export function formatCellDateTime(colKey: string, v: unknown, dataType?: string): string {
   const key = String(colKey || '')
+  const dt = String(dataType || '').toLowerCase()
+  // 第 84 轮：**类型优先**，不再靠列名猜。
+  // 真机：`交费截止` 既不含「时间」也不含「日期」，原来落到 String(v) 原样上屏
+  // `2026-11-09 00:00:00`；同一份数据里 `交费截止日期` 却能正确截断 —— 纯靠
+  // 列名字面判断必然漏。现在 date 一律截到日，datetime 才保留时分秒。
+  if (dt === 'date') return formatDate(v)
+  if (dt === 'datetime') return formatDateTime(v)
   if (DATE_ONLY_COL.test(key)) return formatDate(v)
+  // 「截止 / 到期」类即便没标 date 类型，语义也是纯日期
+  if (DATE_DEADLINE.test(key)) return formatDate(v)
   if (/时间/.test(key)) return formatDateTime(v)
   if (/日期/.test(key)) return formatDate(v)
   return v === null || v === undefined ? '' : String(v)

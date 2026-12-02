@@ -58,3 +58,28 @@ test('参保时间/出生日期/工作日期只输出 YYYY-MM-DD', () => {
   // 真正的「时间」列仍保留时分秒
   assert.equal(formatCellDateTime('创建时间', '2026-11-16 09:08:07'), '2026-11-16 09:08:07')
 })
+
+// ---- 第 84 轮：date 类型一律不带 00:00:00 ----
+test('dataType=date 时即使列名不含「日期」也只输出 YYYY-MM-DD', () => {
+  // 真机：交费截止 = 2026-11-09 00:00:00
+  assert.equal(formatCellDateTime('交费截止', '2026-11-09 00:00:00', 'date'), '2026-11-09')
+  assert.equal(formatCellDateTime('随便什么名', '2026-11-09T00:00:00Z', 'date'), '2026-11-09')
+})
+
+test('dataType=datetime 时保留时分秒', () => {
+  assert.equal(formatCellDateTime('交费截止', '2026-11-09 13:05:07', 'datetime'), '2026-11-09 13:05:07')
+})
+
+test('「截止 / 到期」类列名兜底截到日（无 dataType 也不带时分秒）', () => {
+  for (const label of ['交费截止', '合同到期', '保险到期', '有效期止']) {
+    assert.equal(formatCellDateTime(label, '2026-11-09 00:00:00'), '2026-11-09', `${label} 不应带 00:00:00`)
+  }
+})
+
+test('全站 date 列不出现 00:00:00 尾巴', () => {
+  const samples = ['交费截止', '账单周期', '出险日期', '安装日期', '结案日期']
+  for (const label of samples) {
+    const out = formatCellDateTime(label, '2026-11-09 00:00:00')
+    assert.ok(!/00:00:00/.test(out), `${label} 输出了 00:00:00：${out}`)
+  }
+})

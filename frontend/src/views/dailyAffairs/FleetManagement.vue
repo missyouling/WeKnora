@@ -5,7 +5,8 @@
     @dragover.prevent
     @drop.stop.prevent
   >
-    <!-- 第 77 轮：移除页级标题区，卡片顶部与能耗/人事保持同一紧凑高度 -->
+    <!-- 第 84 轮：统一页头（第 77 轮曾移除，导致 4 个入口切换时顶部高度/字号不一致） -->
+    <StandardPageHeader title="车队管理" subtitle="车辆证照、司机档案、维保记录与车队成本管理" />
     <!-- 主界面 -->
     <div class="fleet-main">
       <div class="fleet-layout">
@@ -32,6 +33,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import FleetRecordList from './FleetRecordList.vue'
 

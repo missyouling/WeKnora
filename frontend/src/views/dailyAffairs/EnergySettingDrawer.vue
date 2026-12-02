@@ -266,6 +266,31 @@ async function onCancel() {
   gap: 12px;
   margin-bottom: 12px;
 }
+
+/**
+ * 方块切换标签：选中绿底必须**贴满**标签容器（第 84 轮）。
+ *
+ * 真机实测 TDesign `default-filled` 的容器带 `padding: 2px`，
+ * 选中按钮只有 20px 高而容器 24px —— 四周露出一圈灰底，看起来像
+ * 「绿底没铺满」。把容器内边距归零、按钮撑到容器高度后，
+ * 绿底与容器边沿严丝合缝（高/宽差 0）。
+ */
+.energy-bill-switch :deep(.t-radio-group--filled) {
+  padding: 0;
+  overflow: hidden;
+}
+.energy-bill-switch :deep(.t-radio-button) {
+  height: 26px;
+  line-height: 26px;
+  padding: 0 14px;
+  border-radius: 0;
+}
+.energy-bill-switch :deep(.t-radio-button:first-child) {
+  border-radius: 3px 0 0 3px;
+}
+.energy-bill-switch :deep(.t-radio-button:last-child) {
+  border-radius: 0 3px 3px 0;
+}
 </style>
 
 <style lang="less">

@@ -1,12 +1,7 @@
 <template>
   <div class="invoice-management-container biz-page">
     <!-- 顶部：标题 + 上传按钮（唯一上传入口） -->
-    <div class="header">
-      <div class="header-title">
-        <h2>发票管理</h2>
-        <p class="header-subtitle">发票档案自动归档</p>
-      </div>
-    </div>
+    <StandardPageHeader title="发票管理" subtitle="发票档案自动归档" />
 
     <!-- 加载中 -->
     <div v-if="loading && !kbId" class="loading-area">
@@ -337,6 +332,7 @@ import {
   onMounted,
   onBeforeUnmount,
 } from 'vue'
+import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import { useTableHeaderFix } from './useTableHeaderFix'
 import { useRoute } from 'vue-router'
 import { listFleetCategories } from '@/api/fleet'
@@ -345,7 +341,7 @@ import { PDFDocument } from 'pdf-lib'
 import { generateCatalogPdf, type CatalogColumn } from './useCatalogPdf'
 import { useTableFlatState, flatClassOf } from './useTableFlatState'
 
-import { colWidthOf, ellipsisOf, cellClassOf, tableScrollOf } from './columnWidth'
+import { colWidthOf, ellipsisOf, cellClassOf, tableScrollOf, withSpacerColumn } from './columnWidth'
 import { formatCellDateTime } from './formatDateTime'
 import { buildFootRow, footSpanOf, summaryScopeRows, type SummaryColumn } from './listSummary'
 // 第 66 轮：合计行搬出纵向滚动容器（滚动条不再贯穿合计栏）
@@ -714,7 +710,7 @@ const tableColumns = computed(() => {
     { colKey: 'serial-number', title: '', width: 44 }]
   const vis = visibleColDefs.value
   const rows = filteredRows.value.filter(r => r.kind !== 'pending')
-  vis.forEach((c, i) => {
+  vis.forEach((c) => {
     // 列宽：字段配置 width>0 固定（clamp 60~400）；0/未配置按内容自适应（封顶 150）。
     // 自适应估算必须与单元格实际渲染文本一致：状态列渲染 statusOf 中文标签（非原始英文值），
     // 否则空/英文状态值会把列宽压到表头宽度导致中文 tag 截断。
@@ -736,9 +732,9 @@ const tableColumns = computed(() => {
       className: cellClassOf(c as any),
       dataType: (c as any).dataType,
     }
-    const base: any = i === vis.length - 1
-      ? { ...colBase, minWidth: w }
-      : { ...colBase, width: w }
+    // 第 84 轮：所有列固定 width（原来是最后一列拿 minWidth 吸收富余，
+    // 导致最后一列被拉宽 100+px）。富余交给末尾隐形 spacer 列。
+    const base: any = { ...colBase, width: w }
     // 无标准存储位字段（收款方式/收款事由/审核…）：数据存于 remark「字段名：值」片段，按片段渲染
     // TDesign cell 签名为 (h, { row })，第一参是 createElement，row 在第二参 props 中
     if (rp) {
@@ -767,7 +763,7 @@ const tableColumns = computed(() => {
     }
     cols.push(base)
   })
-  return cols
+  return withSpacerColumn(cols)
 })
 
 // 虚拟滚动配置跟随列定义：出现多行文本列（data_type=textarea）必须关掉固定行高，

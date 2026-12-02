@@ -65,10 +65,12 @@ test('textRenderWidth：中文全角宽 > 数字半角宽', () => {
   assert.ok(cn > num, `中文 ${cn} 应大于数字 ${num}`)
 })
 
-test('computeAutoColumnWidth：短数字列紧缩到 64~84px（不虚胖）', () => {
+test('computeAutoColumnWidth：短数字列紧缩到 54~76px（不虚胖）', () => {
+  // 第 84 轮口径：字符宽 13.5/7.8、padding 18、buffer 6、自然宽下限 60。
+  // 上界从 84 收到 76（用户实测目标「起度/止度/倍率/单价/补差 54~68」的上沿）。
   for (const v of ['1', '200', '5.22', '0.00']) {
     const w = computeAutoColumnWidth({ label: '倍率', values: [v], width: 0 })
-    assert.ok(w >= 64 && w <= 84, `${v} → ${w}px 应落在 64~84`)
+    assert.ok(w >= 54 && w <= 76, `${v} → ${w}px 应落在 54~76`)
   }
 })
 
@@ -99,11 +101,11 @@ test('computeAutoColumnWidth：表头比内容宽时以表头为准', () => {
 })
 
 test('computeAutoColumnWidth：第 81 轮起 minW/maxW 由固定口径取代', () => {
-  // 新口径：下限 MIN_NATURAL_WIDTH=64（且不低于表头宽），长文本上限 LONG_TEXT_CAP=260
+  // 第 84 轮口径：下限 MIN_NATURAL_WIDTH=60，长文本上限 LONG_TEXT_CAP=220
   const tiny = computeAutoColumnWidth({ label: 'A', values: ['1'], width: 0 })
-  assert.ok(tiny >= 64, `最小宽不得低于 64，实际 ${tiny}`)
+  assert.ok(tiny >= 60, `最小宽不得低于 60，实际 ${tiny}`)
   const huge = computeAutoColumnWidth({ label: 'X', values: ['超'.repeat(120)], width: 0 })
-  assert.equal(huge, 260, '超长内容必须被 LONG_TEXT_CAP=260 夹住')
+  assert.equal(huge, 220, '超长内容必须被 LONG_TEXT_CAP=220 夹住')
 })
 
 test('computeAutoColumnWidth：空行集不崩且不小于表头宽', () => {

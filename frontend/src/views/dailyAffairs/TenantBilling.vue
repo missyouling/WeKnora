@@ -28,9 +28,9 @@
           :confirm-btn="{ content: '确认生成', theme: 'primary' }" :cancel-btn="{ content: '取消' }"
           @confirm="handleGenerateAll">
           <t-button theme="primary" size="small" :loading="generateBusy"
-            :title="isOwnerView ? '重新加载账单与表计数据并重新核算列表（数据有误时可随时点击）' : '按所选记录生成账单；未选择则全部重新生成（缺项按 0 参与核算，不再拦截）'">
+            :title="isOwnerView ? '重新加载账单与表计数据并核算列表（数据有误时可随时点击）' : '按所选记录生成账单；未选择则全部重新生成（缺项按 0 参与核算，不再拦截）'">
             <template #icon><t-icon name="refresh" size="14px" /></template>
-            {{ isOwnerView ? '重新核算' : '生成账单' }}
+            {{ isOwnerView ? '核算' : '生成账单' }}
           </t-button>
         </t-popconfirm>
       </template>
@@ -239,7 +239,17 @@ const { headerFixStyle } = useTableHeaderFix()
 // 「设置」→ 父级统一设置抽屉（父级常驻挂载，不随 6 个卡片视图的 v-if 卸载）
 const emit = defineEmits<{ (e: 'open-settings'): void }>()
 
-const OWNER_UNIT = '重庆星达'
+/**
+ * 业主单位**全称**（第 84 轮）。
+ *
+ * 原来硬编码成简称 `重庆星达`，而 `useUnit` 直接复用它 → 列表「使用单位」
+ * 单元格整列显示简称。单位字段的展示口径是**公司全称**，简称只允许出现在
+ * 顶部方块切换标签里（由 unitShortName 派生）。
+ *
+ * 所有归属匹配仍走 unitMatches / sameCompany 的「同一家公司」等价判断，
+ * 因此把常量换成全称不会破坏与存量简称数据的匹配。
+ */
+const OWNER_UNIT = '重庆星达铜业有限公司'
 const BILL_KB_NAME = '日常事务-电费'
 const useUnit = ref(OWNER_UNIT)
 const kbId = ref('')
@@ -331,7 +341,7 @@ const COL_DEFS_TENANT: ColDef[] = [
   { key: TENANT_WATER_TOTAL_FIELD, label: '水费合计', default: true, w: '0.9fr', tip: '工业水费 + 宿舍水费' },
   { key: 'remark', label: '备注', default: false, w: '1.5fr', tip: '手工填写' },
 ]
-const isOwnerView = computed(() => useUnit.value === OWNER_UNIT)
+const isOwnerView = computed(() => sameCompany(useUnit.value, OWNER_UNIT, []))
 // 分类名与设置抽屉里的 fleet_categories.name 逐字一致
 const CATEGORY_NAME = '费用清单'
 const categorySubs = ref<EnergySub[]>([])
@@ -1817,11 +1827,11 @@ const generateConfirmText = computed(() => (selectedKeys.value.size
  * 而其余月份本来能算、用户也没有别的补数路径 —— 门禁比缺数本身更阻碍业务。
  *
  * 现在一律允许生成，缺项按 0 参与计算（后端 GenerateBillingRecord 同步放开），
- * 结果里缺失的部分显示 0，用户补完数据再点一次「重新核算」即可。
+ * 结果里缺失的部分显示 0，用户补完数据再点一次「核算」即可。
  */
 
 /**
- * 「重新核算」主流程（第 43 轮重构）。
+ * 「核算」主流程（第 43 轮重构）。
  *
  * 三条产品要求：
  *   1. 支持勾选单条 / 多条 / 不选则全量；
@@ -1848,9 +1858,9 @@ const handleGenerateAll = async () => {
       await loadAllData()
       MessagePlugin.success(picked
         ? `已重新核算选中的 ${picked} 条记录`
-        : `已完成全部 ${displayRows.value.length} 条记录重新核算`)
+        : `已完成全部 ${displayRows.value.length} 条记录核算`)
     } catch (e: any) {
-      MessagePlugin.error(e?.message || '重新核算失败')
+      MessagePlugin.error(e?.message || '核算失败')
     } finally {
       generateBusy.value = false
     }
@@ -1866,7 +1876,7 @@ const handleGenerateAll = async () => {
     if (okMonths.length) {
       MessagePlugin.success(picked
         ? `已重新核算选中的 ${picked} 条记录：${okMonths.join('、')}`
-        : `已完成全部 ${okMonths.length} 条记录重新核算`)
+        : `已完成全部 ${okMonths.length} 条记录核算`)
     }
     if (failed.length) {
       MessagePlugin.warning(`以下月份重算失败：${failed.map((f: any) => `${f.month}（${f.error || '未知错误'}）`).join('；')}`)
@@ -1874,7 +1884,7 @@ const handleGenerateAll = async () => {
     await loadAllData()
     notifyEnergyDataChanged()
   } catch (e: any) {
-    MessagePlugin.error(e?.message || '重新核算失败')
+    MessagePlugin.error(e?.message || '核算失败')
   } finally {
     generateBusy.value = false
   }
@@ -2259,7 +2269,7 @@ onMounted(() => {
   window.addEventListener('fleet-categories-changed', onCategoriesChanged)
   window.addEventListener('resize', measureGroupPanel)
   // 第 43 轮：上游数据源（市电/光伏账单、电/水/气核算）变更后自动重算并刷新，
-  // 用户切回「费用清单」页签即可看到最新结果，不必再手点「重新核算」。
+  // 用户切回「费用清单」页签即可看到最新结果，不必再手点「核算」。
   window.addEventListener(ENERGY_DATA_CHANGED_EVENT, onUpstreamDataChanged)
 })
 /**

@@ -57,7 +57,7 @@ test('多行文本列宽：未配置宽度时走固定中等宽度，不按内�
   const auto = colWidthOf(0, '备注', [longText])
   // 第 81 轮：长文本列（非 textarea 类型）夹在 LONG_TEXT_CAP=260，
   // 既保证「公租房19-23-14」这类中等文本完整显示，又不让整段备注撑爆表格。
-  assert.equal(auto, 260, '普通文本列走内容感知自适应，长文本夹 260')
+  assert.equal(auto, 220, '普通文本列走内容感知自适应，长文本夹 220（第 84 轮口径）')
   assert.equal(colWidthOf(0, '备注', [longText], 'textarea'), TEXTAREA_COL_WIDTH)
   // 用户显式配置的宽度优先，且仍受 clamp 保护
   assert.equal(colWidthOf(320, '备注', [longText], 'textarea'), 320)

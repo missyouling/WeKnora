@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"io"
@@ -925,4 +926,56 @@ func (h *FleetHandler) FleetImportTemplate83(c *gin.Context) {
 	filename := card.name + "导入模板.csv"
 	c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(filename))
 	c.Data(200, "text/csv; charset=utf-8", buf.Bytes())
+}
+
+// hrCleanDispatchLegacyFields84 幂等清理「请车记录」分类里混入的历史旧字段。
+//
+// 第 82 轮把成本 7 项合并为 4 卡片时，`请车记录` 的旧定义（事由 / 审批状态 /
+// 开始时间 / 用车地点 / 申请人 / 随行人数）被 mergeCategorySubs 原样保留 ——
+// 合并只「补不改」，于是新 15 字段与 6 个旧字段并存。
+// 结果：设置抽屉里多出 6 个无数据列，表头与筛选器也被撑长。
+//
+// 只删字段定义，不动记录 data（用户若真填过，值仍留在 JSONB 里，改回字段名即可复现）。
+func (h *FleetHandler) hrCleanDispatchLegacyFields84(ctx context.Context, tenantID int64) (int, error) {
+	legacy := map[string]bool{
+		"事由": true, "审批状态": true, "开始时间": true,
+		"用车地点": true, "申请人": true, "随行人数": true,
+	}
+	var cats []types.FleetCategory
+	if err := h.db.WithContext(ctx).
+		Where("tenant_id = ? AND scope = ? AND name = ? AND deleted_at IS NULL",
+			tenantID, types.FleetCategoryScopeFleetCost, "请车记录").
+		Find(&cats).Error; err != nil {
+		return 0, err
+	}
+	removed := 0
+	for i := range cats {
+		kept := make([]types.FleetCategorySub, 0, len(cats[i].Subs))
+		for _, sub := range cats[i].Subs {
+			if legacy[strings.TrimSpace(sub.Name)] {
+				removed++
+				continue
+			}
+			kept = append(kept, sub)
+		}
+		if removed == 0 {
+			continue
+		}
+		// subs 是 jsonb 列：Update 单列不会走模型的 serializer，
+		// 直接塞 []FleetCategorySub 会报 `column "subs" is of type jsonb but
+		// expression is of type record`。必须显式序列化成 JSON 字节再写。
+		payload, jerr := json.Marshal(kept)
+		if jerr != nil {
+			return removed, jerr
+		}
+		if err := h.db.WithContext(ctx).Model(&types.FleetCategory{}).
+			Where("id = ?", cats[i].ID).
+			Update("subs", payload).Error; err != nil {
+			return removed, err
+		}
+	}
+	if removed > 0 {
+		logger.Infof(ctx, "第 84 轮清理请车记录旧字段（tenant=%d）：移除 %d 个", tenantID, removed)
+	}
+	return removed, nil
 }

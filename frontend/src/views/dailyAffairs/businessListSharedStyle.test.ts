@@ -89,9 +89,10 @@ test('工具栏：单行不折行 + 右组贴右 + 左组控件 32px 等高', ()
 test('上传按钮唯一：标题栏不得再放上传/设置/字段入口', () => {
   for (const f of PAGE_FILES) {
     const src = read(f)
-    // 截取 <div class="header"> ... </div> 区块（标题栏）
-    const start = src.indexOf('<div class="header">')
-    assert.ok(start > 0, `${f} 缺少 header 区块`)
+    // 标题栏：第 84 轮起统一为 <StandardPageHeader />（中台组件），
+    // 旧的 <div class="header"> 内联写法已下线，两种形态都算合法。
+    const start = src.indexOf('<StandardPageHeader')
+    assert.ok(start > 0 || src.indexOf('<div class="header">') > 0, `${f} 缺少 header 区块`)
     const header = src.slice(start, src.indexOf('</div>\n    </div>', start) + 10)
     assert.doesNotMatch(header, /上传/, `${f} 标题栏不得出现上传按钮（会与工具栏主按钮重复）`)
     assert.doesNotMatch(header, /t-button/, `${f} 标题栏不应有任何操作按钮`)

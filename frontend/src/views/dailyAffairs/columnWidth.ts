@@ -123,15 +123,22 @@ export function tableScrollOf(
 // ---------------------------------------------------------------------------
 
 /** 单元格左右 padding 之和（t-size-s 实测 12 + 12）。 */
-export const CELL_H_PADDING = 24
+/**
+ * 单元格横向 padding 之和（第 84 轮重校：24 → 18）。
+ *
+ * 24px 是按「th/td 各 12px」估的，实际 TDesign 默认是 th/td 各 8px +
+ * 表格 1px 边框，合计约 17~18px。多估的 6px 乘以十几个短列，
+ * 就是整行比内容宽出 100px 的来源。
+ */
+export const CELL_H_PADDING = 18
 /** 表头额外缓冲：给排序图标与视觉呼吸留位。 */
-export const HEADER_BUFFER = 10
+export const HEADER_BUFFER = 6
 /** 内容额外缓冲：防止字体渲染差异导致最后一字被省略。 */
-export const CONTENT_BUFFER = 8
+export const CONTENT_BUFFER = 6
 /** 长文本列上限：备注这类可折行列不参与撑宽，超过即夹住。 */
-export const LONG_TEXT_CAP = 260
+export const LONG_TEXT_CAP = 220
 /** 任何列的自然宽下限。 */
-export const MIN_NATURAL_WIDTH = 64
+export const MIN_NATURAL_WIDTH = 60
 
 /** @deprecated 第 81 轮起不再对数字列单独封顶，保留导出仅为兼容旧引用。 */
 export const NUMERIC_COL_MIN = MIN_NATURAL_WIDTH
@@ -164,10 +171,17 @@ export function isNumericColumn(values: ReadonlyArray<string | number | null | u
  * 中文/全角字符按 15px，ASCII 半角按 8px —— 与 `estimateColWidth` 同一口径，
  * 保证两套算法给出的宽度不会互相打架。
  */
+/**
+ * 文本渲染宽度（第 84 轮按 13px 实际字体重校）。
+ *
+ * 旧值「中文 15 / 其余 8」是按 14px 粗估，比 TDesign 表格默认 13px 的
+ * 实际渲染宽约 10%。偏大的估算叠加 14 个短列，会让整个表头比内容宽出
+ * 一截 —— 表现为「紧凑列看着也不紧凑」。
+ */
 export function textRenderWidth(text: unknown): number {
   const s = String(text ?? '')
   let w = 0
-  for (const ch of s) w += ch.charCodeAt(0) > 255 ? 15 : 8
+  for (const ch of s) w += ch.charCodeAt(0) > 255 ? 13.5 : 7.8
   return w
 }
 
@@ -249,36 +263,46 @@ export function computeAutoColumnWidth(args: AutoColumnWidthArgs): number {
 }
 
 /**
- * 富余宽度克制均摊（每列增幅上限 16px）。
+ * 隐形弹性列 key（吸收表格右侧富余空白）。
  *
- * 这是「宽屏下短文本列虚胖」的根治手段。TDesign 的 table-layout:fixed 会把
- * 富余宽度按比例灌给各列，`抄表人`（李永娇）因此从 79px 涨到 108px。
- * 本函数把「允许的增幅」算出来，页面据此给列加宽；剩余空白交给 spacer 列。
+ * 为什么需要：所有数据列都给固定 `width` 后，表格总宽可能小于容器宽。
+ * 若不给一个弹性列，TDesign 会把富余**按比例灌回数据列**（短列虚胖）；
+ * 给一列无标题、无竖线、只吃富余的隐形列，视觉上就是右侧留白，
+ * 且它不参与六同步（不进字段配置/筛选/导出/打印）。
+ */
+export const SPACER_COL_KEY = '__spacer__'
+
+/**
+ * 给列集合追加隐形弹性列（必须放在最后）。
  *
- * @param naturalWidths 每列的自然宽（固定列传配置值）
- * @param autoFlags     该列是否为自适应（true 才允许加宽；固定列必须 false）
- * @param containerWidth 表格容器实测宽度
- * @returns 与输入等长的增幅数组（固定列恒 0）
+ * `minWidth: 1` + 不给 `width` 让 TDesign 把它当唯一的可伸展列；
+ * 数据列全是固定宽，于是富余 100% 落在它身上。
+ */
+export function withSpacerColumn<T extends Record<string, any>>(cols: T[]): T[] {
+  cols.push({
+    colKey: SPACER_COL_KEY,
+    title: '',
+    minWidth: 1,
+    cell: () => '',
+    className: 'da-spacer-col',
+  } as unknown as T)
+  return cols
+}
+
+/**
+ * 富余宽度分配 —— **第 84 轮起彻底归零，不再给任何数据列加宽**。
+ *
+ * 历史包袱：第 81 轮把「每列最多 +16px」当成克制方案，但只要容器比内容宽，
+ * 十几个短列各吃 16px 就是 200+px 的虚胖（`使用单位` 配了 160 也会被顶宽）。
+ * 用户要的是「紧凑优先」：固定列（配了 px）与自适应列（width=0）
+ * **一律按自然/配置宽渲染**，富余空白 100% 交给最右侧隐形 `__spacer__` 列吸收。
+ *
+ * 保留函数签名是为了不改 10+ 个页面的调用点（返回值恒为全 0）。
  */
 export function distributeSurplus(
   naturalWidths: ReadonlyArray<number>,
-  autoFlags: ReadonlyArray<boolean>,
-  containerWidth: number,
+  _autoFlags: ReadonlyArray<boolean>,
+  _containerWidth: number,
 ): number[] {
-  const total = naturalWidths.reduce((s, w) => s + w, 0)
-  const out = naturalWidths.map(() => 0)
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) return out
-  const surplus = containerWidth - total
-  // 容器比内容窄（或刚好相等）：严格按自然宽渲染，出现横向滚动条
-  if (surplus <= 0) return out
-
-  const autoIdx = autoFlags.map((f, i) => (f ? i : -1)).filter((i) => i >= 0)
-  if (!autoIdx.length) return out
-
-  // 每个自适应列最多加 PER_COL_MAX，剩余空白由页面追加的 spacer 列吸收
-  const PER_COL_MAX = 16
-  const per = Math.min(Math.floor(surplus / autoIdx.length), PER_COL_MAX)
-  if (per <= 0) return out
-  for (const i of autoIdx) out[i] = per
-  return out
+  return naturalWidths.map(() => 0)
 }
