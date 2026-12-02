@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { HR_DORM_VIEWS, HR_DORM_FIELDS, HR_DORM_GROUP_OF, dormPublicTotals, hrDormColumns, hrDormChargeColumns } from './hrDorm'
 import { HR_TABS } from './hrCore'
 
@@ -46,10 +46,15 @@ test('唯一实心绿底：工具栏导入/生成账单按优先级切换主题'
   assert.match(src, /v-if="toolbarShowGenerateBill" theme="primary"/)
   // 弹窗底部：关闭为唯一实心绿底
   assert.match(src, /data-hr-bill-close @click="billDetailVisible = false"/)
-  const agents = read('AGENTS.md')
-  assert.match(agents, /主操作按钮唯一实心绿底规范（Single Solid-Green Primary Button Rule）/)
-  assert.match(agents, /实心绿底/)
-  assert.match(agents, /主操作恒在最右/)
+  // AGENTS.md 是本地规范文件（.gitignore 排除，CI 检出无此文件）：
+  // 存在时校验落档，缺失时跳过 —— 规则本身由 docs/MIDPLATFORM_STANDARD.md 入库兜底。
+  const agentsPath = new URL('../../../../AGENTS.md', import.meta.url)
+  if (existsSync(agentsPath)) {
+    const agents = readFileSync(agentsPath, 'utf8')
+    assert.match(agents, /主操作按钮唯一实心绿底规范（Single Solid-Green Primary Button Rule）/)
+    assert.match(agents, /实心绿底/)
+    assert.match(agents, /主操作恒在最右/)
+  }
 })
 
 test('离职证明：前端走无后缀预览路由，后端保留旧路径兼容', () => {

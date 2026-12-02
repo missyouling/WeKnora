@@ -53,7 +53,8 @@ test('加锁行不换行：🔒 与 ⋮ 同处 .sfcf-op，行高恒 40px，列�
   // 容器自身禁止折行，且行高与末列宽度锁死
   assert.match(sfcl, /\.sfcf-op \{[\s\S]*?flex-wrap: nowrap;[\s\S]*?\}/)
   assert.match(sfcl,
-    /\.sfcf-head,\n\.sfcf-row \{[\s\S]*?grid-template-columns: 24px minmax\(120px, 1fr\) 108px 58px 56px 60px 68px;[\s\S]*?\}/)
+    // 允许 CRLF 检出（CI 是 Linux，但 git autocrlf 在部分环境会写出 \r\n）
+    /\.sfcf-head,\s*\r?\n\.sfcf-row \{[\s\S]*?grid-template-columns: 24px minmax\(120px, 1fr\) 108px 58px 56px 60px 68px;[\s\S]*?\}/)
   assert.match(sfcl, /\.sfcf-row \{[\s\S]*?min-height: 40px;/)
 })
 
