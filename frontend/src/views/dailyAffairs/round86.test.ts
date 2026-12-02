@@ -3,7 +3,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 const SDD = read('../../components/business/StandardDetailDrawer.vue')
@@ -13,7 +14,10 @@ const HISTORY = read('./FleetUploadHistoryDrawer.vue')
 const DEMO = read('./StandardMidplatformDemo.vue')
 const GUARD = read('./__tests__/architectureGuard.test.ts')
 const DOC = read('../../../../docs/MIDPLATFORM_STANDARD.md')
-const AGENTS = read('../../../../AGENTS.md')
+// AGENTS.md 是**本地**规范文件（.gitignore 排除，不入库）：CI 检出里不存在。
+// 存在时校验硬引用，缺失时由 docs/MIDPLATFORM_STANDARD.md 兜底（它一定入库）。
+const AGENTS_PATH = fileURLToPath(new URL('../../../../AGENTS.md', import.meta.url))
+const AGENTS = existsSync(AGENTS_PATH) ? readFileSync(AGENTS_PATH, 'utf8') : ''
 
 // ---------- ① 抽屉基座 ----------
 test('标准详情抽屉：两种模式的宽度基准唯一', () => {
@@ -66,9 +70,12 @@ test('标准矩阵表：8 个组件 + 禁止私造清单 + AGENTS 硬引用', ()
     assert.ok(DOC.includes(name), `标准表缺少 ${name}`)
   }
   assert.match(DOC, /禁止私造/, '必须写明禁止私造清单')
-  assert.match(AGENTS, /docs\/MIDPLATFORM_STANDARD\.md/, 'AGENTS 必须指向标准表路径')
-  assert.match(AGENTS, /## §11 中台标准矩阵表（强制硬引用）/, 'AGENTS 必须硬引用标准表')
-  assert.match(AGENTS, /严禁改写公共布局、抽屉壳与交互动效/)
+  // docs 是入库的唯一事实源；AGENTS 只在本地存在时校验（CI 无此文件）。
+  assert.match(DOC, /严禁改写公共布局、抽屉壳与交互动效/)
+  if (AGENTS) {
+    assert.match(AGENTS, /docs\/MIDPLATFORM_STANDARD\.md/, 'AGENTS 必须指向标准表路径')
+    assert.match(AGENTS, /## §11 中台标准矩阵表（强制硬引用）/, 'AGENTS 必须硬引用标准表')
+  }
 })
 
 // ---------- ③ 活体 Demo ----------
