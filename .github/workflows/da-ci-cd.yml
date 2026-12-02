@@ -29,6 +29,11 @@ jobs:
       # ESLint：error 级会阻断（当前已清零），warning 级为存量风格债不阻断。
       - name: Lint (frontend)
         run: cd frontend && npm run lint
+      # 第 86 轮：二开前端单测进 CI 门禁。
+      # 其中 __tests__/architectureGuard.test.ts 是「防跑偏」硬守卫
+      # （页头 / 列宽 / 字段行 / 抽屉壳 / 文案），红灯即阻断构建，严禁放宽白名单。
+      - name: Unit tests (dailyAffairs, mandatory)
+        run: cd frontend && npx tsx --test src/views/dailyAffairs/*.test.ts src/views/dailyAffairs/__tests__/*.test.ts
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
