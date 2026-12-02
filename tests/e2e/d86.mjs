@@ -141,10 +141,10 @@ await shot("A-demo-settings");
 await p.keyboard.press("Escape");
 await sleep(1500);
 
-// 详情抽屉：普通表单（8 类型 + 变色校验）—— 页头「表单」演示按钮
+// 详情抽屉：普通表单（8 类型 + 变色校验）—— 第 87 轮起改为点击表格行
 await p.evaluate(() => {
-  const btn = document.querySelector("[data-demo-open-form]");
-  if (btn) btn.click();
+  const tr = document.querySelector(".t-table tbody tr");
+  if (tr) tr.click();
 });
 await sleep(3000);
 const formDrawer = await p.evaluate(`(() => {
@@ -197,10 +197,15 @@ ok("A5 Demo 纯变色校验：控件标红且无红字提示条",
 await p.keyboard.press("Escape");
 await sleep(1200);
 
-// 分栏抽屉 —— 页头「分栏」演示按钮
+// 分栏抽屉 —— 切到「单据档案」卡片后点首行
 await p.evaluate(() => {
-  const btn = document.querySelector("[data-demo-open-split]");
-  if (btn) btn.click();
+  const card = Array.from(document.querySelectorAll(".dash-kpi-card")).find((e) => (e.innerText || "").includes("单据档案"));
+  if (card) card.click();
+});
+await sleep(4000);
+await p.evaluate(() => {
+  const tr = document.querySelector(".t-table tbody tr");
+  if (tr) tr.click();
 });
 await sleep(2500);
 const splitInfo = await p.evaluate(`(() => {
