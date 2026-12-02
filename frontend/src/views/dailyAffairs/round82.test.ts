@@ -17,12 +17,14 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const read = (f: string) => readFileSync(join(HERE, f), 'utf8')
 
 // ---------- ① 设置抽屉：下划线标签 ----------
-test('车队设置抽屉：证照标签必须用下划线平级标签（禁绿块单选组）', () => {
+test('车队设置抽屉（第 85 轮）：不再有独立「提取规则」标签页，规则合入字段行', () => {
   const src = read('../../components/business/StandardSettingDrawer.vue')
   assert.match(src, /flat-cert-underline/, '必须有下划线标签类')
   assert.match(src, /t-tab-panel v-for="n in certNames"/, '证照名必须是平级 tab')
-  assert.match(src, /t-tab-panel value="__rules__" label="提取规则"/, '提取规则必须是同级 tab')
-  assert.doesNotMatch(src, /variant="default-filled"/, '绿块单选按钮组必须移除')
+  // 规则合入字段行后，标签页只在非 showExtractRule 场景保留（发票/合同等）
+  assert.match(src, /<t-tab-panel v-if="!showExtractRule" value="__rules__" label="提取规则">/)
+  assert.match(src, /v-if="showRulesTab && !showExtractRule"/, '字段页同级的规则 tab 也要让位')
+  assert.match(src, /:show-extract-rule="showExtractRule"/, '开关必须下传到字段面板')
   assert.match(src, /data-cert-flat-tabs/, 'e2e 定位锚点必须保留')
 })
 

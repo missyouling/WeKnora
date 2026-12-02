@@ -166,7 +166,8 @@ test('后端：列表同时接受 start_date/end_date 与 date_from/date_to', ()
 test('请车记录：旧字段清理迁移存在且幂等', () => {
   const src = readFileSync(join(HERE, '../../../../internal/handler/fleet_round82.go'), 'utf8')
   assert.match(src, /func \(h \*FleetHandler\) hrCleanDispatchLegacyFields84/, '必须有清理函数')
-  for (const legacy of ['事由', '审批状态', '开始时间', '用车地点', '申请人', '随行人数']) {
+  // 第 85 轮：补清「审批人 / 结束时间」（旧请车台账口径，新体系无对应列）。
+  for (const legacy of ['事由', '审批状态', '开始时间', '用车地点', '申请人', '随行人数', '审批人', '结束时间']) {
     assert.ok(src.includes(`"${legacy}": true`), `清理名单必须含「${legacy}」`)
   }
   // 必须只删字段定义、不动记录：函数体内不得出现软删/硬删。

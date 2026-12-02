@@ -104,7 +104,8 @@ test('第68轮：设置抽屉数据类型列 108px，抽屉最小宽 680', () =>
   const drawer = fs.readFileSync(
     path.join(DIR, '..', '..', 'components', 'business', 'StandardSettingDrawer.vue'), 'utf8')
   assert.match(drawer, /min-width: min\(680px, 95vw\)/)
-  assert.match(drawer, /width="min\(760px, 95vw\)"/)
+  // 第 85 轮：规则合入字段行后抽屉放宽到 1000px；普通字段设置仍是 760px。
+  assert.match(drawer, /const drawerWidth = computed\(\(\) => \(props\.showExtractRule \? 'min\(1000px, 96vw\)' : 'min\(760px, 95vw\)'\)\)/)
 })
 
 test('第68轮：离职抽屉由「离职人员」胶囊驱动（全字段配置）', () => {

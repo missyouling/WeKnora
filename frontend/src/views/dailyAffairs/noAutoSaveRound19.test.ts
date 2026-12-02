@@ -208,8 +208,9 @@ test('双向同步接线：分摊子项保存后同步 subs；字段定义保存
   assert.match(cert, /async function syncFieldsToTenantItems/, '必须实现「字段定义 → 子项」回写')
   assert.match(cert, /applyFieldsToItems\(items, groupFields\)/, '回写必须走统一口径')
   assert.match(cert, /await saveBillingTenantItems\(tenantId, \{ items: next \}\)/, '回写走 PUT items')
-  const commit = cert.slice(cert.indexOf('async function commitEdit'), cert.indexOf('async function syncFieldsToTenantItems'))
-  assert.match(commit, /void syncFieldsToTenantItems\(item, fieldsEditable\.value\)/, '保存后必须触发回写')
+  // 第 85 轮：回写放在 persistCategory（commitEdit 只是调用方）。
+  const commit = cert.slice(cert.indexOf('async function persistCategory'), cert.indexOf('async function syncFieldsToTenantItems'))
+  assert.match(commit, /void syncFieldsToTenantItems\(item, fields\)/, '保存后必须触发回写')
 })
 
 // ---- ④ 派生 / 分摊子项分组展示 ----
@@ -264,7 +265,11 @@ test('字段定义面板：租户分组插「派生字段 / 分摊子项」区�
   assert.match(src, /startsWith\('tenant:'\)/, '租户分组键必须以 tenant: 开头')
   assert.match(src, /title: '派生字段'/, '必须有「派生字段」区块标题')
   assert.match(src, /title: '分摊子项'/, '必须有「分摊子项」区块标题')
-  assert.match(src, /fc-origin-block--/, '必须有区块样式类')
+  // 第 85 轮：区块标题由中台组件渲染（origin 决定 derived / items 配色）。
+  assert.match(src, /origin: 'derived'/, '派生字段区块必须带 origin')
+  assert.match(src, /origin: 'items'/, '分摊子项区块必须带 origin')
+  const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
+  assert.match(sfcl, /sfcf-origin--/, '必须有区块样式类')
 })
 
 /**
@@ -278,8 +283,10 @@ test('字段行严格 7 列：不得再有独立来源徽标节点', () => {
   const src = read('FleetCertPanel.vue')
   assert.ok(!/fc-origin-badge/.test(src), '独立来源徽标节点必须移除（会破坏 Grid 列数）')
   // 行首必须是拖拽手柄，紧接着就是字段名/类型/宽度/默认表头/启用/操作
-  const rowStart = src.slice(src.indexOf('class="field-config-row"'), src.indexOf('class="field-config-row"') + 700)
-  assert.match(rowStart, /^class="field-config-row"[\s\S]{0,400}?<span class="fc-drag"/, '行首必须是拖拽手柄')
+  // 第 85 轮：主字段行收口到 StandardFieldConfigList（.sfcf-row），行首仍是拖拽手柄。
+  const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
+  const rowStart = sfcl.slice(sfcl.indexOf('class="sfcf-row"'), sfcl.indexOf('class="sfcf-row"') + 900)
+  assert.match(rowStart, /^class="sfcf-row"[\s\S]{0,700}?<span class="sfcf-drag"/, '行首必须是拖拽手柄')
   assert.ok(!/fc-origin-badge/.test(rowStart), '字段行内不得出现徽标')
 })
 

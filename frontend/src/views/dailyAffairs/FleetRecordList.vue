@@ -166,12 +166,13 @@
     <FleetUploadHistoryDrawer v-if="canUpload" v-model:visible="historyVisible" :kb-id="kbId" :scope="uploadScope"
       :filter="historyFilter" :doc-types="currentDocTypes" @changed="onHistoryChanged" />
 
-    <!-- 设置抽屉（字段定义 + 提取规则；纯手工录入类隐藏提取规则，第 44 轮） -->
+    <!-- 设置抽屉（第 85 轮：一卡片一设置 —— 只针对当前激活卡片，标题即卡片名）。
+         提取规则已合并进字段行（正则列），不再有独立「提取规则」标签页。 -->
     <StandardSettingDrawer v-model:visible="settingsVisible" :kb-id="kbId" :scope="settingsScope"
-      :initial-category="activeCategoryName" :title="`${menuLabel}设置`" storage-key="weknora-fleet-settings-width"
-      :show-rules="isArchive" :direct="!isArchive" :extra-tab-label="extraTabLabel"
-      :flat-cert-tabs="isArchive && (meta.scope === 'vehicle' || meta.scope === 'maintain')"
-      :insurance-tabs="isArchive && activeCategoryName === '保险单'" @saved="onSettingsSaved">
+      :initial-category="activeCategoryName" :title="settingsTitle" storage-key="weknora-fleet-settings-width"
+      :show-rules="false" :show-extract-rule="isArchive" :show-category-name="isArchive"
+      :direct="true" :insurance-tabs="isArchive && activeCategoryName === '保险单'"
+      :extra-tab-label="extraTabLabel" @saved="onSettingsSaved">
       <template #extra-tab>
         <OilCardPanel v-if="extraTabKind === 'oilcard'" />
         <EtcPanel v-else-if="extraTabKind === 'etc'" />
@@ -1373,6 +1374,17 @@ function onSettingsSaved() {
 const extraTabLabel = computed(() =>
   props.recordType === 'fuel-charge' ? '油卡配置' : props.recordType === 'road-toll' ? 'ETC 配置' : '',
 )
+/**
+ * 第 85 轮：一卡片一设置。
+ *
+ * 标题必须与用户点的那张卡片一致（「道路运输经营许可证设置」「充电记录设置」），
+ * 而不是菜单名 —— 旧实现写「车辆档案设置」，用户无法确认自己改的是哪张卡片。
+ * 卡片尚未就绪（分类异步回来前）时回退菜单名，避免出现「设置」这种无主语标题。
+ */
+const settingsTitle = computed(() => {
+  const card = String(activeCategoryName.value || '').trim()
+  return `${card || menuLabel.value}设置`
+})
 const extraTabKind = computed(() =>
   props.recordType === 'fuel-charge' ? 'oilcard' : props.recordType === 'road-toll' ? 'etc' : '',
 )

@@ -89,179 +89,116 @@
                  字段仍可在下方逐条新增/编辑，提取规则由「提取规则」标签维护。 -->
             <!-- 字段配置：增删改 + 启用/禁用（同步字段筛选器） -->
             <div class="field-config">
-              <div v-if="!directMode" class="field-config-head">
-                <span class="field-config-title">字段配置</span>
-              </div>
               <!-- 第 76 轮：保险单专属 3 个配置标签（交强险 / 商业险 / 险种类别）。
-                   数据仍是一个「保险单」分类，标签只过滤 subs.group 前缀，
-                   因此记录、列表表头与提取规则完全不受影响。 -->
+                   数据仍是一个「保险单」分类，标签只过滤 subs.group 前缀。 -->
               <div v-if="props.insuranceTabs" class="fc-insurance-tabs" data-insurance-tabs>
                 <t-radio-group v-model="fieldTab" variant="default-filled" size="small">
                   <t-radio-button v-for="t in INSURANCE_TABS" :key="t" :value="t">{{ t }}</t-radio-button>
                 </t-radio-group>
               </div>
-              <!-- 业务分组切换（仅带 group 的分类显示，如市电账单的 12 个费用分项）。
-                   没有 group 的分类（发票/合同/制度/公告）不渲染，视觉与改造前一致。 -->
-              <div v-if="!props.hideGroupTabs && !props.flattenGroups && !props.externalGroupTabs && subGroupTabs.length > 1" class="fc-group-tabs">
-                <span v-for="g in subGroupTabs" :key="g.key" class="fc-group-tab"
-                  :class="{ active: activeSubGroup === g.key }" @click="switchSubGroup(g.key)">
-                  {{ g.label }}
-                  <span class="fc-group-tab__count">{{ g.count }}</span>
-                </span>
-              </div>
-              <div class="field-config-list" :class="{ 'is-compact': isFleetScope }">
-                <div class="field-colhead" :class="{ 'has-width': showWidthCol }">
-                  <span class="fc-h-drag"></span>
-                  <span class="fc-h-name">字段名</span>
-                  <span class="fc-h-type">数据类型</span>
-                  <span v-if="showWidthCol" class="fc-h-width">列宽(px)</span>
-                  <span class="fc-h-switch">默认表头</span>
-                  <span class="fc-h-switch">启用字段</span>
-                  <span class="fc-h-op">操作</span>
-                </div>
-                <!-- 租户分组（持睿汽车…）：字段按「派生字段 / 分摊子项」分两块展示。
-                     需求（第 19 轮）：用户在持睿汽车胶囊里要能一眼看出
-                     哪些是内置算出来的（工业电量/宿舍水费/电费合计…）、
-                     哪些来自「清单设置 → 分摊子项」（市场化购电费/零售输配电费…）。
-                     非租户分组（默认分组 / 发票 / 合同…）不插区块标题，视觉与改造前一致。 -->
-                <template v-for="row in fieldRows" :key="row.key">
-                  <div v-if="row.kind === 'header'" class="fc-origin-block"
-                    :class="`fc-origin-block--${row.origin}`">
-                    <span class="fc-origin-title">{{ row.title }}</span>
-                    <span class="fc-origin-count">{{ row.count }}</span>
-                    <span v-if="row.hint" class="fc-origin-hint">{{ row.hint }}</span>
+              <!-- 第 85 轮：全站唯一标准字段配置列表（1:1 对齐花名册设置）。
+                   分组胶囊 / 表头 / 白色圆角卡片行 / 新增行全部由中台组件渲染；
+                   提取规则作为同一卡片行内的正则列，不再有独立「提取规则」标签页。 -->
+              <StandardFieldConfigList
+                :fields="sfclRows"
+                :groups="sfclGroups"
+                :active-group="activeSubGroup"
+                :data-type-options="dataTypeOptions"
+                :show-extract-rule="props.showExtractRule"
+                :rules="extractRuleMap"
+                :show-add="showFreeFieldAdd"
+                :dragging-key="fieldDragName"
+                :del-name="fieldDelPop?.name || ''"
+                add-placeholder="新增字段名"
+                @update:active-group="switchSubGroup"
+                @label-change="onSfclLabel"
+                @type-change="onSfclType"
+                @width-change="onSfclWidth"
+                @default-change="(r: any, v: boolean) => onSfclFlag(r, 'isDefault', v)"
+                @enabled-change="(r: any, v: boolean) => onSfclFlag(r, 'enabled', v)"
+                @rule-change="onSfclRule"
+                @menu="onSfclMenu"
+                @remove="onSfclRemove"
+                @del-visible="onSfclDelVisible"
+                @drag-start="onSfclDragStart"
+                @drag-end="onFieldDragEnd"
+                @drop="onSfclDrop"
+                @add="addFieldByName"
+              >
+                <!-- 提取类卡片：内容顶部极简「高级模式 + 测试」 -->
+                <template v-if="props.showExtractRule" #toolbar>
+                  <div class="sfcl-extract-tools">
+                    <div class="sfcl-tools-row">
+                      <span class="sfcl-tools-label">高级模式</span>
+                      <t-switch :model-value="extractAdvanced" size="small" data-extract-advanced
+                        @update:model-value="onAdvancedChange" />
+                      <t-button variant="outline" size="small" data-extract-test
+                        @click="extractTestVisible = !extractTestVisible">
+                        测试
+                      </t-button>
+                    </div>
+                    <t-textarea v-if="extractAdvanced" v-model="extractPrompt" class="sfcl-prompt"
+                      data-extract-prompt :autosize="{ minRows: 3, maxRows: 8 }" :placeholder="PROMPT_PLACEHOLDER" />
                   </div>
-                  <div v-else class="field-config-row"
-                    :class="[{ 'has-width': showWidthCol }, { 'fc-dragging': fieldDragName === fieldIdentityOf(row.fd) }, { 'is-locked': isLockedStatus(row.fd) }]"
-                    draggable="true" @dragstart="onFieldDragStart(row.fd)" @dragover.prevent
-                    @drop.prevent="onFieldDrop(row.fd)" @dragend="onFieldDragEnd">
-                    <span class="fc-drag" title="拖动排序"><t-icon name="move" size="14px" /></span>
-                    <!-- 来源不再逐行挂徽标（第 20 轮）：.field-config-row 是与 .field-colhead
-                         严格同构的 CSS Grid（拖拽 | 字段名 | 类型 | 宽度 | 默认表头 | 启用 | 操作）。
-                         在这里多插一个独立子节点就会把后面所有列整体右移一格 ——
-                         字段名输入框被挤进 90px 的类型列、⋮ 掉到第二行左侧（真机截图）。
-                         来源改由上方「派生字段 / 分摊子项」区块标题表达；
-                         分摊汇总的「细项 N」本来就在 .fc-name-wrap--group 内部（fc-child-badge）。 -->
-                    <!-- items 字段：字段名即展开开关，点击在下方展开子项 -->
-                    <button v-if="row.fd?.dataType === 'items'" type="button" class="fc-name fc-name-toggle"
-                      :title="`${row.fd.label || fieldLabelOf(row.fd)} · 点击${isSubFieldsOpen(row.fd) ? '收起' : '展开'}明细子项`"
-                      @click="toggleSubFields(row.fd)">
-                      <span class="fc-name-text">{{ fieldLabelOf(row.fd) }}</span>
-                      <span class="fc-sub-count">{{ subFieldsOf(row.fd).length }}</span>
-                    </button>
-                    <!-- 字段名可编辑（2026-10-21）：复制/新增字段中文命名后可直接改名。
-                         改名只写 label（表头文案），name 是数据身份（契约键/后端 key）不动——
-                         ① 历史数据与提取映射按 name 对齐，改 name 会错位；
-                         ② v-for 以 name 为 key，name 一变输入框每敲一键就重挂、丢焦点。
-                         费用分组里「费用组成 / 分时时段」右侧另有细项展开按钮：
-                         它们的下级不是子字段而是"行项集合"，单独渲染在下方。 -->
-                    <!-- 引用字段（费用清单专属）：左侧只读来源徽标 + 右侧可编辑显示名。
-                         名称可改（只写当前分类的 label），来源徽标不可改（那是数据身份）：
-                         改 label 只影响费用清单表头/筛选器/抽屉文案，
-                         取值仍绑定 source.category + source.group + source.field，
-                         绝不回写原分类字段名（作用域严格隔离）。
-                         徽标带分组路径：市电账单 8 个分组共用列名，只显示分类会误判来源。 -->
-                    <!-- 大类汇总字段：名称可改；右侧「细项 N」胶囊点开看下属分项。
-                         细项仍在 subs 里（各自的启用/改名照常保存），只是不再各占一行。 -->
-                    <div v-else-if="isFeeGroupField(row.fd)" class="fc-name-wrap fc-name-wrap--ref fc-name-wrap--group"
-                      :title="`${fieldLabelOf(row.fd)} · 市电账单 ${row.fd.source.group || ''} 下属细项的汇总列`">
-                      <span class="fc-ref-badge">汇总</span>
-                      <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="显示名称" class="fc-name fc-name--ref"
-                        @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
-                      <span class="fc-child-badge" :class="{ open: isFeeGroupOpen(row.fd) }"
-                        :title="`${fieldLabelOf(row.fd)} · 点击${isFeeGroupOpen(row.fd) ? '收起' : '展开'}下属细项`"
-                        @click.stop="toggleFeeGroupOpen(row.fd)">
-                        <span class="fc-child-badge-num">{{ feeGroupMemberFields(row.fd).length }}</span>
-                        <t-icon name="chevron-right" size="12px" class="fc-child-caret" />
-                      </span>
-                    </div>
-                    <div v-else-if="row.fd.source" class="fc-name-wrap fc-name-wrap--ref"
-                      :title="`引用自「${sourcePathOf(row.fd)}」字段 ${row.fd.source.label || row.fd.source.field}`">
-                      <span class="fc-ref-badge">{{ sourcePathOf(row.fd) }}</span>
-                      <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="显示名称" class="fc-name fc-name--ref"
-                        @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
-                    </div>
-                    <!-- 第 69 轮：跨视图引用（花名册离职胶囊里并入的在职字段）。
-                         名称仍是本视图可编辑的显示名，取值走同一张员工主档，
-                         所以不做只读；只在前面挂一枚绿色「在职人员」来源胶囊。 -->
-                    <div v-else-if="row.fd.refSource" class="fc-name-wrap fc-name-wrap--ref"
-                      :title="`引用自「${row.fd.refSource}」视图的同名字段（数据同源，导入模板自动排除）`">
-                      <span class="fc-ref-badge fc-ref-badge--view" data-fc-ref-source>{{ row.fd.refSource }}</span>
-                      <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="显示名称" class="fc-name fc-name--ref"
-                        @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
-                    </div>
-                    <!-- 阻止冒泡只挂在外层 div（原生元素）。绝不能写在 t-input 上：
-                         t-input 的 click 首参是 { e } 上下文对象而非原生 MouseEvent，
-                         Vue 的 .stop 会调 e.stopPropagation() 直接抛 TypeError（真机控制台）。 -->
-                    <div v-else class="fc-name-wrap" :class="{ 'has-child': !!childGroupOf(row.fd), 'is-locked': isLockedStatus(row.fd) }"
-                      @click.stop="toggleChildGroup(row.fd)">
-                      <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="字段名" class="fc-name"
-                        :disabled="isLockedStatus(row.fd)"
-                        :title="isLockedStatus(row.fd) ? '系统内置字段：名称与数据类型由系统维护，可拖动排序、可调列宽' : ''"
-                        :ref="(el: any) => setFieldInputRef(row.fd.name, el)"
-                        @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
-                      <!-- 系统内置状态字段：字段名右侧挂锁（第 44 轮）。
-                           锁只锁「身份」（名称/类型/启用/删除），不锁列宽、默认表头与拖拽顺序。 -->
-                      <span v-if="isLockedStatus(row.fd)" class="fc-name-lock" title="系统内置字段">
-                        <t-icon name="lock-on" size="14px" />
-                      </span>
-                      <!-- 细项展开徽标：绝对定位在输入框右内边距上，不占列宽、不挤字段名。
-                           旧版在这里塞了实心绿底按钮，把 160px 的字段名压到约 80px。 -->
-                      <span v-if="childGroupOf(row.fd)" class="fc-child-badge"
-                        :class="{ open: openChildGroup === childGroupOf(row.fd) }"
-                        :title="`${fieldLabelOf(row.fd)} · 点击${openChildGroup === childGroupOf(row.fd) ? '收起' : '展开'}细项配置`">
-                        <span class="fc-child-badge-num">{{ childItemsOf(childGroupOf(row.fd)).length }}</span>
-                        <t-icon name="chevron-right" size="12px" class="fc-child-caret" />
-                      </span>
-                    </div>
-                    <t-select v-model="row.fd.dataType" size="small" class="fc-type" :options="dataTypeOptions"
-                      :disabled="isLockedStatus(row.fd)" />
-                    <t-tooltip v-if="showWidthCol" content="0=按内容自适应，填写像素可固定列宽" placement="top">
-                      <t-input-number v-model="row.fd.width" size="small" class="fc-width"
-                        :min="0" :max="600" :step="10" :decimal-places="0" placeholder="0=自适应"
-                        title="0 = 按内容自适应；60~600 为固定列宽" theme="normal" />
-                    </t-tooltip>
-                    <!-- 明细行不作为普通文本列平铺在主表头里，「默认表头」开关对它没有意义 -->
-                    <span v-if="row.fd?.dataType === 'items'" class="sub-blank"></span>
-                    <t-tooltip v-else content="默认字段：重置字段筛选器时自动勾选" placement="top">
-                      <t-switch :model-value="!!row.fd.isDefault" size="small" @update:model-value="(v: any) => (row.fd.isDefault = !!v)" />
-                    </t-tooltip>
-                    <t-switch :model-value="isLockedStatus(row.fd) ? true : !!row.fd.enabled" size="small"
-                      :disabled="isLockedStatus(row.fd)"
-                      @update:model-value="(v: any) => { if (!isLockedStatus(row.fd)) row.fd.enabled = !!v }" />
-                    <!-- 第 54 轮：锁标记只做「不可删除」提示，⋮ 菜单始终可用 ——
-                         系统内置字段也必须能「复制」出自定义字段。
-                         第 57 轮：锁标记与 ⋮ 必须包进**同一个** .fc-op 单元格。
-                         .field-config-row 是与 .field-colhead 严格同构的 CSS Grid（7 列），
-                         两者作为并列子节点会变成 8 个子项 → ⋮ 被自动排到隐式第二行左侧、
-                         行高翻倍（真机图 7）。合并成一个节点后锁标 + ⋮ 单行居中。 -->
-                    <div class="fc-op">
-                      <t-tooltip v-if="isBuiltinField(row.fd) || isLockedStatus(row.fd)" content="系统内置字段，不可删除（可复制）" placement="top">
-                        <span class="fc-used"><t-icon name="lock-on" size="15px" /></span>
-                      </t-tooltip>
-                      <t-tooltip v-else-if="usedFields.has(row.fd.name)" content="该字段已被证照记录引用，不能删除（可复制）" placement="top">
-                        <span class="fc-used"><t-icon name="lock-on" size="15px" /></span>
-                      </t-tooltip>
-                      <t-popconfirm theme="warning" :visible="fieldDelPop?.name === row.fd.name" placement="left"
-                        :content="`确定删除字段「${fieldLabelOf(row.fd)}」吗？该字段将不可恢复。`"
-                        :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-                        @confirm="onFieldPopRemove" @cancel="fieldDelPop = null"
-                        @visible-change="(v: boolean) => { if (!v) fieldDelPop = null }">
-                        <t-dropdown :options="fieldMenuOptions(row.fd)" placement="bottom-right" min-column-width="110px"
-                          @click="(ctx: any) => onFieldMenu(row.fd, ctx.value)">
-                          <t-button variant="text" size="small" shape="square">
-                            <template #icon><t-icon name="more" size="15px" /></template>
-                          </t-button>
-                        </t-dropdown>
-                      </t-popconfirm>
-                    </div>
-                  </div>
+                </template>
 
-                  <!-- 大类下属细项：只读展示 + 可改名/可关「启用字段」。
-                       细项不出列（列表里点 + 展开），所以这里不提供宽度/默认表头。 -->
+                <!-- 字段名单元格：items 展开 / 汇总 / 引用 / 跨视图引用 / 普通输入 -->
+                <template #name="{ row }">
+                  <button v-if="row.fd?.dataType === 'items'" type="button" class="fc-name fc-name-toggle"
+                    :title="`${row.label} · 点击${isSubFieldsOpen(row.fd) ? '收起' : '展开'}明细子项`"
+                    @click="toggleSubFields(row.fd)">
+                    <span class="fc-name-text">{{ row.label }}</span>
+                    <span class="fc-sub-count">{{ subFieldsOf(row.fd).length }}</span>
+                  </button>
+                  <div v-else-if="isFeeGroupField(row.fd)" class="fc-name-wrap fc-name-wrap--ref fc-name-wrap--group"
+                    :title="`${row.label} · 市电账单 ${row.fd.source.group || ''} 下属细项的汇总列`">
+                    <span class="fc-ref-badge">汇总</span>
+                    <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="显示名称" class="fc-name fc-name--ref"
+                      @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
+                    <span class="fc-child-badge" :class="{ open: isFeeGroupOpen(row.fd) }"
+                      :title="`${row.label} · 点击${isFeeGroupOpen(row.fd) ? '收起' : '展开'}下属细项`"
+                      @click.stop="toggleFeeGroupOpen(row.fd)">
+                      <span class="fc-child-badge-num">{{ feeGroupMemberFields(row.fd).length }}</span>
+                      <t-icon name="chevron-right" size="12px" class="fc-child-caret" />
+                    </span>
+                  </div>
+                  <div v-else-if="row.fd.source" class="fc-name-wrap fc-name-wrap--ref"
+                    :title="`引用自「${sourcePathOf(row.fd)}」字段 ${row.fd.source.label || row.fd.source.field}`">
+                    <span class="fc-ref-badge">{{ sourcePathOf(row.fd) }}</span>
+                    <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="显示名称" class="fc-name fc-name--ref"
+                      @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
+                  </div>
+                  <div v-else-if="row.fd.refSource" class="fc-name-wrap fc-name-wrap--ref"
+                    :title="`引用自「${row.fd.refSource}」视图的同名字段（数据同源，导入模板自动排除）`">
+                    <span class="fc-ref-badge fc-ref-badge--view" data-fc-ref-source>{{ row.fd.refSource }}</span>
+                    <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="显示名称" class="fc-name fc-name--ref"
+                      @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
+                  </div>
+                  <div v-else class="fc-name-wrap" :class="{ 'has-child': !!childGroupOf(row.fd), 'is-locked': row.locked }"
+                    @click.stop="toggleChildGroup(row.fd)">
+                    <t-input :model-value="fieldEditOf(row.fd)" size="small" placeholder="字段名" class="fc-name"
+                      :disabled="row.locked"
+                      :title="row.locked ? '系统内置字段：名称与数据类型由系统维护，可拖动排序、可调列宽' : ''"
+                      :ref="(el: any) => setFieldInputRef(row.fd.name, el)"
+                      @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
+                    <span v-if="row.locked" class="fc-name-lock" title="系统内置字段">
+                      <t-icon name="lock-on" size="14px" />
+                    </span>
+                    <span v-if="childGroupOf(row.fd)" class="fc-child-badge"
+                      :class="{ open: openChildGroup === childGroupOf(row.fd) }"
+                      :title="`${row.label} · 点击${openChildGroup === childGroupOf(row.fd) ? '收起' : '展开'}细项配置`">
+                      <span class="fc-child-badge-num">{{ childItemsOf(childGroupOf(row.fd)).length }}</span>
+                      <t-icon name="chevron-right" size="12px" class="fc-child-caret" />
+                    </span>
+                  </div>
+                </template>
+
+                <!-- 行下方展开区：汇总细项 / 明细子项 / 细项列表 -->
+                <template #row-extras="{ row }">
+                  <!-- 大类下属细项：只读展示 + 可改名/可关「启用字段」 -->
                   <div v-if="row.kind === 'field' && isFeeGroupField(row.fd) && isFeeGroupOpen(row.fd)" class="fee-group-members">
                     <div class="fgm-head">
-                      下属细项 {{ feeGroupMemberFields(row.fd).length }} 项 · 主表头只显示「{{ fieldLabelOf(row.fd) }}」合计，
+                      下属细项 {{ feeGroupMemberFields(row.fd).length }} 项 · 主表头只显示「{{ row.label }}」合计，
                       细项在列表里点单元格右侧 + 展开
                     </div>
                     <div v-for="(m, mi) in feeGroupMemberFields(row.fd)" :key="m.name" class="fgm-row">
@@ -279,15 +216,13 @@
 
                   <!-- 明细子项内联展开区：紧贴 items 字段行，复用主字段行网格 -->
                   <div v-if="row.kind === 'field' && row.fd?.dataType === 'items' && isSubFieldsOpen(row.fd)" class="sub-inline">
-                    <div
-                      v-for="(sf, si) in subFieldsOf(row.fd)" :key="sf.key"
+                    <div v-for="(sf, si) in subFieldsOf(row.fd)" :key="sf.key"
                       class="field-config-row sub-row" :class="{ 'has-width': showWidthCol }">
                       <span class="fc-drag sub-drag" :title="`子项编码：${sf.key}`">{{ si + 1 }}</span>
-                      <!-- 子项隐藏 key 输入：key 是数据对齐口径，新建时由系统按中文名生成 -->
                       <t-input v-model="sf.label" size="small" class="fc-name" :title="`子项编码：${sf.key}`"
                         placeholder="子项名称" />
                       <t-select v-model="sf.dataType" size="small" class="fc-type" :options="subDataTypeOptions" />
-                      <t-tooltip v-if="showWidthCol" content="0=按内容自适应，填写像素可固定列宽" placement="top">
+                      <t-tooltip content="0=按内容自适应，填写像素可固定列宽" placement="top">
                         <t-input-number v-model="sf.width" size="small" class="fc-width" :min="0" :max="400"
                           placeholder="0=自适应" theme="normal" />
                       </t-tooltip>
@@ -312,25 +247,17 @@
                     </div>
                   </div>
 
-                  <!-- 细项展开区（费用组成 / 分时时段）：
-                       费用组成的细项 = `<分组>-rows`（如 market-rows：零售交易电费(尖峰)、偏差电费(平)…）；
-                       分时时段的细项 = `<分组>-periods`（尖 / 峰 / 平 / 谷）。
-                       这些是「表格行」而不是「字段」，所以不做成独立字段行，而是挂在
-                       父字段下展开 —— 否则字段定义表会被 22 条行项淹没。
-                       编辑只改 label（显示名），name 是账单 row 的匹配键，改了就对不上
-                       fee_items 的 name/period。 -->
+                  <!-- 细项展开区（费用组成 / 分时时段） -->
                   <div v-if="row.kind === 'field' && childGroupOf(row.fd) && openChildGroup === childGroupOf(row.fd)" class="child-drawer">
-                    <!-- 抽屉小标题：说明这批细项属于哪个字段，并给一个明确的收起口 -->
                     <div class="child-drawer-head">
                       <span class="child-drawer-title">
-                        {{ fieldLabelOf(row.fd) }} · 细项列表
+                        {{ row.label }} · 细项列表
                         <span class="child-drawer-count">{{ childItemsOf(childGroupOf(row.fd)).length }} 项</span>
                       </span>
                       <span class="child-drawer-tip">拖拽左侧手柄可调整顺序</span>
                       <t-button variant="text" size="small" class="child-drawer-fold"
                         @click="toggleChildGroup(row.fd)">收起</t-button>
                     </div>
-                    <!-- 小表头：与下面每行的 5 列网格严格对齐 -->
                     <div class="child-row-head">
                       <span />
                       <span>#</span>
@@ -341,11 +268,6 @@
                     <div v-if="!childItemsOf(childGroupOf(row.fd)).length" class="fc-child-empty">
                       暂无细项，可在下方添加（如「零售交易电费(平)」或「尖」）。
                     </div>
-                    <!-- 细项行：单行 5 列（拖拽手柄 / 序号 / 名称 / 启用 / 删除）。
-                         细项是子表的「行标题」而不是表头列，所以：
-                         · 不设列可见性开关（对它没有意义，旧版多这一个开关）；
-                         · 排序用拖拽而不是 ↑↓ 小箭头（箭头会折到第二行，行高被撑成两倍）；
-                         · name 是 fee_items 的行匹配键，改名只写 label。 -->
                     <div v-for="(ch, ci) in childItemsOf(childGroupOf(row.fd))" :key="ch.name"
                       class="field-config-row child-row"
                       :class="{ 'fc-dragging': childDragName === ch.name }"
@@ -380,29 +302,22 @@
                     </div>
                   </div>
                 </template>
-                <!-- 费用清单是综合汇总列表，字段全部来自其它分类：
-                     这里只允许「检索并引用」，不提供自由输入新建（禁止无源字段）。 -->
-                <!-- 第 54 轮：底部只保留 1 个搜索引用框。
-                     本页自定义字段改由「操作 → 复制」新增（在源行下方插入），
-                     不再提供自由输入框 —— 手输字段名会造出没有数据来源的空列。 -->
-                <div v-if="isRefCategory" class="field-config-add">
-                  <SourceFieldPicker class="fc-add-input" :exclude="refFieldKeys"
-                    :source-scope="props.refSourceScope || undefined" :categories="props.refCategories"
-                    :sources="props.refSources"
-                    placeholder="搜索并引用模块内其它列表字段（如 合同状态、手机号码、司龄）"
-                    @select="addRefField" />
-                </div>
-                <!-- 第 67 轮：人事模块恢复「自由新增字段」入口 —— 花名册/合同/宿舍的自定义
-                     字段（如「工作地点」）本身就是人工录入列，六同步链路必须能创建它。
-                     人事的 5 个 scope 同时又是「引用分类」，所以这里**与引用选择器并列渲染**
-                     （旧实现是 v-else-if，引用块把自由新增整块吃掉了）。
-                     能耗费用清单（isRefCategory 但非 singleCategory）仍不放开。 -->
-                <div v-if="showFreeFieldAdd" class="field-config-add">
-                  <t-input v-model="newFieldName" size="small" placeholder="新增字段名" class="fc-add-input"
-                    @enter="addField" />
-                  <t-button variant="outline" size="small" @click="addField">添加</t-button>
-                </div>
-              </div>
+
+                <template #add-extra>
+                  <!-- 费用清单 / 人事台账：搜索并引用模块内其它列表字段 -->
+                  <div v-if="isRefCategory" class="field-config-add sfcl-add-ref">
+                    <SourceFieldPicker class="fc-add-input" :exclude="refFieldKeys"
+                      :source-scope="props.refSourceScope || undefined" :categories="props.refCategories"
+                      :sources="props.refSources"
+                      placeholder="搜索并引用模块内其它列表字段（如 合同状态、手机号码、司龄）"
+                      @select="addRefField" />
+                  </div>
+                  <ExtractTestPanel v-if="props.showExtractRule" v-model:visible="extractTestVisible"
+                    :kb-id="props.kbId || ''" :scope="String(props.scope)" :cert-type="currentExtractCert"
+                    :fields="extractFields" :advanced-enabled="extractAdvanced" :prompt-template="extractPrompt"
+                    @saved="onExtractTestSaved" />
+                </template>
+              </StandardFieldConfigList>
             </div>
             <!-- 第 74 轮：能耗设置抽屉的「取消/保存」只在抽屉底部保留唯一一套，
                  内容区内的行级保存栏在 lockCategoryShell 模式下整块隐藏。 -->
@@ -445,7 +360,7 @@ import { ref, reactive, computed, onMounted, watch, nextTick, h } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { CopyIcon, DeleteIcon } from 'tdesign-icons-vue-next'
 import { useExtractCatalog } from './useExtractCatalog'
-import { createFleetCategory, updateFleetCategory, deleteFleetCategory, sortFleetCategories, listFleetRecords, listFleetCertGroups, createFleetCertGroup, deleteFleetCertGroup, listFleetGroupAliases, upsertFleetGroupAlias, getExtractConfig, saveExtractConfig } from '@/api/fleet'
+import { createFleetCategory, updateFleetCategory, deleteFleetCategory, sortFleetCategories, listFleetRecords, listFleetCertGroups, createFleetCertGroup, deleteFleetCertGroup, listFleetGroupAliases, upsertFleetGroupAlias, getExtractConfig, saveExtractConfig, type ExtractFieldConfig } from '@/api/fleet'
 import { getScope, labelOf, isBuiltinFieldOf } from '../../registry'
 import {
   fromSubsPayload,
@@ -488,6 +403,9 @@ import {
 import { listBillingTenants, getBillingTenant, saveBillingTenantItems } from '@/api/knowledge-base'
 import { applyFieldsToItems, splitFieldsByOrigin } from './tenantGroupSync'
 import SourceFieldPicker from './SourceFieldPicker.vue'
+import { fleetCategorySeedsOf } from './fleetCategorySeed'
+import StandardFieldConfigList, { type StandardFieldRow } from '@/components/business/StandardFieldConfigList.vue'
+import ExtractTestPanel from './ExtractTestPanel.vue'
 
 const props = withDefaults(defineProps<{
   scope?: 'vehicle' | 'driver' | 'maintain' | 'invoice' | 'contract' | 'regulation' | 'award_punish' | 'energy' | 'tire' | 'inspection' | 'fleet-cost' | 'hr-roster' | 'hr-resign' | 'hr-contract' | 'hr-social' | 'hr-fund' | 'hr-dorm' | ''
@@ -557,6 +475,13 @@ const props = withDefaults(defineProps<{
   /** 直出模式下仍显示「证照名称」输入（车队车辆档案改名用）。 */
   showCategoryName?: boolean
   /**
+   * 第 85 轮：把「提取规则」合并进字段行。
+   *
+   * 开启后 StandardFieldConfigList 在每行白色卡片内渲染正则列，
+   * 抽屉里不再有独立「提取规则」标签页；内容顶部保留「高级模式 + 测试」。
+   */
+  showExtractRule?: boolean
+  /**
    * 第 77 轮：由抽屉底栏统一保存。
    * 打开后隐藏内容区所有内嵌「取消/保存」，只保留抽屉最底部唯一一套。
    * 行内草稿仍在内存里，切标签不丢；底栏保存时由 commitPendingEdit 统一提交。
@@ -578,6 +503,7 @@ const props = withDefaults(defineProps<{
   externalGroupTabs: false,
   insuranceTabs: false,
   showCategoryName: false,
+  showExtractRule: false,
   drawerManaged: false,
 })
 // 列宽配置仅业务档案 scope 显示（车队 scope 暂不接入列宽消费）
@@ -855,7 +781,38 @@ function buildItems(g0: any): any[] {
   }
   return merged
 }
-const groupItems = computed(() => buildItems(group.value))
+/**
+ * 当前分组下的分类项。
+ *
+ * 第 85 轮：成本管理 4 卡片的设置必须严格绑定各自分类。存量库里可能残留
+ * 旧的「加油充电 / 路桥费…」分类（迁移只停用不删除），若后端尚未补齐
+ * 4 张新卡片分类，`groupItems[0]` 会落到旧分类上 —— 点「充电记录设置」
+ * 却看到 14 个加油字段。这里用前端种子兜底补齐缺失卡片（保存时创建立库），
+ * 停用分类仍保留在列表里可重新启用，但不参与默认聚焦。
+ */
+const groupItems = computed(() => {
+  const list = buildItems(group.value)
+  if (props.scope !== 'fleet-cost') return list
+  const names = new Set(list.map((it: any) => String(it.name || '').trim()))
+  for (const seed of fleetCategorySeedsOf('fleet-cost')) {
+    if (names.has(seed.name)) continue
+    list.push({
+      id: `seed-${seed.name}`,
+      name: seed.name,
+      enabled: true,
+      subs: seed.subs,
+      builtin: false,
+      seed: true,
+      fields: seed.subs.length,
+    })
+  }
+  return list
+})
+/** 默认聚焦项：优先启用分类（停用的历史分类只作为可选项保留）。 */
+function firstEnabledItem() {
+  const list = groupItems.value
+  return list.find((it: any) => it.enabled !== false) || list[0]
+}
 /**
  * 当前正在编辑的分类。
  *
@@ -897,7 +854,14 @@ const isRefCategory = computed(() => {
  * 人事 5 个列表（singleCategory）必须能新增自定义字段；能耗费用清单这类
  * 纯引用分类仍只允许「搜索并引用」，避免造出没有数据来源的空列。
  */
-const showFreeFieldAdd = computed(() => !directMode.value && (props.singleCategory || !isRefCategory.value))
+/**
+ * 第 85 轮：新增字段入口不再排除直出模式。
+ *
+ * 车队车辆档案 / 维保 / 成本卡片都走 direct，旧实现的 `!directMode` 让它们在
+ * 字段列表下方没有「新增字段」行，只能靠「复制」造新列 —— 与人事花名册不一致。
+ * 费用清单这类纯引用分类仍然只允许「搜索并引用」，不放开自由新增。
+ */
+const showFreeFieldAdd = computed(() => props.singleCategory || !isRefCategory.value)
 
 /** 已添加的引用 key（`分类__字段`），传给选择器过滤候选。 */
 const refFieldKeys = computed(() =>
@@ -1035,7 +999,7 @@ async function load() {
     // 直出 / 单分类精简 / 锁分类外壳模式：分类加载完直接展开唯一（或首个）分类，
     // 用户看到的第一屏就是字段列表（第 57 轮 singleCategory、第 74 轮能耗设置）。
     if ((directMode.value || props.singleCategory || props.lockCategoryShell) && !editingId.value) {
-      openCategory(groupItems.value[0])
+      openCategory(firstEnabledItem())
     }
     // 第 61 轮：打开设置时优先停在调用方指定的胶囊（宿舍五标签六同步）
     if (String(props.initialGroup || '').trim()) switchSubGroup(String(props.initialGroup).trim())
@@ -1068,9 +1032,11 @@ function autoOpenInitialCategory() {
 
 // 分类变化（例如抽屉复用、或子组件改请求打开另一个分类）时重新定位
 watch(() => props.initialCategory, () => { autoOpenInitialCategory() })
-// 分类数据异步到位 / 从多分类切回单分类时，直出模式要补开唯一分类
+// 分类数据异步到位 / 从多分类切回单分类时，直出模式要补开唯一分类。
+// 第 85 轮：只在**没有编辑态**时补开 —— 否则会覆盖 autoOpenInitialCategory 刚切到的
+// 卡片分类（成本管理点「充电记录设置」被这条 watch 拉回第一张「加油记录」，26 个加油字段）。
 watch(() => groupItems.value.length, () => {
-  if (directMode.value || props.singleCategory) openCategory(groupItems.value[0])
+  if ((directMode.value || props.singleCategory) && !editingId.value) openCategory(firstEnabledItem())
 })
 /**
  * 第 58 轮：单分类模式（无顶部分类表）**常驻展开守卫**。
@@ -1154,13 +1120,25 @@ async function commitPendingEdit(): Promise<void> {
     await commitAdd()
     return
   }
+  // 第 85 轮：先暂存当前编辑态，再提交「当前 + 其它分类」的全部草稿。
+  stashDraft()
+  const entries = [...draftCache.entries()]
+  const currentId = editingId.value
   if (editingId.value) {
     await commitEdit()
   }
+  for (const [id, draft] of entries) {
+    if (id === currentId) continue
+    const item = groupItems.value.find((it: any) => it.id === id)
+    if (!item) continue
+    await persistCategory(item, String(draft.name || item.name).trim(), draft.fields)
+  }
+  draftCache.clear()
 }
 function discardPendingEdit(): void {
   addVisible.value = false
   editingId.value = ''
+  draftCache.clear()
 }
 /**
  * 第 73 轮：设置抽屉**常驻挂载**（v-show/TDesign 不销毁内容），
@@ -1816,17 +1794,34 @@ function openCategoryByName(name: string) {
 }
 watch(groupItems, () => tryPendingOpen())
 
+/**
+ * 第 85 轮：跨分类字段草稿缓存。
+ *
+ * 能耗「设置 · 能耗」在同一个抽屉里切换 市电账单 / 光伏账单 / 核算表，
+ * 旧实现每次切分类都从 subs 重建 fieldsEditable —— 用户在市电账单改的
+ * 「默认表头 / 启用字段 / 列宽」在切走的瞬间就丢了，点底部保存也救不回来。
+ * 现在：切走前把当前草稿按分类 ID 暂存，切回来原样恢复；
+ * 抽屉底部「保存」时遍历全部暂存草稿一起落库。
+ */
+const draftCache = new Map<string, { name: string; fields: EditableField[] }>()
+function stashDraft() {
+  if (!editingId.value) return
+  draftCache.set(editingId.value, { name: editForm.name, fields: fieldsEditable.value })
+}
+
 function startEdit(item: any) {
-  editForm.name = item.name
+  stashDraft()
+  const cached = draftCache.get(String(item.id))
+  editForm.name = cached ? cached.name : item.name
   newFieldName.value = ''
   newSubFieldLabel.value = ''
   openSubFieldName.value = ''
-  // 字段来源：已入库 subs（含 sub_fields）优先，否则内置 base+detail 底稿
+  // 字段来源：暂存草稿优先 → 已入库 subs（含 sub_fields）→ 内置 base+detail 底稿
   const b = (BUILTIN[group.value.scope] || []).find((x: any) => x.name === item.name)
   const raw = Array.isArray(item.subs) && item.subs.length
     ? item.subs
     : subsPayloadFromNames([...(b?.base || []), ...(b?.detail || [])])
-  fieldsEditable.value = fromSubsPayload(raw)
+  fieldsEditable.value = cached ? cached.fields : fromSubsPayload(raw)
   // 车队类分类：未配宽度的字段补默认列宽（120/160/260）。
   // 不补的话列宽输入框会显示 `0`，用户读成「这列没有宽度」；
   // 发票等其它 scope 保持 width=0 的自适应语义不动，避免改变既有列表布局。
@@ -1965,11 +1960,209 @@ function removeField(fd: any) {
   fieldsEditable.value = fieldsEditable.value.filter((f) => f !== fd)
 }
 
+// ---------------------------------------------------------------------------
+// 第 85 轮：唯一标准字段配置列表（StandardFieldConfigList）适配层
+//
+// 组件只渲染结构，行数据在这里由 fieldRows 派生；所有动作回写到 fieldsEditable
+// 的原始对象（name 是数据身份，改名只写 label）。
+// ---------------------------------------------------------------------------
+// externalGroupTabs：父级已渲染分组块标签（费用清单的默认分组 / 租户分组），
+// 面板内不再重复一层胶囊；过滤逻辑仍由 activeSubGroup 驱动。
+const sfclGroups = computed(() => {
+  if (props.externalGroupTabs) return []
+  return subGroupTabs.value.length > 1 ? subGroupTabs.value : []
+})
+const sfclRows = computed<StandardFieldRow[]>(() => fieldRows.value.map((row: any) => {
+  if (row.kind === 'header') {
+    return { key: row.key, kind: 'header' as const, title: row.title, count: row.count, hint: row.hint, origin: row.origin }
+  }
+  const fd: any = row.fd
+  const locked = isLockedStatus(fd)
+  const builtin = isBuiltinField(fd)
+  const used = usedFields.value.has(String(fd?.name || ''))
+  return {
+    key: row.key,
+    kind: 'field' as const,
+    fd,
+    name: String(fd?.name || ''),
+    label: fieldEditOf(fd),
+    dataType: String(fd?.dataType || 'text'),
+    width: Number(fd?.width) || 0,
+    isDefault: !!fd?.isDefault,
+    enabled: !!fd?.enabled,
+    locked,
+    deletable: !builtin && !locked && !used,
+    lockReason: (builtin || locked)
+      ? '系统内置字段，不可删除（可复制）'
+      : (used ? '该字段已被证照记录引用，不能删除（可复制）' : ''),
+    itemsToggle: fd?.dataType === 'items',
+    ruleDisabled: locked,
+    ruleDisabledReason: locked ? '系统内置字段无需提取规则' : '',
+    menuOptions: fieldMenuOptions(fd),
+  }
+}))
+function sfclFieldOf(name: string) {
+  return fieldsEditable.value.find((f: any) => String(f.name || '') === name) || null
+}
+function onSfclLabel(row: any, v: string) {
+  if (!row?.fd || row.locked) return
+  setFieldEdit(row.fd, v)
+}
+function onSfclType(row: any, v: string) {
+  if (!row?.fd || row.locked) return
+  row.fd.dataType = v
+}
+function onSfclWidth(row: any, v: number) {
+  if (!row?.fd) return
+  row.fd.width = Number(v) || 0
+}
+function onSfclFlag(row: any, key: 'isDefault' | 'enabled', v: boolean) {
+  if (!row?.fd) return
+  if (row.locked && key === 'enabled') return
+  row.fd[key] = v
+}
+function onSfclMenu(row: any, value: string) {
+  onFieldMenu(row?.fd, value)
+}
+function onSfclRemove(row: any) {
+  fieldDelPop.value = row?.fd || null
+  void onFieldPopRemove()
+}
+function onSfclDelVisible(name: string) {
+  fieldDelPop.value = name ? sfclFieldOf(name) : null
+}
+function onSfclDragStart(row: any) {
+  onFieldDragStart(row?.fd)
+}
+function onSfclDrop(row: any) {
+  onFieldDrop(row?.fd)
+}
+function addFieldByName(name: string) {
+  newFieldName.value = name
+  addField()
+}
+
+// ---------------------------------------------------------------------------
+// 提取规则（第 85 轮：与字段行同屏，不再有独立标签页）
+//
+// 规则配置整体读写：GET 会按最新 subs 对齐字段集合 / 顺序 / 类型并补齐默认口径，
+// 所以行内只改 regex，保存时把完整 fields 原样回传，绝不丢 rule / desc。
+// ---------------------------------------------------------------------------
+const extractFields = ref<ExtractFieldConfig[]>([])
+const extractAdvanced = ref(false)
+const extractPrompt = ref('')
+const extractTestVisible = ref(false)
+const extractLoadedKey = ref('')
+const PROMPT_PLACEHOLDER = '高级 Prompt 模板；须包含 {{fields_schema}} 插槽，字段规则会被注入该位置。'
+const extractRuleMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const f of extractFields.value) {
+    if (f?.name) map[String(f.name)] = String(f.regex || '')
+  }
+  return map
+})
+const currentExtractCert = computed(() => String(editForm.name || '').trim())
+async function loadExtractRules() {
+  if (!props.showExtractRule) return
+  const kb = String(props.kbId || '').trim()
+  const cert = currentExtractCert.value
+  if (!kb || !cert) return
+  const key = `${props.scope}|${cert}`
+  if (key === extractLoadedKey.value) return
+  extractLoadedKey.value = key
+  try {
+    const res: any = await getExtractConfig(kb, String(props.scope), cert)
+    const data = res?.data || res || {}
+    extractFields.value = Array.isArray(data.fields)
+      ? (data.fields as ExtractFieldConfig[]).map((f) => ({ ...f }))
+      : []
+    extractAdvanced.value = !!data.advanced_enabled
+    extractPrompt.value = String(data.prompt_template || '')
+  } catch {
+    extractFields.value = []
+    extractAdvanced.value = false
+    extractPrompt.value = ''
+  }
+}
+function onSfclRule(row: any, v: string) {
+  const name = String(row?.name || '')
+  if (!name) return
+  const hit = extractFields.value.find((f) => String(f.name || '') === name)
+  if (hit) hit.regex = String(v ?? '')
+  else extractFields.value.push({ name, label: String(row?.label || name), enabled: true, regex: String(v ?? '') } as ExtractFieldConfig)
+}
+function onAdvancedChange(v: boolean) {
+  extractAdvanced.value = !!v
+}
+async function saveExtractRules(): Promise<{ ok: boolean; message?: string }> {
+  if (!props.showExtractRule) return { ok: true }
+  const kb = String(props.kbId || '').trim()
+  const cert = currentExtractCert.value
+  if (!kb || !cert) return { ok: true }
+  try {
+    await saveExtractConfig(kb, {
+      scope: String(props.scope),
+      cert_type: cert,
+      fields: extractFields.value,
+      advanced_enabled: extractAdvanced.value,
+      prompt_template: extractPrompt.value,
+    })
+    return { ok: true }
+  } catch (e: any) {
+    return { ok: false, message: e?.message || '提取规则保存失败' }
+  }
+}
+function onExtractTestSaved() {
+  extractLoadedKey.value = ''
+  void loadExtractRules()
+}
+// 分类切换后重新拉取该分类的规则（抽屉 destroy-on-close，每次打开都会重建）
+watch(editingId, () => {
+  extractLoadedKey.value = ''
+  if (props.showExtractRule) void loadExtractRules()
+})
+
+/** 落库单个分类的字段配置（只写库，不改 UI 状态；供本页保存与跨标签统一提交复用）。 */
+async function persistCategory(item: any, name: string, fields: EditableField[]): Promise<void> {
+  const subs = toSubsPayload(fields)
+  if (item.id.startsWith('seed-')) {
+    // 第 85 轮：成本卡片由前端种子兜底展示（后端尚未补该分类）——首次保存时创建立库。
+    const res = await createFleetCategory({ scope: group.value.scope, name, subs, enabled: true })
+    const created = res?.data || res
+    if (created?.id) {
+      categories.value[group.value.scope] = [...(categories.value[group.value.scope] || []), created]
+      notifyCategoriesChanged({ name, subs })
+    }
+    return
+  }
+  if (item.builtin && item.id.startsWith('builtin-')) {
+    // 内置类型尚未入库：字段配置后自动入库，带 builtin_key 锚点（改名后仍识别为内置）
+    const builtinKey = item.id.slice('builtin-'.length)
+    const res: any = await createFleetCategory({ scope: group.value.scope, group_id: group.value.groupId || '', builtin_key: builtinKey, name, subs })
+    const created = res?.data || res
+    if (created?.id) {
+      categories.value[group.value.scope] = [...(categories.value[group.value.scope] || []), created]
+      notifyCategoriesChanged()
+    }
+    return
+  }
+  // `enabled` 必须按**当前分类的真实状态**回传（undefined 视为开启）。
+  // 只传 subs 的局部 PUT 会让后端拿到 bool 零值 false，分类被静默关停。
+  const enabled = item.enabled !== false
+  await updateFleetCategory(item.id, { name, subs, enabled })
+  const list = categories.value[group.value.scope]
+  const idx = list.findIndex((c: any) => c.id === item.id)
+  // 本地回写同样只改 name/subs，绝不动 enabled（开着的不许因为一次保存变灰）
+  if (idx >= 0) list[idx] = { ...list[idx], name, subs, enabled }
+  notifyCategoriesChanged({ name, subs })
+  // 反向同步：费用清单的租户分组改了宽度/启用字段 → 回写 billing_tenant_items
+  void syncFieldsToTenantItems(item, fields)
+}
+
 async function commitEdit() {
   let item = groupItems.value.find((it: any) => it.id === editingId.value)
   // 第 62 轮：单分类直出模式下，分类数据还在路上时用户就点了「保存」——
   // 旧实现 editingId 为空直接 return，表现为「点保存毫无反应、抽屉不关」。
-  // 这里兜底取第一个分类并补开编辑态，保证保存一定落到真实分类上。
   if (!item && (directMode.value || props.singleCategory) && groupItems.value.length) {
     item = groupItems.value[0]
     editingId.value = item.id
@@ -1977,45 +2170,24 @@ async function commitEdit() {
   if (!item) { editingId.value = ''; return }
   const name = editForm.name.trim()
   if (!name) { MessagePlugin.warning(namePlaceholderOf(props.scope)); return }
-  // 第 76 轮：保险单保存时先同步「险种类别 → 商业险/投保险别」，再落库。
-  // 同步结果回写编辑态，用户保存后立刻能看到投保险别的新顺序。
+  // 第 76 轮：保险单保存时先同步「险类别 → 商业险/投保险别」，再落库。
   if (props.insuranceTabs) {
     fieldsEditable.value = syncInsuranceCoverageFields(fieldsEditable.value as any[]) as any
   }
-  const subs = toSubsPayload(fieldsEditable.value)
   saving.value = true
   try {
-    if (item.builtin && item.id.startsWith('builtin-')) {
-      // 内置类型尚未入库：字段配置后自动入库，带 builtin_key 锚点（改名后仍识别为内置）
-      const builtinKey = item.id.slice('builtin-'.length)
-      const res = await createFleetCategory({ scope: group.value.scope, group_id: group.value.groupId || '', builtin_key: builtinKey, name, subs })
-      const created = res.data || res
-      if (created?.id) {
-        categories.value[group.value.scope] = [...(categories.value[group.value.scope] || []), created]
-        MessagePlugin.success('证照类型已创建')
-        notifyCategoriesChanged()
-      }
-    } else {
-      // `enabled` 必须按**当前分类的真实状态**回传（undefined 视为开启）。
-      // 只传 subs 的局部 PUT 会让后端拿到 bool 零值 false，分类被静默关停：
-      // 顶部分类行整行变灰、顶部卡片与类型下拉里再也找不到这个分类。
-      const enabled = item.enabled !== false
-      await updateFleetCategory(item.id, { name, subs, enabled })
-      const list = categories.value[group.value.scope]
-      const idx = list.findIndex((c: any) => c.id === item.id)
-      // 本地回写同样只改 name/subs，绝不动 enabled（开着的不许因为一次保存变灰）
-      if (idx >= 0) list[idx] = { ...list[idx], name, subs, enabled }
-      MessagePlugin.success('已保存')
-      notifyCategoriesChanged({ name, subs })
-      // 反向同步：费用清单的租户分组改了宽度/启用字段 → 回写 billing_tenant_items
-      void syncFieldsToTenantItems(item, fieldsEditable.value)
+    await persistCategory(item, name, fieldsEditable.value)
+    MessagePlugin.success(item.id.startsWith('builtin-') ? '证照类型已创建' : '已保存')
+    // 第 85 轮：字段配置与提取规则同一次「保存」落库。
+    // 规则整体回传（GET 时已按最新 subs 对齐），只把用户改过的 regex 覆盖回去。
+    if (props.showExtractRule) {
+      const r = await saveExtractRules()
+      if (!r.ok) MessagePlugin.warning(r.message || '提取规则保存失败')
     }
+    draftCache.delete(item.id)
     editingId.value = ''
-    // 第 55 轮：单分类直出模式保存后必须立即重新展开字段列表。
-    // 旧实现清空 editingId 后没有任何补开链路（分类数不变 → length watch 不触发），
-    // 抽屉就变成一片空白（图 5）。用保存后的最新 subs 重新 startEdit。
-    // 第 58 轮：singleCategory（人事/社保/公积金）与 direct 一样必须补开，
-    // 且优先按 id 命中刚保存的分类，命中不到再回退第一个。
+    // 第 55/58 轮：直出与单分类模式保存后必须立即重新展开字段列表，
+    // 否则分类数不变 → length watch 不触发，抽屉变成一片空白。
     if (directMode.value || props.singleCategory) {
       await nextTick()
       const target = groupItems.value.find((it: any) => it.id === item.id) || groupItems.value[0]
@@ -2442,27 +2614,9 @@ watch(activeGroup, () => { editingId.value = ''; addVisible.value = false })
   &.cert-add-row--editing:hover { color: var(--td-text-color-secondary); background: var(--td-brand-color-light); }
 }
 
-/* 字段配置区：标题上方不再画横贯虚线（父块已有间距），只留 10px 呼吸位 */
+/* 字段配置区：第 85 轮起不再有「字段配置」小标题，只留 10px 呼吸位 */
 .field-config {
   margin-top: 10px;
-
-  .field-config-head {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    margin-bottom: 8px;
-
-    .field-config-title {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--td-text-color-primary);
-    }
-
-    .field-config-tip {
-      font-size: 12px;
-      color: var(--td-text-color-placeholder);
-    }
-  }
 
   /* 第 76 轮：保险单 3 个配置标签（交强险 / 商业险 / 险种类别） */
   .fc-insurance-tabs {
@@ -2747,7 +2901,9 @@ watch(activeGroup, () => { editingId.value = ''; addVisible.value = false })
     border-radius: 4px;
   }
 
-  .field-config-list {
+  /* 第 85 轮：字段列表本体由 StandardFieldConfigList 渲染，这里的网格规则只剩
+     「行下方展开区」（明细子项 / 细项）复用 —— 容器在中台组件内部，必须 :deep 穿透。 */
+  :deep(.field-config-list) {
     /* 第 64 轮：容器绝不出现横向滚动条。
        旧实现 min-width:510px + overflow-x:auto，在 820px 以下抽屉里必然出横滚轨道。 */
     min-width: 0;
@@ -3091,34 +3247,8 @@ watch(activeGroup, () => { editingId.value = ''; addVisible.value = false })
   border-top: 0;
   padding-top: 0;
 }
-.meter-settings-body.is-direct .field-config-list {
-  gap: 6px;
-  padding-bottom: 10px;
-}
-.meter-settings-body.is-direct .field-colhead {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid #e7e7e7;
-  border-radius: 6px;
-  background: #f5f7fa;
-  color: var(--td-text-color-primary);
-  font-weight: 600;
-}
-.meter-settings-body.is-direct .field-config-row {
-  background: #fff;
-  border: 1px solid #e7e7e7;
-  border-radius: 6px;
-  padding: 6px 10px;
-  min-height: 40px;
-  transition: background .15s, border-color .15s;
-}
-.meter-settings-body.is-direct .field-config-row:hover {
-  background: var(--td-brand-color-1);
-  border-color: var(--td-brand-color-3);
-}
+/* 第 85 轮：直出模式的行视觉已由 StandardFieldConfigList 统一（白色圆角卡片），
+   旧的 .field-colhead / .field-config-row 覆盖属于「私造字段设置页」残留，已删除。 */
 .meter-settings-body.is-direct .fc-ref-badge {
   min-width: 76px;
   max-width: 96px;

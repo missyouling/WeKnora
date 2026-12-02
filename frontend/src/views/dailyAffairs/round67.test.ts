@@ -132,9 +132,12 @@ test('第67轮：抽屉字段以 subs 为唯一驱动源（自定义字段不再
 
 test('第67轮：人事设置恢复自由新增字段入口（自定义字段六同步闭环）', () => {
   const src = read('FleetCertPanel.vue')
-  assert.match(src, /v-if="showFreeFieldAdd" class="field-config-add"/)
-  // 人事同时是「引用分类」，必须与引用选择器并列渲染而不是互斥
-  assert.match(src, /const showFreeFieldAdd = computed\(\(\) => !directMode\.value && \(props\.singleCategory \|\| !isRefCategory\.value\)\)/)
+  // 第 85 轮：新增行由中台组件渲染，父组件用 show-add 控制；引用选择器在 #add-extra 并列。
+  assert.match(src, /:show-add="showFreeFieldAdd"/)
+  assert.match(src, /<template #add-extra>/)
+  // 人事同时是「引用分类」，自由新增与引用选择器必须并列可用而不是互斥；
+  // 第 85 轮起 direct 模式（车队一卡一设）同样允许新增自定义字段。
+  assert.match(src, /const showFreeFieldAdd = computed\(\(\) => props\.singleCategory \|\| !isRefCategory\.value\)/)
   // 手输字段名 → 继承当前胶囊分组（否则 subsOfTab 会把它过滤掉）
   assert.match(src, /const g = activeSubGroup\.value[\s\S]{0,300}group: g/)
 })

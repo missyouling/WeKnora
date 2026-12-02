@@ -100,17 +100,16 @@ test('公司设置：菜单改公司管理、删冗余标题、分摊子项默�
 })
 
 // ---------- ⑧ 车队 ----------
-test('车辆档案设置：横向证照标签 + 保险单子标签仅归属保险单', () => {
+test('车辆档案设置（第 85 轮改为一卡一设）：只渲染当前卡片，保险单子标签仅归属保险单', () => {
   const std = read('../../components/business/StandardSettingDrawer.vue')
+  // 横向标签骨架仍保留（其它模块可用），但车队不再一次性铺开全部证照。
   assert.match(std, /flatCertTabs/)
-  assert.match(std, /data-cert-flat-tabs/)
-  // 第 82 轮：绿块单选按钮组改为下划线平级标签（与「设置 · 能耗」同款 t-tabs）
-  assert.match(std, /flat-cert-underline/)
-  assert.doesNotMatch(std, /variant="default-filled"/, '不得再用绿块单选按钮组')
   assert.match(std, /:insurance-tabs="n === '保险单'"/, '保险单子标签只归属保险单')
   const list = read('FleetRecordList.vue')
-  // 第 78 轮：维保记录也用横向平级证照标签
-  assert.match(list, /:flat-cert-tabs="isArchive && \(meta\.scope === 'vehicle' \|\| meta\.scope === 'maintain'\)"/)
+  assert.match(list, /:direct="true"/, '只直出当前卡片的字段')
+  assert.match(list, /:initial-category="activeCategoryName"/, '分类唯一来源是当前卡片')
+  assert.match(list, /:title="settingsTitle"/, '标题必须跟随卡片名')
+  assert.doesNotMatch(list, /:flat-cert-tabs=/, '不得再一次性铺开全部证照标签')
   assert.match(list, /data-insurance-list-tabs/)
   assert.match(list, /insuranceKindsOf/)
   const cols = read('fleetColumns.ts')

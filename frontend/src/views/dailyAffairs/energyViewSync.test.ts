@@ -179,7 +179,8 @@ test('光伏标签列与发票管理同构（.row-tag-add 胶囊）', () => {
 
 test('设置抽屉按分类白名单隐藏「提取规则」Tab', () => {
   assert.match(settingDrawer, /ruleCategories\?: string\[\]/)
-  assert.match(settingDrawer, /<t-tab-panel v-if="showRulesTab" value="rules"/, '规则 Tab 必须可隐藏')
+  // 第 85 轮：规则合入字段行后，标签页还要让位给 showExtractRule。
+  assert.match(settingDrawer, /<t-tab-panel v-if="showRulesTab && !showExtractRule" value="rules"/, '规则 Tab 必须可隐藏')
   assert.match(settingDrawer, /@category-change="onCategoryChange"/, '需要跟随字段定义里选中的分类')
   assert.match(panel, /emit\('category-change'/, 'FleetCertPanel 必须广播当前分类')
   // 第 74 轮：能耗设置抽屉平级化后，提取规则只保留市电/光伏两个分类

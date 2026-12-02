@@ -192,15 +192,16 @@ try {
     await p.keyboard.press("Escape"); await p.waitForTimeout(500);
     await p.getByRole("button", { name: "设置", exact: true }).first().click();
     await p.waitForTimeout(2400);
-    return p.evaluate(() => !!document.querySelector(".field-config-row"));
+    // 第 85 轮：主字段行收口到 StandardFieldConfigList（.sfcf-row），旧类保留兼容。
+    return p.evaluate(() => !!document.querySelector(".sfcf-row, .field-config-row"));
   };
-  const fieldRowNames = () => p.evaluate(() => Array.from(document.querySelectorAll(".field-config-row")).map((r) => ({
-    name: String(r.querySelector(".fc-name-wrap input")?.value || "").trim(),
+  const fieldRowNames = () => p.evaluate(() => Array.from(document.querySelectorAll(".sfcf-row, .field-config-row")).map((r) => ({
+    name: String(r.querySelector(".sfcf-name input, .fc-name-wrap input")?.value || "").trim(),
     locked: r.classList.contains("is-locked"),
   })));
   const clickCapsule = async (label) => {
     const hit = await p.evaluate((x) => {
-      const el = Array.from(document.querySelectorAll(".fc-group-tab"))
+      const el = Array.from(document.querySelectorAll(".sfcf-group-tab, .fc-group-tab"))
         .find((e) => ((e.innerText || "").replace(/\s+/g, " ").trim()).startsWith(x));
       if (el) { el.click(); return true; }
       return false;

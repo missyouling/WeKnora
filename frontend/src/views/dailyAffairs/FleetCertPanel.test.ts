@@ -168,13 +168,17 @@ test('内置字段：发票 3 个；车队档案「证照状态/提取状态」�
   assert.equal(isBuiltinFieldOf('vehicle', 'invoiceType'), false)
   // 第 44 轮：锁定判定扩到 isLockedStatus（状态字段即使没有 builtin 标记也锁身份）
   // 第 54 轮：锁标记改成 tooltip 提示（⋮ 菜单始终可用，内置字段可复制不可删）
-  assert.match(panel, /v-if="isBuiltinField\(row\.fd\) \|\| isLockedStatus\(row\.fd\)"[\s\S]{0,200}lock-on/)
+  // 第 85 轮：字段行统一由 StandardFieldConfigList 渲染 —— 父组件把 locked / deletable
+  // 判定传下去，锁标与 ⋮ 在中台组件内同一单元格（.sfcf-op）。
+  const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
+  assert.match(panel, /deletable: !builtin && !locked && !used/)
   assert.match(panel, /系统内置字段，不可删除（可复制）/)
+  assert.match(sfcl, /v-if="row\.locked \|\| !row\.deletable"[\s\S]{0,160}lock-on/)
   assert.match(panel, /const deletable = !isBuiltinField\(fd\) && !isLockedStatus\(fd\)/)
   // 底部引用分类块内不再有自由输入框（自定义字段走「操作 → 复制」）
-  // 第 67 轮：singleCategory（人事）恢复自由新增自定义字段，结束标记同步更新
-  const refBlock = panel.slice(panel.indexOf('v-if="isRefCategory"'),
-    panel.indexOf('v-if="showFreeFieldAdd" class="field-config-add"'))
+  // 第 85 轮：自由新增由中台组件的 showAdd 控制，引用选择器在 #add-extra 插槽。
+  const refBlock = panel.slice(panel.indexOf('<template #add-extra>'),
+    panel.indexOf('</StandardFieldConfigList>'))
   assert.ok(refBlock.length > 0)
   assert.doesNotMatch(refBlock, /新增字段名/)
   // 2026-10-18 终轮：明细子项全部放开（含标准子项）——锁定逻辑已整体移除
@@ -192,8 +196,10 @@ test('明细子项删除走冒泡二次确认；items 行无箭头、无默认�
   // 无展开箭头（点击字段名本体展开/收起）
   assert.doesNotMatch(panel, /fc-caret/, 'items 行不再渲染箭头图标')
   assert.match(panel, /class="fc-name fc-name-toggle"/)
-  // items 行的「默认表头」列改成占位，保持网格对齐
-  assert.match(panel, /<span v-if="row\.fd\?\.dataType === 'items'" class="sub-blank"><\/span>/)
+  // items 行的「默认表头」列改成占位，保持网格对齐（第 85 轮：占位在中台组件内）
+  assert.match(panel, /itemsToggle: fd\?\.dataType === 'items'/)
+  const sfclRows = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
+  assert.match(sfclRows, /<span v-if="row\.itemsToggle" class="sfcf-blank"><\/span>/)
 })
 
 test('子项 contract 扩展字段（enabled/builtin/desc/rule/regex）严格往返', () => {

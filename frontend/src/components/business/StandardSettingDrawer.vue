@@ -2,7 +2,7 @@
   <SettingDrawer
     v-model:visible="drawerVisible"
     :title="title"
-    width="min(760px, 95vw)"
+    :width="drawerWidth"
     :storage-key="storageKey"
     destroy-on-close
     cancel-text="取消"
@@ -26,9 +26,10 @@
       <t-tab-panel v-for="n in certNames" :key="n" :value="n" :label="n">
         <FleetCertPanel :scope="scope" :kb-id="kbId || ''" :initial-category="n"
           direct show-category-name :insurance-tabs="n === '保险单'"
+          :show-extract-rule="showExtractRule"
           :hide-group-tabs="hideGroupTabs" drawer-managed @category-change="onCategoryChange" />
       </t-tab-panel>
-      <t-tab-panel value="__rules__" label="提取规则">
+      <t-tab-panel v-if="!showExtractRule" value="__rules__" label="提取规则">
         <ExtractRulePanel ref="extractRef" :scope="scope" :kb-name="kbName"
           :kb-id="kbId || ''" :active-category="lastCert" :active="certTab === '__rules__'" embedded />
       </t-tab-panel>
@@ -44,6 +45,8 @@
       <FleetCertPanel ref="panelRef" :scope="scope" :kb-id="kbId || ''" :initial-category="initialCategory"
       :initial-group="initialGroup"
         :direct="direct" :single-category="singleCategory"
+        :show-extract-rule="showExtractRule"
+        :show-category-name="showCategoryName"
         :hide-group-tabs="hideGroupTabs" :ref-source-scope="refSourceScope" :ref-categories="refCategories"
         :ref-sources="refSources" :insurance-tabs="insuranceTabs" drawer-managed
         @category-change="onCategoryChange" />
@@ -52,11 +55,12 @@
       <t-tab-panel value="fields" :label="fieldsTabLabel">
         <FleetCertPanel ref="panelRef" :scope="scope" :kb-id="kbId || ''" :initial-category="initialCategory"
       :initial-group="initialGroup"
+          :show-extract-rule="showExtractRule"
           :hide-group-tabs="hideGroupTabs" :ref-source-scope="refSourceScope" :ref-categories="refCategories"
           :ref-sources="refSources" :insurance-tabs="insuranceTabs" drawer-managed
           @category-change="onCategoryChange" />
       </t-tab-panel>
-      <t-tab-panel v-if="showRulesTab" value="rules" label="提取规则">
+      <t-tab-panel v-if="showRulesTab && !showExtractRule" value="rules" label="提取规则">
         <!-- active-category 是「唯一定位源」：规则面板打开时就按字段定义里选中的
              分类初始化，不再自己挑第一个再被父级纠正（真机上表现为下拉先闪
              「车辆登记证书」再跳到「道路运输经营许可证」）。 -->
@@ -126,6 +130,15 @@ const props = withDefaults(defineProps<{
   /** 第 76 轮：保险单字段配置的 3 标签模式（交强险 / 商业险 / 险种类别）。 */
   insuranceTabs?: boolean
   /**
+   * 第 85 轮：提取规则合并进字段行（不再有独立「提取规则」标签页）。
+   *
+   * 字段行内直接配置正则兜底，内容顶部留「高级模式 + 测试」；
+   * 点底部唯一「保存」一次性落库字段配置 + 提取规则 + 高级 Prompt。
+   */
+  showExtractRule?: boolean
+  /** 直出模式下仍显示「证照名称 / 分类名」输入（车队一卡一设改名用）。 */
+  showCategoryName?: boolean
+  /**
    * 第 77 轮：车辆档案设置 —— 顶部横向平级展示「各证照 + 提取规则」。
    * 取消「字段定义 → 公司证照 二级表格」外壳，点证照名直接切换编辑。
    */
@@ -166,6 +179,8 @@ const props = withDefaults(defineProps<{
   direct: false,
   singleCategory: false,
   flatCertTabs: false,
+  showExtractRule: false,
+  showCategoryName: false,
 })
 
 const emit = defineEmits<{
@@ -181,6 +196,9 @@ const drawerVisible = computed({
 
 const activeTab = ref('fields')
 const extractRef = ref()
+
+/** 第 85 轮：规则合入字段行后多一列「提取规则」，抽屉放宽到 1000px。 */
+const drawerWidth = computed(() => (props.showExtractRule ? 'min(1000px, 96vw)' : 'min(760px, 95vw)'))
 
 // 当前正在编辑的分类：进入抽屉时取 initialCategory，之后由 FleetCertPanel 广播
 const currentCategory = ref('')

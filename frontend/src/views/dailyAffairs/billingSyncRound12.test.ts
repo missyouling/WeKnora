@@ -34,7 +34,10 @@ test('后端 PUT 不得把缺省的 enabled 写成 Go 零值 false', () => {
 
 test('前端保存必须显式回传当前 enabled，且本地回写保留原状态', () => {
   const src = read('FleetCertPanel.vue')
-  const fn = src.slice(src.indexOf('async function commitEdit'), src.indexOf('// ---- 字段生成'))
+  // 第 85 轮：落库逻辑抽到 persistCategory（commitEdit 只做校验/收尾），
+  // enabled 回传与本地回写都必须在这个函数里。
+  const fn = src.slice(src.indexOf('async function persistCategory'), src.indexOf('// ---- 字段生成'))
+  assert.ok(fn.length > 0, 'persistCategory 必须存在')
   assert.match(fn, /const enabled = item\.enabled !== false/, 'undefined 视为开启')
   assert.match(fn, /updateFleetCategory\(item\.id, \{ name, subs, enabled \}\)/)
   assert.match(fn, /list\[idx\] = \{ \.\.\.list\[idx\], name, subs, enabled \}/,

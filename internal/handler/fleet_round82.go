@@ -937,9 +937,12 @@ func (h *FleetHandler) FleetImportTemplate83(c *gin.Context) {
 //
 // 只删字段定义，不动记录 data（用户若真填过，值仍留在 JSONB 里，改回字段名即可复现）。
 func (h *FleetHandler) hrCleanDispatchLegacyFields84(ctx context.Context, tenantID int64) (int, error) {
+	// 第 85 轮：补清 `审批人 / 结束时间` —— 同属旧请车台账口径（申请→审批→用车时段），
+	// 新 4 卡片体系里对应字段是「请车人 / 用车时间」，旧列永远为空。
 	legacy := map[string]bool{
 		"事由": true, "审批状态": true, "开始时间": true,
 		"用车地点": true, "申请人": true, "随行人数": true,
+		"审批人": true, "结束时间": true,
 	}
 	var cats []types.FleetCategory
 	if err := h.db.WithContext(ctx).
