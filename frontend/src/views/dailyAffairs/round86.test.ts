@@ -36,13 +36,16 @@ test('标准详情抽屉：底栏唯一 取消 + 绿底保存 / 只读只留关�
   assert.match(SDD, /theme="primary"/, '保存必须是唯一主按钮')
 })
 
-test('标准详情抽屉：8 种数据类型与跨整行规则', () => {
+test('标准详情抽屉：8 种数据类型集中在 StandardDetailForm（87 轮起）', () => {
+  // 第 87 轮：表单排版与类型渲染抽到 StandardDetailForm，抽屉只做壳与底栏。
+  assert.match(SDD, /<StandardDetailForm/)
+  const form = read('../../components/business/StandardDetailForm.vue')
   for (const t of ["'textarea'", "'month'", "'datetime'", "'date'", "'number'", "'amount'", "'attachment'"]) {
-    assert.ok(SDD.includes(`dataType === ${t}`) || SDD.includes(`'${t.replace(/'/g, '')}'`), `缺少类型分支 ${t}`)
+    assert.ok(form.includes(t), `缺少类型分支 ${t}`)
   }
-  assert.match(SDD, /f\.dataType === 'textarea' \|\| f\.dataType === 'attachment'/, 'textarea / attachment 必须跨整行')
-  assert.match(SDD, /statusOf\(f\)/, '纯变色校验（status）')
-  assert.doesNotMatch(SDD, /error-tip|错误提示条/, '不得出现红字提示条')
+  assert.match(form, /f\.dataType === 'textarea' \|\| f\.dataType === 'attachment'/, 'textarea / attachment 必须跨整行')
+  assert.match(form, /statusOf\(f\)/, '纯变色校验（status）')
+  assert.doesNotMatch(form, /error-tip|错误提示条/, '不得出现红字提示条')
 })
 
 test('抽屉手柄：SettingDrawer 复用上游 PanelResizeHandle，自绘手柄已删', () => {
@@ -88,7 +91,7 @@ test('活体 Demo：隐藏路由 + 零后端请求 + 全组件串联', () => {
   }
   assert.doesNotMatch(DEMO, /from '@\/api\//, 'Demo 必须零后端请求')
   assert.match(DEMO, /mode="split"/, '必须演示分栏模式')
-  assert.match(DEMO, /demoExtractMode/, '必须演示提取规则列形态')
+  assert.match(DEMO, /extractMode/, '必须演示提取规则列形态')
   assert.match(DEMO, /withSpacerColumn\(cols\)/, '表格必须使用隐形尾列')
 })
 

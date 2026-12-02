@@ -309,8 +309,12 @@ function commitAdd() {
   grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
 
   &.has-rule {
-    /* 拖拽 | 名称 | 类型 | 列宽 | 默认 | 启用 | 提取规则 | 操作 */
-    grid-template-columns: 24px minmax(110px, 1.2fr) 108px 58px 56px 60px minmax(140px, 1fr) 68px;
+    /* 拖拽 | 名称 | 类型 | 列宽 | 默认 | 启用 | 提取规则 | 操作
+       第 87 轮：按 680px 最小抽屉反算 —— 固定列 24+96+52+52+52+56 = 332，
+       7 个 6px 间距 = 42，剩余全部给「名称 / 提取规则」两列弹性分配，
+       保证最右侧锁标 + ⋮（56px 末列）在最小宽度下也 0 裁切。 */
+    grid-template-columns: 24px minmax(92px, 1fr) 96px 52px 52px 52px minmax(88px, 1fr) 56px;
+    gap: 6px;
   }
 }
 

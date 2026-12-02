@@ -1,19 +1,18 @@
 <!--
-  StandardDetailDrawer —— 全站唯一「新增 / 编辑 / 详情」抽屉基座（第 86 轮）。
+  StandardDetailDrawer —— 全站唯一「新增 / 编辑 / 详情」抽屉基座（第 86 轮，87 轮重排版）。
 
   两种模式：
-    · mode="form"  普通双列表单抽屉：默认 760px / 最小 680px；内建 8 种数据类型渲染
-                   （text / textarea / number / amount / date / datetime / month / attachment），
-                   `textarea` 与 `attachment` 跨整行；校验只变色不出红字提示条。
-    · mode="split" 左图右表分栏抽屉：默认 1100px / 最小 960px；左侧 #preview 插槽
-                   （PDF / 图片），右侧默认插槽（业务表单）。
+    · mode="form"  普通表单抽屉：默认 760px / 最小 680px；
+    · mode="split" 左图右表分栏：默认 1100px / 最小 960px。
 
-  统一契约（业务页面禁止再私写 <t-drawer>）：
-    · 拖拽手柄 = 上游 PanelResizeHandle（由 SettingDrawer 统一挂载）；
-    · 标题样式 = SettingDrawer 的 16px/600，业务只传 4 字级短标题（「合同详情」「新增记录」）；
-    · 分组标题 = `.sdd-section-title` 绿色竖条 + 14px/600；
-    · 底栏 = 唯一通栏固定 Footer（顶分隔线 / 右对齐 / 白底描边「取消」+ 唯一 #00a870 实心「保存」）；
-    · 只读模式只留「关闭」，不渲染保存。
+  排版统一由 `StandardDetailForm` 渲染（1:1 对齐人事管理）：
+    · 标签在输入框左侧同行（84px 右对齐，不折行）；
+    · 双列紧凑栅格，所有控件 width:100%；
+    · textarea / attachment 跨整行；附件走中台附件组件，无原生 file input 暴露；
+    · 绿色竖条分组标题；校验只变色不出红字。
+
+  底栏：唯一通栏固定 Footer（顶分隔线 / 右对齐 / 白底描边「取消」+ 主题绿实心「保存」；
+  只读只留「关闭」）。拖拽手柄由 SettingDrawer 统一挂载 `PanelResizeHandle`。
 -->
 <template>
   <SettingDrawer v-model:visible="innerVisible" :title="title" :width="resolvedWidth"
@@ -28,53 +27,25 @@
       </slot>
     </template>
 
-    <!-- 分栏模式：左预览 / 右表单 -->
+    <!-- 分栏模式：左预览（撑满、无空滚动条）/ 右表单（同一套标准排版） -->
     <div v-if="mode === 'split'" class="sdd-split">
-      <div class="sdd-split-left">
+      <div class="sdd-split-left" data-sdd-split-left>
         <slot name="preview" />
       </div>
-      <div class="sdd-split-right">
-        <slot />
+      <div class="sdd-split-right" data-sdd-split-right>
+        <slot>
+          <StandardDetailForm :fields="fields" :form="form" :errors="errors"
+            :section-title="sectionTitle" :readonly="readonly" :two-column="false" />
+        </slot>
       </div>
     </div>
 
-    <!-- 普通表单模式：没有默认插槽时按 fields 内建渲染 -->
+    <!-- 普通表单模式 -->
     <div v-else class="sdd-form">
-      <div v-if="$slots.default" class="sdd-form-slot">
-        <slot />
-      </div>
-      <template v-else>
-        <section v-if="sectionTitle" class="sdd-section">
-          <div class="sdd-section-title" data-sdd-section>{{ sectionTitle }}</div>
-        </section>
-        <t-form :data="formData" label-align="top" class="sdd-form-form">
-          <div class="sdd-grid">
-            <t-form-item v-for="f in fields" :key="f.name" :label="f.label" :class="{ 'sdd-span-2': isWideField(f) }">
-              <slot :name="`field-${f.name}`" :field="f" :form="formData">
-                <t-textarea v-if="f.dataType === 'textarea'" v-model="formData[f.name]"
-                  :autosize="{ minRows: 2, maxRows: 6 }" :status="statusOf(f)" :placeholder="f.placeholder || ''" />
-                <t-date-picker v-else-if="f.dataType === 'month'" v-model="formData[f.name]" mode="month"
-                  value-type="YYYY-MM" format="YYYY-MM" :allow-input="false" clearable :status="statusOf(f)" />
-                <t-date-picker v-else-if="f.dataType === 'datetime'" v-model="formData[f.name]"
-                  enable-time-picker value-type="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm:ss"
-                  clearable allow-input :status="statusOf(f)" />
-                <t-date-picker v-else-if="f.dataType === 'date'" v-model="formData[f.name]"
-                  value-type="YYYY-MM-DD" format="YYYY-MM-DD" clearable allow-input :status="statusOf(f)" />
-                <t-input-number v-else-if="f.dataType === 'number' || f.dataType === 'amount'"
-                  v-model="formData[f.name]" :min="0" :decimal-places="f.dataType === 'amount' ? 2 : 4"
-                  :allow-input="false" theme="normal" :status="statusOf(f)" />
-                <div v-else-if="f.dataType === 'attachment'" class="sdd-attachment" :class="{ 'is-error': !!errors[f.name] }">
-                  <t-upload :theme="'custom'" :auto-upload="false" :disabled="readonly" accept="*/*">
-                    <t-button variant="outline" size="small" :disabled="readonly">选择文件</t-button>
-                  </t-upload>
-                  <span class="sdd-attachment-hint">{{ formData[f.name] || '未上传' }}</span>
-                </div>
-                <t-input v-else v-model="formData[f.name]" :status="statusOf(f)" :placeholder="f.placeholder || ''" />
-              </slot>
-            </t-form-item>
-          </div>
-        </t-form>
-      </template>
+      <slot>
+        <StandardDetailForm :fields="fields" :form="form" :errors="errors"
+          :section-title="sectionTitle" :readonly="readonly" :two-column="true" />
+      </slot>
     </div>
 
     <template #footer-left>
@@ -95,13 +66,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
+import StandardDetailForm, { type DetailDrawerField } from './StandardDetailForm.vue'
 
-export interface DetailDrawerField {
-  name: string
-  label: string
-  dataType?: 'text' | 'textarea' | 'number' | 'amount' | 'date' | 'datetime' | 'month' | 'attachment' | string
-  placeholder?: string
-}
+export type { DetailDrawerField }
 
 const props = withDefaults(defineProps<{
   visible: boolean
@@ -109,22 +76,17 @@ const props = withDefaults(defineProps<{
   title: string
   /** form = 普通双列表单；split = 左图右表 */
   mode?: 'form' | 'split'
-  /** 自定义宽度（默认按 mode 取基准） */
   width?: string
   minWidth?: number
   maxWidth?: number
   storageKey?: string
   saving?: boolean
-  /** 脏检查：false 时禁用保存 */
   dirty?: boolean
   readonly?: boolean
   hideFooter?: boolean
-  /** 普通模式：纯数据对象（字段名 → 值） */
   form?: Record<string, any>
   fields?: DetailDrawerField[]
-  /** 字段名 → 是否有错（纯变色校验，不出红字提示条） */
   errors?: Record<string, boolean>
-  /** 普通模式的分组标题（绿色竖条） */
   sectionTitle?: string
 }>(), {
   mode: 'form',
@@ -162,19 +124,6 @@ const innerVisible = computed({
   set: (v: boolean) => emit('update:visible', v),
 })
 
-/** 表单是纯对象：直接读写，由父级持有引用（Demo / 简单页面）。 */
-const formData = computed<Record<string, any>>(() => props.form)
-
-/** textarea / attachment 跨整行（双列栅格里永远占满一行）。 */
-function isWideField(f: DetailDrawerField): boolean {
-  return f.dataType === 'textarea' || f.dataType === 'attachment'
-}
-
-/** 纯变色校验：有错给 status=error，不渲染任何红字提示条。 */
-function statusOf(f: DetailDrawerField): 'error' | undefined {
-  return props.errors[f.name] ? 'error' : undefined
-}
-
 function onCancel() {
   emit('cancel')
   emit('update:visible', false)
@@ -190,81 +139,32 @@ function onCancel() {
 
 .sdd-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   gap: 16px;
   height: 100%;
   min-height: 0;
 }
 
-.sdd-split-left,
+/* 左预览：撑满容器高度，自身不产生滚动条 */
+.sdd-split-left {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+}
+
 .sdd-split-right {
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-}
-
-.sdd-split-right {
+  overflow-y: auto;
   padding-left: 16px;
   border-left: 1px solid var(--td-component-stroke);
-}
-
-.sdd-section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 2px 0 10px;
-  font-size: var(--app-text-md);
-  font-weight: 600;
-  color: var(--td-text-color-primary);
-
-  &::before {
-    content: '';
-    width: 3px;
-    height: 14px;
-    border-radius: 2px;
-    background: var(--td-brand-color);
-  }
-}
-
-.sdd-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
-}
-
-.sdd-span-2 {
-  grid-column: 1 / -1;
-}
-
-.sdd-form-form {
-  :deep(.t-form__item) { margin-bottom: 0; }
-  :deep(.t-form__label) { padding-bottom: 4px; }
-}
-
-.sdd-attachment {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 32px;
-  padding: 0 2px;
-  border-radius: var(--td-radius-default, 3px);
-
-  &.is-error {
-    box-shadow: inset 0 0 0 1px var(--td-error-color);
-  }
-}
-
-.sdd-attachment-hint {
-  color: var(--td-text-color-placeholder);
-  font-size: var(--app-text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>
 
 <style lang="less">
-/* 抽屉统一动效口径：展开 / 收起 240ms、标准缓动；分栏模式左右分栏各自滚动。 */
+/* 抽屉统一动效口径：展开 / 收起 240ms、标准缓动。 */
 .standard-detail-drawer {
   --td-anim-duration-slow: 240ms;
   --td-anim-duration-base: 200ms;

@@ -317,6 +317,9 @@ async function onFooterConfirm() {
     // 提交失败由面板自己提示（校验错误），抽屉保持打开让用户修正
     return
   }
+  // 第 87 轮：保存成功对外广播（活体 Demo 用它把字段配置同步到内存表格；
+  // 业务侧已有的 @saved 只会多一次幂等刷新，无副作用）。
+  emit('saved')
   emit('update:visible', false)
 }
 

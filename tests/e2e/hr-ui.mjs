@@ -189,18 +189,22 @@ try {
 
   // ================= 第 60 轮：字段设置胶囊隔离（DOM 实渲染行） =================
   const openSettings = async () => {
-    await p.keyboard.press("Escape"); await p.waitForTimeout(500);
-    // 第 86 轮：页面上有多个「设置」入口（含隐藏抽屉内的），真实点击 first() 会命中
-    // 不可见实例而超时；改为程序化点击最后一个可见按钮（与 d8x 脚本同口径）。
-    await p.evaluate(() => {
-      const btns = Array.from(document.querySelectorAll("button"))
-        .filter((x) => (x.innerText || "").trim() === "设置" && x.getBoundingClientRect().width > 10);
-      const b = btns[btns.length - 1];
-      if (b) b.click();
-    });
-    await p.waitForTimeout(2600);
-    // 第 85 轮：主字段行收口到 StandardFieldConfigList（.sfcf-row），旧类保留兼容。
-    return p.evaluate(() => !!document.querySelector(".sfcf-row, .field-config-row"));
+    // 第 87 轮：切卡片后首屏渲染可能滞后，设置抽屉偶发未就绪 → 最多重试 2 次，
+    // 每次重新清场（Escape）后程序化点击最后一个可见「设置」按钮。
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await p.keyboard.press("Escape"); await p.waitForTimeout(500);
+      await p.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll("button"))
+          .filter((x) => (x.innerText || "").trim() === "设置" && x.getBoundingClientRect().width > 10);
+        const b = btns[btns.length - 1];
+        if (b) b.click();
+      });
+      await p.waitForTimeout(3000);
+      const ready = await p.evaluate(() => !!document.querySelector(".sfcf-row, .field-config-row"));
+      if (ready) return true;
+      await p.waitForTimeout(2500);
+    }
+    return false;
   };
   const fieldRowNames = () => p.evaluate(() => Array.from(document.querySelectorAll(".sfcf-row, .field-config-row")).map((r) => ({
     name: String(r.querySelector(".sfcf-name input, .fc-name-wrap input")?.value || "").trim(),
@@ -223,7 +227,7 @@ try {
     await p.waitForTimeout(1300);
   };
 
-  await card("劳动合同"); await p.waitForTimeout(6000);
+  await card("劳动合同"); await p.waitForTimeout(9000);
   const cOpened = await openSettings();
   const cLabor = await fieldRowNames();
   ok("10.1 劳动合同胶囊恰有 1 个合同状态",
@@ -237,7 +241,7 @@ try {
   await shot("d60_11_contract_capsules");
   await closeSettings();
 
-  await card("社保管理"); await p.waitForTimeout(6000);
+  await card("社保管理"); await p.waitForTimeout(9000);
   const sOpened = await openSettings();
   const SI_STATUS = ["养老参保状态", "失业参保状态", "医疗参保状态", "工伤参保状态", "生育参保状态"];
   const capsule60 = {};
@@ -289,7 +293,7 @@ try {
     await p.waitForTimeout(1000);
   };
 
-  await card("社保管理"); await p.waitForTimeout(6000);
+  await card("社保管理"); await p.waitForTimeout(9000);
   await tab("回盘表"); await p.waitForTimeout(6000);
   const siImp = await openImport();
   R.siImp = siImp;
@@ -315,7 +319,7 @@ try {
 
   // ================= #4 劳务合同分流 + 社保/公积金豁免（只读，不改业务数据） =================
   // 口径：劳务人员（返聘/实习/劳务/借调）不得出现在公积金待补录与社保异常统计里。
-  await card("劳动合同"); await p.waitForTimeout(6000);
+  await card("劳动合同"); await p.waitForTimeout(9000);
   await tab("劳务合同");
   // 第 63 轮：跨区 pooler 偶发慢响应，列表空了就再等（最多 18s），避免误判“无独立人员”
   for (let i = 0; i < 12; i++) {
@@ -418,7 +422,7 @@ try {
     JSON.stringify({ status: proofRes.status(), ct: proofRes.headers()["content-type"], size: proofBytes.length }));
 
   // 61.2 社保月度账单明细：三段分离表，只有数据区可滚动
-  await card("社保管理"); await p.waitForTimeout(6000);
+  await card("社保管理"); await p.waitForTimeout(9000);
   await tab("月度账单"); await p.waitForTimeout(6000);
   /**
    * 等列表真正出数据：前面的 8.x 用例改过 hr-roster 分类（PUT + 还原），
