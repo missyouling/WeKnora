@@ -183,11 +183,11 @@ test('无费用行时电量为 0，不产生 -Infinity', () => {
   assert.equal(rows[0].qty, 0, '空数组取 Max 会得到 -Infinity，必须提前返回 0')
 })
 
-test('qtyLabelOf：-1 给 —（该行不适用电量）', () => {
+test('qtyLabelOf：-1 给空串（该行不适用电量）', () => {
   const rows = buildOverviewRows(makeInputs({}))
   const pf = rows.find((r) => r.key === 'pf')!
   assert.equal(pf.qty, -1)
-  assert.equal(qtyLabelOf(pf, (v) => `${v}`), '—', '功率因数行没有电量，必须显示 —')
+  assert.equal(qtyLabelOf(pf, (v) => `${v}`), '', '功率因数行没有电量，必须留空（第 86 轮：空值不再用破折号）')
   assert.equal(qtyLabelOf(rows[0], (v) => `${v}`), '0')
 })
 

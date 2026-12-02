@@ -18,10 +18,13 @@
   Slots：title / field-<name>（按字段名覆盖单个控件）/ extra（表单尾部）/ footer-left
 -->
 <template>
-  <!-- 第 69 轮：业务抽屉最小 680px（保证一行两列），可拖到 1400px（三列自适应） -->
-  <SettingDrawer v-model:visible="innerVisible" :title="title" :width="drawerWidth" :storage-key="storageKey"
-    :min-width="minWidth" :max-width="maxWidth" destroy-on-close class="bsd-drawer"
-    @confirm="emit('save')" @cancel="close">
+  <!-- 第 86 轮：壳统一到 StandardDetailDrawer（form 模式）——
+       拖拽手柄 = PanelResizeHandle、底栏唯一 取消/保存、动效 240ms，全站一份。
+       业务只负责字段渲染，不得再自绘抽屉壳。 -->
+  <StandardDetailDrawer v-model:visible="innerVisible" :title="title" mode="form" :width="drawerWidth"
+    :storage-key="storageKey" :min-width="minWidth" :max-width="maxWidth"
+    :saving="saving" :dirty="dirty" :readonly="readonly"
+    class="bsd-drawer" @save="emit('save')" @cancel="close">
     <template #title>
       <slot name="title">
         <span class="detail-title-main">{{ title }}</span>
@@ -182,17 +185,12 @@
       </t-popconfirm>
       <t-button v-if="showReExtract && !readonly" variant="outline" size="small" @click="emit('re-extract')">重新提取</t-button>
     </template>
-    <template #footer-right>
-      <t-button variant="outline" size="small" @click="close">{{ readonly ? '关闭' : '取消' }}</t-button>
-      <t-button v-if="!readonly" theme="primary" size="small" :loading="saving" :disabled="dirty === false"
-        @click="emit('save')">保存</t-button>
-    </template>
-  </SettingDrawer>
+  </StandardDetailDrawer>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import SettingDrawer from '@/components/settings/SettingDrawer.vue'
+import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 import FleetAttachmentBag from './FleetAttachmentBag.vue'
 import DocumentPreview from '@/components/document-preview.vue'
 import ExtractQualityPanel from './ExtractQualityPanel.vue'
@@ -267,7 +265,7 @@ const props = withDefaults(defineProps<{
   dirty: undefined,
   saving: false,
   blockTitle: '记录信息',
-  width: '654px',
+  width: '760px',
   storageKey: 'weknora-business-detail-drawer-width',
   showDelete: false,
   showPreview: true,

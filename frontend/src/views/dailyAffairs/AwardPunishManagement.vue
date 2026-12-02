@@ -2,12 +2,7 @@
   <div class="notice-management-container biz-page">
     <!-- 顶部：标题（唯一性铁律：上传按钮只在工具栏右侧出现一次，
          标题栏不再放上传/设置/搜索，否则页面会出现 2 个「上传」按钮） -->
-    <div class="header">
-      <div class="header-title">
-        <h2>通知公告</h2>
-        <p class="header-subtitle">通知公告自动归档</p>
-      </div>
-    </div>
+    <StandardPageHeader title="通知公告" subtitle="通知公告自动归档" />
 
     <!-- 加载中 -->
     <div v-if="loading && !kbId" class="loading-area">
@@ -283,6 +278,7 @@
 </style>
 
 <script setup lang="ts">
+import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useTableHeaderFix } from './useTableHeaderFix'
 import { useRoute } from 'vue-router'

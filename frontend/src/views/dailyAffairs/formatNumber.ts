@@ -49,16 +49,16 @@ export function toNum(v: any): number {
   return Number.isFinite(n) ? n : 0
 }
 
-/** 金额：固定两位小数；非有限值显示 `—`。 */
+/** 金额：固定两位小数；非有限值显示空串。 */
 export function money2(v: any): string {
   const n = Number(v)
-  return Number.isFinite(n) ? round2(n).toFixed(2) : '—'
+  return Number.isFinite(n) ? round2(n).toFixed(2) : ''
 }
 
-/** 数量（电量 / 水量 / 气量）：整数不带小数位，否则两位；非有限值显示 `—`。 */
+/** 数量（电量 / 水量 / 气量）：整数不带小数位，否则两位；非有限值显示空串。 */
 export function num2(v: any): string {
   const n = Number(v)
-  if (!Number.isFinite(n)) return '—'
+  if (!Number.isFinite(n)) return ''
   const r = round2(n)
   return Number.isInteger(r) ? String(r) : r.toFixed(2)
 }
@@ -66,18 +66,18 @@ export function num2(v: any): string {
 /**
  * 单价 / 比率文本：最多 6 位小数、末尾 0 不显示（0.436 / 0.2424 / 0.05757）。
  *
- * 0 与非法值显示 `—`：单价为 0 在账单里表示「该项不计价」，不是「免费」。
+ * 0 与非法值显示空串：单价为 0 在账单里表示「该项不计价」，不是「免费」。
  */
 export function rateText(v: any): string {
   const n = Number(v)
-  if (!Number.isFinite(n) || n === 0) return '—'
+  if (!Number.isFinite(n) || n === 0) return ''
   return String(parseFloat(n.toFixed(6)))
 }
 
-/** 百分比：入参是小数（0.21235625 → `21.24%`）；0 与非法值显示 `—`。 */
+/** 百分比：入参是小数（0.21235625 → `21.24%`）；0 与非法值显示空串。 */
 export function pct(v: any): string {
   const n = Number(v)
-  return Number.isFinite(n) && n !== 0 ? `${(n * 100).toFixed(2)}%` : '—'
+  return Number.isFinite(n) && n !== 0 ? `${(n * 100).toFixed(2)}%` : ''
 }
 
 /**

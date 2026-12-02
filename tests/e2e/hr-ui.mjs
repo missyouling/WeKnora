@@ -190,8 +190,15 @@ try {
   // ================= 第 60 轮：字段设置胶囊隔离（DOM 实渲染行） =================
   const openSettings = async () => {
     await p.keyboard.press("Escape"); await p.waitForTimeout(500);
-    await p.getByRole("button", { name: "设置", exact: true }).first().click();
-    await p.waitForTimeout(2400);
+    // 第 86 轮：页面上有多个「设置」入口（含隐藏抽屉内的），真实点击 first() 会命中
+    // 不可见实例而超时；改为程序化点击最后一个可见按钮（与 d8x 脚本同口径）。
+    await p.evaluate(() => {
+      const btns = Array.from(document.querySelectorAll("button"))
+        .filter((x) => (x.innerText || "").trim() === "设置" && x.getBoundingClientRect().width > 10);
+      const b = btns[btns.length - 1];
+      if (b) b.click();
+    });
+    await p.waitForTimeout(2600);
     // 第 85 轮：主字段行收口到 StandardFieldConfigList（.sfcf-row），旧类保留兼容。
     return p.evaluate(() => !!document.querySelector(".sfcf-row, .field-config-row"));
   };

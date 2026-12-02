@@ -10,13 +10,15 @@
     挂到 `.t-drawer__content-wrapper`（absolute 面板本身）内部后，
     `left: 0` 永远等于抽屉左边框，与宽度/滚动/缩放全部无关。
   -->
+  <!--
+    [upstream-touch] 第 86 轮：抽屉拖拽手柄统一复用原项目 PanelResizeHandle
+    （与知识库文档详情抽屉同一组件、同一几何），删除二开自绘 handle。
+    样式/热区/键盘可达性全部由 PanelResizeHandle 维护，禁止再写第二份。
+  -->
   <teleport v-if="handleHost && drawerVisible && resizable && !maximized" :to="handleHost">
-    <div class="setting-drawer-resize-handle"
-      :class="{ 'setting-drawer-resize-handle--active': drawerResizing }"
-      role="separator" aria-orientation="vertical" @mousedown.prevent="onResizeStart"
-      data-setting-drawer-resize>
-      <span class="setting-drawer-resize-grip" aria-hidden="true" />
-    </div>
+    <PanelResizeHandle class="setting-drawer-panel-handle" edge="left" :label="'拖动调整宽度'"
+      :value="drawerWidthPx" :min="minWidth" :max="maxWidth"
+      @start="onResizeStart" @resize="onResizeDelta" @end="onResizeEnd" />
   </teleport>
   <t-drawer v-model:visible="drawerVisible" v-bind="drawerPassthroughAttrs" :size="effectiveWidth" :z-index="zIndex" placement="right"
     attach="body" destroy-on-close :footer="!hideFooter" :data-setting-drawer-id="drawerDomId"
@@ -100,6 +102,7 @@ export const SETTING_DRAWER_HEADER_ACTIONS_ID: InjectionKey<string> = Symbol('se
 <script setup lang="ts">
 import { ref, computed, nextTick, provide, useAttrs, useId, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
 
 interface Props {
   visible: boolean
@@ -288,47 +291,29 @@ const drawerClass = computed(() => [
   { 'setting-drawer--resizing': drawerResizing.value },
 ])
 
-let resizeStartX = 0
 let resizeStartWidth = 0
 
-function onResizeStart(e: MouseEvent) {
+/** PanelResizeHandle 的 start：记录面板**实测宽度**（CSS 可能改写 props 宽度）。 */
+function onResizeStart() {
   drawerResizing.value = true
-  resizeStartX = e.clientX
-  /**
-   * 起始宽度必须取**面板实测宽度**，不能取 drawerWidthPx：
-   * 面板可能被 CSS（min-width / max-width）或 TDesign 改写，
-   * 用 JS 值起步会让第一次 mousemove 直接跳 100+ px。
-   */
   const panel = handleHost.value || document.querySelector(`[data-setting-drawer-id="${drawerDomId}"] .t-drawer__content-wrapper`)
   const measured = panel ? Math.round(panel.getBoundingClientRect().width) : 0
   resizeStartWidth = measured > 0 ? clampWidth(measured) : drawerWidthPx.value
   if (measured > 0) userWidthPx.value = resizeStartWidth
-  document.addEventListener('mousemove', onResizeMove)
-  document.addEventListener('mouseup', onResizeEnd)
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
 }
 
-function onResizeMove(e: MouseEvent) {
-  const delta = resizeStartX - e.clientX
-  userWidthPx.value = clampWidth(resizeStartWidth + delta)
+/** delta = 指针相对起点的水平位移（向右为正）；手柄在左缘，向左拖变宽。 */
+function onResizeDelta(delta: number) {
+  userWidthPx.value = clampWidth(resizeStartWidth - delta)
 }
 
 function onResizeEnd() {
-  document.removeEventListener('mousemove', onResizeMove)
-  document.removeEventListener('mouseup', onResizeEnd)
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
   drawerResizing.value = false
   persistWidth(drawerWidthPx.value)
 }
 
 function cleanupResize() {
   if (hostTimer) { clearTimeout(hostTimer); hostTimer = null }
-  document.removeEventListener('mousemove', onResizeMove)
-  document.removeEventListener('mouseup', onResizeEnd)
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
   drawerResizing.value = false
 }
 
@@ -645,50 +630,10 @@ const handleCancel = () => {
   }
 }
 
-/* Visible resize handle — teleported to body, aligned with drawer left edge. */
-/**
- * 第 74 轮：拖拽锚点与 WeKnora 原项目**知识库文档详情抽屉**
- * （`components/doc-content.vue` 的 `.doc-drawer-resize-handle`）1:1 对齐。
- *
- * 唯一视觉标准源（逐值抄录，禁止再自创）：
- *   · 热区 12px 宽、`margin-left: -6px` —— 以抽屉左边缘为轴对称居中；
- *   · 手柄本体 2×48px、`border-radius: 1px`；
- *   · 常态 `background: var(--td-component-border)` + `opacity: .55`；
- *   · 悬停 / 拖拽 `opacity: 1` + `background: var(--td-brand-color)`；
- *   · 无通顶竖线、无双锚点、无外侧漂浮短条。
- * 热区仍挂在 `.t-drawer__content-wrapper` 内部（absolute），`left: -12px` 让 12px 热区
- * 完整落在抽屉左缘之外（右边缘与面板左边界重合），与原项目 teleport 版的几何
- * 逐像素一致（面板左缘偏移 -12、竖线中心 -6），且不受抽屉宽度推算影响。
- * 为此 content-wrapper 必须 overflow: visible（见下方非 scoped 块）。
- */
-.setting-drawer-resize-handle {
-  position: absolute;
-  left: -12px;
-  top: 0;
-  bottom: 0;
-  width: 12px;
-  cursor: col-resize;
+/* 拖拽手柄由 PanelResizeHandle 自带（热区 / 抓手 / 悬停态），这里只钉宿主位置：
+   挂在 `.t-drawer__content-wrapper`（absolute）内部，热区贴抽屉左缘。 */
+.setting-drawer-panel-handle {
   z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.setting-drawer-resize-grip {
-  flex-shrink: 0;
-  width: 2px;
-  height: 48px;
-  border-radius: 1px;
-  background: var(--td-component-border);
-  opacity: 0.55;
-  transition: opacity var(--app-motion-fast) ease, background var(--app-motion-fast) ease;
-  pointer-events: none;
-}
-
-.setting-drawer-resize-handle:hover .setting-drawer-resize-grip,
-.setting-drawer-resize-handle--active .setting-drawer-resize-grip {
-  opacity: 1;
-  background: var(--td-brand-color);
 }
 
 .t-drawer.setting-drawer--resizing .t-drawer__content {

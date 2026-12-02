@@ -43,20 +43,20 @@ test('第69轮：抽屉同行优先 + 长文案按需换行（不是一刀切置
   assert.match(src, /:min-width="minWidth" :max-width="maxWidth"/)
 })
 
-test('第69轮：拖拽热区挂到抽屉面板内、贴左边框（不再 fixed 推算）', () => {
+test('第69轮（第86轮升级）：拖拽热区挂在抽屉面板内，复用 PanelResizeHandle', () => {
   const src = readSrc('src/components/settings/SettingDrawer.vue')
   // teleport 目标是面板自身
   assert.match(src, /<teleport v-if="handleHost && drawerVisible && resizable && !maximized" :to="handleHost">/)
   assert.match(src, /const resolveHandleHost = \(\): HTMLElement \| null/)
   assert.match(src, /querySelector\(`\[data-setting-drawer-id="\$\{drawerDomId\}"\]`\)/)
-  // 绝对定位（面板是 absolute，天然是包含块）。
-  // 第 74 轮起几何与上游知识库文档详情抽屉 1:1：热区 12px、left:-12px（整块落在左缘外）。
-  assert.match(src, /\.setting-drawer-resize-handle \{[\s\S]{0,200}position: absolute;/)
-  assert.match(src, /position: absolute;\s*\r?\n\s*left: -12px;\s*\r?\n\s*top: 0;\s*\r?\n\s*bottom: 0;\s*\r?\n\s*width: 12px;/)
-  assert.match(src, /z-index: 20;/)
-  // 不再用固定的 right 推算，也不再凭 drawerWidthPx 起步
-  assert.ok(!/right: `\$\{drawerWidthPx\}px`/.test(src), '禁止再用推算的 right 值')
+  // 第 86 轮：手柄本体换成上游 PanelResizeHandle（唯一合法拖拽原语），
+  // 二开自绘的 .setting-drawer-resize-handle / -grip 已删除。
+  assert.match(src, /<PanelResizeHandle class="setting-drawer-panel-handle" edge="left"/)
+  assert.match(src, /@start="onResizeStart" @resize="onResizeDelta" @end="onResizeEnd"/)
+  assert.doesNotMatch(src, /setting-drawer-resize-handle/, '二开自绘手柄必须删除')
+  // 起始宽度仍取面板实测宽度（禁止用 JS 推算值起步）
   assert.match(src, /resizeStartWidth = measured > 0 \? clampWidth\(measured\) : drawerWidthPx\.value/)
+  assert.ok(!/right: `\$\{drawerWidthPx\}px`/.test(src), '禁止再用推算的 right 值')
 })
 
 test('第69轮：设置抽屉默认激活当前子视图胶囊（花名册在职/离职不再错位）', () => {

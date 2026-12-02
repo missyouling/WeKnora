@@ -20,7 +20,10 @@
          与「设置 · 能耗」100% 同款（t-tabs）。旧实现用 default-filled 单选按钮组，
          视觉上是一排绿块，与能耗中台割裂；用户明确要求统一到中台样式。
          证照名与「提取规则」都是同级 tab，「+ 新增证照」放在标签条右侧。 -->
-    <t-tabs v-if="flatCertTabs" v-model="certTab" data-cert-flat-tabs
+    <!-- 第 86 轮：活体 Demo / 只读演示可直接接管内容区（避免拉起分类请求）。
+         业务页面不得使用该插槽绕过 FleetCertPanel 的六同步链路。 -->
+    <slot v-if="$slots.content" name="content" />
+    <t-tabs v-else-if="flatCertTabs" v-model="certTab" data-cert-flat-tabs
       class="standard-settings-tabs flat-cert-underline"
       :lazy-load="true" @change="onCertTabChange">
       <t-tab-panel v-for="n in certNames" :key="n" :value="n" :label="n">

@@ -52,7 +52,7 @@ test('money2：固定两位；非法值显示 —', () => {
   assert.equal(money2(0), '0.00')
   // null 会被 Number() 折成 0（与收敛前的老实现一致），空值文案交给 cellNum
   assert.equal(money2(null), '0.00')
-  assert.equal(money2('abc'), '—')
+  assert.equal(money2('abc'), '')
   assert.equal(money2('1234.5'), '1234.50')
 })
 
@@ -61,7 +61,7 @@ test('num2：整数不带小数位，否则两位；非法值显示 —', () => 
   assert.equal(num2(5024.28), '5024.28')
   assert.equal(num2('42462.3'), '42462.30')
   assert.equal(num2(null), '0')
-  assert.equal(num2('abc'), '—')
+  assert.equal(num2('abc'), '')
 })
 
 test('rateText：最多 6 位、末尾 0 不显示；0 与非法值显示 —', () => {
@@ -70,8 +70,8 @@ test('rateText：最多 6 位、末尾 0 不显示；0 与非法值显示 —', 
   assert.equal(rateText(0.05757), '0.05757')
   assert.equal(rateText(0.035557), '0.035557')
   // 0 表示「该项不计价」，不是「免费」
-  assert.equal(rateText(0), '—')
-  assert.equal(rateText(null), '—')
+  assert.equal(rateText(0), '')
+  assert.equal(rateText(null), '')
   // 关键：单价绝不能被金额格式化成 0.44
   assert.notEqual(rateText(0.436), '0.44')
 })
@@ -79,8 +79,8 @@ test('rateText：最多 6 位、末尾 0 不显示；0 与非法值显示 —', 
 test('pct：入参是小数，输出两位百分比；0 显示 —', () => {
   assert.equal(pct(0.21235625), '21.24%')
   assert.equal(pct(0.197258), '19.73%')
-  assert.equal(pct(0), '—')
-  assert.equal(pct(null), '—')
+  assert.equal(pct(0), '')
+  assert.equal(pct(null), '')
 })
 
 test('cellNum：空值不占位（不是 —，也不是 0）', () => {

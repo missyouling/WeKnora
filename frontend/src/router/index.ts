@@ -288,6 +288,13 @@ const router = createRouter({
           name: "hrManagement",
           component: () => import("../views/dailyAffairs/HrManagement.vue"),
           meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
+          // 第 86 轮：中台标准活体样板（不进侧边导航，仅 URL 直达；纯静态零请求）。
+          path: "daily-affairs/_standard-demo",
+          name: "standardMidplatformDemo",
+          component: () => import("../views/dailyAffairs/StandardMidplatformDemo.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
         }
       ],
     },

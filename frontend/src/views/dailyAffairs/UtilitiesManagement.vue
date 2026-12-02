@@ -734,6 +734,7 @@ import {
   residentBaseElecOf,
   syncResidentFeeQty,
 } from './utilityBillDetail'
+import { withSpacerColumn } from './columnWidth'
 import {
   FALLBACK_COLUMNS,
   colWidthPx,
@@ -816,7 +817,8 @@ const tableColumns = computed(() => {
   }
   cols.push({ colKey: 'extractStatus', title: '状态', width: 110 })
   cols.push({ colKey: 'tags', title: '标签', width: 140 })
-  return cols
+  // 第 86 轮：末列富余统一交给隐形弹性列（禁止数据列虚胖）。
+  return withSpacerColumn(cols)
 })
 // 金额列渲染器：实现与口径都在 utilityBillColumns.makeAmountCell，
 // 这里只把本页的 fmtAmount 注入进去（避免模块反向依赖 formatNumber）。

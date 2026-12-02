@@ -48,8 +48,9 @@ test('单栏抽屉：items 类型字段不渲染占位行（明细由表格承�
 })
 
 test('单栏抽屉：底部动作绑定脏检查与 loading', () => {
-  assert.match(src, /:loading="saving"/)
-  assert.match(src, /:disabled="dirty === false"/)
+  assert.match(src, /:saving="saving"/)
+  // 第 86 轮：底栏禁用/loading 由 StandardDetailDrawer 统一处理，BSD 只传 dirty。
+  assert.match(src, /:dirty="dirty"/)
   assert.match(src, /@confirm="emit\('delete'\)"/)
   assert.match(src, /emit\('re-extract'\)/)
 })

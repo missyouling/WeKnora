@@ -1,11 +1,10 @@
 <template>
   <div class="dh-wrap">
-    <div v-if="visible" class="dh-resize-handle" :style="{ right: `${drawerWidth}px` }" role="separator"
-      :aria-label="'调整宽度'" :title="'拖动调整宽度'" @mousedown="onResizeStart">
-      <div class="dh-resize-line" />
-    </div>
-    <t-drawer v-if="visible" :visible="true" header="已上传文件" :size="`${drawerWidth}px`" :footer="false"
-      :close-btn="true" class="fleet-history-drawer" @close="onClose" @update:visible="(v: boolean) => (v || onClose())">
+    <!-- 第 86 轮：壳统一到 StandardDetailDrawer —— 拖拽手柄改用上游 PanelResizeHandle，
+         删除自绘拖拽条（它与知识库抽屉手感/几何不一致）。 -->
+    <StandardDetailDrawer v-model:visible="innerVisible" title="已上传文件" mode="form"
+      width="860px" :min-width="680" hide-footer storage-key="weknora-fleet-history-drawer-width"
+      class="fleet-history-drawer" @cancel="onClose">
       <div class="dh-body">
         <!-- 上传历史列表（解析 / 提取状态，支持删除历史条目） -->
         <div class="dh-list-region">
@@ -105,7 +104,7 @@
           </div>
         </div>
       </div>
-    </t-drawer>
+    </StandardDetailDrawer>
 
     <!-- 双击文件名 → 全屏源文件预览（历史记录里直接大图核对原件） -->
     <t-dialog v-model:visible="previewVisible" :header="previewTitle" :footer="false" width="92vw"
@@ -128,6 +127,7 @@ import { extractFleetDocument, extractBusinessDocument } from '@/api/fleet'
 import { isExtractInProgress } from '@/composables/extractConflict'
 import { getScope } from '../../registry'
 import DocumentPreview from '@/components/document-preview.vue'
+import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 import { formatExtractErrorMessage } from './extractErrorMessage'
 import {
   getUploadHistoryFiles, refreshUploadHistory, registerUploadHistoryDrawer,
@@ -607,48 +607,11 @@ const onRowMenu = (row: any, value: string) => {
   else if (value === 'download') downloadSource(row)
   else if (value === 'delete') delPopRow.value = row
 }
-// ---- 抽屉宽度拖动（复用合同管理历史抽屉方案） ----
-const DRAWER_MIN_WIDTH = 720
-const DRAWER_MAX_WIDTH = 1200
-const DRAWER_WIDTH_KEY = 'weknora-fleet-history-drawer-width'
-const drawerWidth = ref(860)
-let resizeStartX = 0
-let resizeStartWidth = 0
-
-function drawerMaxWidth() { return Math.min(DRAWER_MAX_WIDTH, Math.max(DRAWER_MIN_WIDTH, Math.floor(window.innerWidth * 0.95))) }
-function clampDrawerWidth(w: number) { return Math.max(DRAWER_MIN_WIDTH, Math.min(drawerMaxWidth(), w)) }
-function loadDrawerWidth() {
-  try {
-    const raw = localStorage.getItem(DRAWER_WIDTH_KEY)
-    const parsed = raw ? parseInt(raw, 10) : NaN
-    if (!Number.isNaN(parsed)) drawerWidth.value = clampDrawerWidth(parsed)
-  } catch { /* ignore */ }
-}
-function onResizeStart(e: MouseEvent) {
-  resizeStartX = e.clientX
-  resizeStartWidth = drawerWidth.value
-  document.addEventListener('mousemove', onResizeMove)
-  document.addEventListener('mouseup', onResizeEnd)
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
-}
-function onResizeMove(e: MouseEvent) {
-  const delta = resizeStartX - e.clientX
-  drawerWidth.value = clampDrawerWidth(resizeStartWidth + delta)
-}
-function onResizeEnd() {
-  document.removeEventListener('mousemove', onResizeMove)
-  document.removeEventListener('mouseup', onResizeEnd)
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
-  try { localStorage.setItem(DRAWER_WIDTH_KEY, String(drawerWidth.value)) } catch { /* ignore */ }
-}
-loadDrawerWidth()
-onBeforeUnmount(() => {
-  document.removeEventListener('mousemove', onResizeMove)
-  document.removeEventListener('mouseup', onResizeEnd)
+// 抽屉宽度 / 拖拽手柄全部交给 StandardDetailDrawer（PanelResizeHandle + localStorage）。
+const innerVisible = computed({
+  get: () => props.visible,
+  set: (v: boolean) => emit('update:visible', v),
 })
-
 const onClose = () => emit('update:visible', false)
 
 // 第 42 轮：抽屉不再自建轮询。注册到共享数据源后，统一 2.5s 轮询会持续
@@ -667,26 +630,6 @@ onBeforeUnmount(() => { unregisterDrawer?.(); unregisterDrawer = null })
 
 <style scoped>
 .dh-wrap { position: relative; }
-.dh-resize-handle {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  width: 8px;
-  z-index: 2001;
-  cursor: col-resize;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.dh-resize-line {
-  width: 2px;
-  height: 40px;
-  border-radius: 1px;
-  background: var(--td-brand-color);
-  opacity: 0;
-  transition: opacity 0.15s ease, height 0.15s ease;
-}
-.dh-resize-handle:hover .dh-resize-line { opacity: 1; height: 80px; }
 
 .dh-body {
   display: flex;

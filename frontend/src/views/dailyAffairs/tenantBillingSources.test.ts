@@ -132,8 +132,11 @@ test('费用清单字段定义：引用模式禁止自由新建，改用带来�
 test('费用清单抽屉已下线（BSD 仍支持只读模式供其它模块用）', () => {
   assert.match(bsd, /readonly\?: boolean/, 'BSD 必须支持 readonly')
   assert.match(bsd, /v-if="readonly" class="bsd-readonly-value"/, '只读模式必须渲染纯文本')
-  assert.match(bsd, /v-if="!readonly" theme="primary"/, '只读模式不得出现保存按钮')
-  assert.match(bsd, /\{\{ readonly \? '关闭' : '取消' \}\}/, '只读底栏主按钮应是「关闭」')
+  // 第 86 轮：底栏统一由 StandardDetailDrawer 渲染（BSD 只传 readonly）。
+  assert.match(bsd, /:readonly="readonly"/, 'BSD 必须把只读态传给抽屉基座')
+  const sdd = readFileSync(new URL('../../components/business/StandardDetailDrawer.vue', import.meta.url), 'utf8')
+  assert.match(sdd, /v-if="!readonly"[\s\S]{0,160}保存/, '只读模式不得出现保存按钮')
+  assert.match(sdd, /readonly \? '关闭' : '取消'/, '只读底栏主按钮应是「关闭」')
   // 第 18 轮：费用清单不再挂载抽屉（点行不开弹窗），只保留打印两个入口。
   assert.ok(!/BusinessSplitDetailDrawer/.test(tenant), '费用清单不得再挂载详情抽屉')
   assert.ok(!/:show-preview="false" readonly/.test(tenant), '不得再传只读抽屉参数')

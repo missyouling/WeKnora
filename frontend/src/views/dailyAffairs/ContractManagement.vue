@@ -1,12 +1,7 @@
 <template>
   <div class="contract-management-container biz-page">
     <!-- 顶部：标题 + 上传按钮（唯一上传入口） -->
-    <div class="header">
-      <div class="header-title">
-        <h2>合同管理</h2>
-        <p class="header-subtitle">合同档案自动归档</p>
-      </div>
-    </div>
+    <StandardPageHeader title="合同管理" subtitle="合同档案自动归档" />
 
     <!-- 加载中 -->
     <div v-if="loading && !kbId" class="loading-area">
@@ -312,6 +307,7 @@ import {
   onMounted,
   onBeforeUnmount,
 } from 'vue'
+import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import { useTableHeaderFix } from './useTableHeaderFix'
 import { listFleetCategories } from '@/api/fleet'
 import DashboardKpiGroup from '@/components/business/DashboardKpiGroup.vue'

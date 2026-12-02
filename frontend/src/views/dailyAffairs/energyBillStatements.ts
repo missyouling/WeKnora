@@ -534,7 +534,7 @@ function feeGroupOf(cat: string) {
 /** 细项名去大类前缀：账单里有些 name 自带「（1）市场化购电费.偏差电费」。 */
 function cleanFeeName(cat: string, rawName: string): string {
   let s = String(rawName || '').trim()
-  if (!s) return '—'
+  if (!s) return ''
   // 去掉全角/半角竖线拼接符后面重复的大类前缀
   s = s.replace(/^.*[|｜]\s*/, '')
   s = s.replace(/^[（(]\d+[）)]\s*/, '')

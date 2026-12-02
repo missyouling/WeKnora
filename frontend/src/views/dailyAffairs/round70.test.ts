@@ -153,17 +153,18 @@ test('第70轮：三段表最后一列不画右边框（消除贯穿细线）', 
   assert.match(src, /\.detail-table-foot \{\s*\r?\n\s*background: var\(--td-bg-color-container-hover\);/)
 })
 
-test('第70轮：抽屉拖拽手柄为居中短竖条（对齐原项目，无通顶线）', () => {
+test('第70轮（第86轮升级）：抽屉拖拽手柄统一由 PanelResizeHandle 提供', () => {
   const src = readSrc('src/components/settings/SettingDrawer.vue')
-  assert.match(src, /class="setting-drawer-resize-grip"/)
-  // 第 74 轮：手柄规格改为上游知识库文档详情抽屉的 2×48 / radius 1px
-  assert.match(src, /\.setting-drawer-resize-grip \{[\s\S]{0,200}width: 2px;[\s\S]{0,120}height: 48px;[\s\S]{0,120}border-radius: 1px;/)
-  // 第 74 轮：不再用 --grip-offset 把短条推到面板外，改为热区整体 left:-12px
-  assert.match(src, /left: -12px;/)
-  assert.match(src, /width: 12px;/)
-  // 悬停/拖拽点亮品牌绿（tokens，不写死色值）
-  assert.match(src, /background: var\(--td-brand-color\);/)
-  // 不再有通高线
+  // 第 86 轮：全部抽屉共用一个上游手柄组件，规格（6×56 / 圆角 3px / 悬停显形）
+  // 由 PanelResizeHandle 自身维护，SettingDrawer 不再复写任何手柄尺寸。
+  assert.match(src, /<PanelResizeHandle /)
+  const handle = readSrc('src/components/PanelResizeHandle.vue')
+  assert.match(handle, /class="panel-resize-handle__grip"/)
+  assert.match(handle, /width: 6px;/)
+  assert.match(handle, /height: 56px;/)
+  assert.match(handle, /border-radius: 3px;/)
+  // 不允许再出现二开自绘的通顶竖线 / 短条
+  assert.ok(!/setting-drawer-resize-grip/.test(src), '不得保留自绘抓手')
   assert.ok(!/height: 100%;\s*\r?\n\s*background: var\(--td-component-stroke\)/.test(src), '不得保留通顶竖线')
 })
 

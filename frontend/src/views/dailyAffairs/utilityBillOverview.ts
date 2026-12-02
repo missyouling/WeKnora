@@ -274,7 +274,7 @@ export function overviewTotalOf(rows: OverviewRow[]): number {
 /** 电量列展示：`-1` 与缺失都给 `—`，其余按数值展示。 */
 export function qtyLabelOf(row: OverviewRow, fmtKwh: (v: any) => string): string {
   const q = row.qty
-  if (q === -1 || q === null || q === undefined) return '—'
+  if (q === -1 || q === null || q === undefined) return ''
   return fmtKwh(q)
 }
 
