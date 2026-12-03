@@ -75,9 +75,10 @@ test('Demo：表格骨架与人事页同构（doc-list-scroll > doc-list-view > 
 })
 
 test('Demo：子标签栏不得出现「N 条记录」杂项文案', () => {
-  // 只看模板段：注释里允许出现「条记录」字样（用于记录本次整改原因）
-  const template = DEMO.slice(0, DEMO.indexOf('<script'))
-  assert.doesNotMatch(template, /条记录/, '子标签右侧不得有额外计数文案')
+  // 只看子标签区域：删除确认等其它位置的「N 条」措辞不属于本条约束
+  const start = DEMO.indexOf('data-demo-subview-bar')
+  const segment = DEMO.slice(start - 200, start + 400)
+  assert.doesNotMatch(segment, /条记录/, '子标签右侧不得有额外计数文案')
   assert.doesNotMatch(DEMO, /demo-count/, '计数样式类必须一并删除')
 })
 

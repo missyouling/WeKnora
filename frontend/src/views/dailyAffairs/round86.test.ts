@@ -86,11 +86,13 @@ test('活体 Demo：隐藏路由 + 零后端请求 + 全组件串联', () => {
   assert.match(read('../../router/index.ts'), /daily-affairs\/_standard-demo/, '必须挂隐藏路由')
   assert.match(read('../../router/index.ts'), /standardMidplatformDemo/)
   for (const c of ['StandardPageHeader', 'DashboardKpiGroup', 'BusinessFilterBar',
-    'StandardSettingDrawer', 'StandardFieldConfigList', 'StandardDetailDrawer']) {
+    'StandardSettingDrawer', 'DemoFieldConfigList', 'DemoRecordDrawer']) {
     assert.ok(DEMO.includes(`<${c}`), `Demo 未演示 ${c}`)
   }
   assert.doesNotMatch(DEMO, /from '@\/api\//, 'Demo 必须零后端请求')
-  assert.match(DEMO, /mode="split"/, '必须演示分栏模式')
+  // 第 89 轮：分栏模式在 Demo 内被废弃（源文件预览改为表单下方折叠），
+  // 断言方向随之反转 —— 防止后续把双栏又搬回沙盒。
+  assert.doesNotMatch(DEMO, /mode="split"/, 'Demo 内不得再出现分栏抽屉')
   assert.match(DEMO, /extractMode/, '必须演示提取规则列形态')
   assert.match(DEMO, /withSpacerColumn\(cols\)/, '表格必须使用隐形尾列')
 })

@@ -99,8 +99,9 @@ test('Demo 数据：表单 15 条 / 单据 8 条，8 种类型全覆盖', () => 
   const docRows = (DEMO.match(/id: 'd\d+'/g) || []).length
   assert.equal(formRows, 15, `表单台账应为 15 条（实际 ${formRows}）`)
   assert.equal(docRows, 8, `单据档案应为 8 条（实际 ${docRows}）`)
-  for (const t of ['text', 'amount', 'date', 'datetime', 'month', 'attachment', 'textarea']) {
-    assert.ok(DEMO.includes(`dataType: '${t}'`), `字段模型缺少 ${t}`)
+  // 第 89 轮：字段用 mkField(name, dataType) 声明，类型清单以 dataTypeOptions 为准
+  for (const t of ['text', 'amount', 'date', 'datetime', 'month', 'status', 'attachment', 'textarea']) {
+    assert.ok(DEMO.includes(`value: '${t}'`), `数据类型下拉缺少 ${t}`)
   }
 })
 
@@ -112,14 +113,17 @@ test('Demo 合计：单行 colspan 跨首两列 + 金额精确合计', () => {
 })
 
 test('Demo 六同步：保存字段配置后立即重置可见列', () => {
-  assert.match(DEMO, /function applyFieldConfig\(\)/)
-  assert.match(DEMO, /visibleKeys\.value = fields\.value\.filter\(\(f\) => f\.enabled && f\.isDefault\)\.map\(\(f\) => f\.name\)/)
-  assert.match(DEMO, /@saved="applyFieldConfig"/)
-  assert.match(DEMO, /<StandardFieldConfigList/)
-  assert.match(DEMO, /:show-extract-rule="extractMode"/)
+  // 第 89 轮：一卡一设 —— 字段配置按下标存进 fieldsByCard，保存时同步该卡片的可见列
+  assert.match(DEMO, /function onSettingsSaved\(\)/)
+  assert.match(DEMO, /visibleByCard\.value\[activeCard\.value\] = next\.filter\(\(f\) => f\.enabled && f\.isDefault\)/)
+  assert.match(DEMO, /@saved="onSettingsSaved"/)
+  assert.match(DEMO, /<DemoFieldConfigList/)
+  assert.match(DEMO, /:show-rules="extractMode"/)
 })
 
-test('Demo：零后端请求 + 状态色复用 hrStatusStyle', () => {
+test('Demo：零后端请求 + 状态色语义唯一出口', () => {
   assert.doesNotMatch(DEMO, /from '@\/api\//)
-  assert.match(DEMO, /statusTagThemeOf\('状态', row\.status\)/)
+  // 第 89 轮：状态改为「语义彩色文字」，色阶映射唯一出口是 statusToneOf
+  assert.match(DEMO, /function statusToneOf\(/)
+  assert.match(DEMO, /:class="`is-\$\{statusToneOf\(/)
 })

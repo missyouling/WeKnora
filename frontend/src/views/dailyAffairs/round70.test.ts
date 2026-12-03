@@ -160,9 +160,14 @@ test('第70轮（第86轮升级）：抽屉拖拽手柄统一由 PanelResizeHand
   assert.match(src, /<PanelResizeHandle /)
   const handle = readSrc('src/components/PanelResizeHandle.vue')
   assert.match(handle, /class="panel-resize-handle__grip"/)
-  assert.match(handle, /width: 6px;/)
-  assert.match(handle, /height: 56px;/)
-  assert.match(handle, /border-radius: 3px;/)
+  assert.match(handle, /width: 2px;/);
+  assert.match(handle, /height: 48px;/);
+  assert.match(handle, /border-radius: 1px;/);
+  assert.match(handle, /opacity: 0\.55;/, '默认半透明，悬停才实心');
+  assert.match(handle, /background: var\(--td-brand-color\);/, '悬停/拖拽呈现品牌绿');
+  // 旧「6×56 灰色胶囊 + 外移 ±12px」必须彻底删除
+  assert.doesNotMatch(handle, /width: 6px;/);
+  assert.doesNotMatch(handle, /--grip-offset/);
   // 不允许再出现二开自绘的通顶竖线 / 短条
   assert.ok(!/setting-drawer-resize-grip/.test(src), '不得保留自绘抓手')
   assert.ok(!/height: 100%;\s*\r?\n\s*background: var\(--td-component-stroke\)/.test(src), '不得保留通顶竖线')

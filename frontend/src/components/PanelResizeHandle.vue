@@ -61,11 +61,18 @@ onBeforeUnmount(() => finish())
 </script>
 
 <style scoped lang="less">
+/* 第 89 轮：视觉规格对齐 WeKnora 原生知识库文档详情抽屉（doc-content.vue 的
+   `.doc-drawer-resize-handle` / `.doc-drawer-resize-line`）：
+     · 热区 12px 宽，**跨骑在抽屉边缘**（half in / half out），不做任何外移；
+     · 抓手是一条 2px × 48px、圆角 1px 的细竖线，默认 --td-component-border @55%，
+       悬停 / 聚焦 / 拖拽时变实为品牌色 —— 原生抽屉就是这个观感；
+     · 旧实现是 6px × 56px 的灰色胶囊、整体平移 ±12px 浮在抽屉外侧，
+       在业务抽屉上被看成一条「粗灰污染条」，已删除。 */
 .panel-resize-handle {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 8px;
+  width: 12px;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -74,42 +81,40 @@ onBeforeUnmount(() => finish())
   touch-action: none;
   outline: none;
 
-  &--left { left: 0; --grip-offset: -12px; }
-  &--right { right: 0; --grip-offset: 12px; }
+  // 跨骑边缘：热区中心 = 抽屉边框
+  &--left { left: -6px; }
+  &--right { right: -6px; }
 
-  // Bridge the gap around the floating grip without covering the neighboring
-  // scrollbar along the entire edge.
+  // 竖向加长热区（细线本身只有 48px 高，鼠标沿边缘上下也能抓住）
   &::before {
     content: '';
     position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 52px;
-    height: 80px;
-    transform: translate(-50%, -50%);
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
   }
 
   &__grip {
     flex-shrink: 0;
-    width: 6px;
-    height: 56px;
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--td-text-color-secondary) 28%, transparent);
-    opacity: 0;
-    transform: translateX(var(--grip-offset)) scale(0.94);
-    transition: opacity var(--app-motion-fast) ease, transform var(--app-motion-fast) ease, background-color var(--app-motion-fast) ease;
+    width: 2px;
+    height: 48px;
+    border-radius: 1px;
+    background: var(--td-component-border);
+    opacity: 0.55;
+    transition: opacity var(--app-motion-fast) ease, background-color var(--app-motion-fast) ease;
     pointer-events: none;
   }
 
   &:hover &__grip,
-  &:focus-visible &__grip,
-  &.is-dragging &__grip {
+  &:focus-visible &__grip {
     opacity: 1;
-    transform: translateX(var(--grip-offset)) scale(1);
+    background: var(--td-brand-color);
   }
 
   &.is-dragging &__grip {
-    background: color-mix(in srgb, var(--td-text-color-secondary) 42%, transparent);
+    opacity: 1;
+    background: var(--td-brand-color);
   }
 }
 </style>
