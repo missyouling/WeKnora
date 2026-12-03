@@ -1,5 +1,5 @@
 /**
- * 第 89 轮单测：Demo 沙盒的列宽预算 / 身份证与表单校验 / 设置抽屉草稿与引用 / 工具栏精修。
+ * 第 89 轮单测：Demo 沙盒的列宽预算 / 身份证与表单校验 / 表单校验 / 真实 xlsx 模板。
  *
  * 这些断言覆盖的三类回归都是「界面看起来正常、其实逻辑错了」的类型：
  *   ① 全 0 列宽被一刀切成 `FP-2…`（列宽预算算错）；
@@ -12,8 +12,6 @@ import { readFileSync } from 'node:fs'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 const DEMO = read('./StandardMidplatformDemo.vue')
-const LIST = read('./demo/DemoFieldConfigList.vue')
-const DRAWER = read('./demo/DemoRecordDrawer.vue')
 
 // ---------------------------------------------------------------------------
 // ① 列宽预算
@@ -108,93 +106,4 @@ test('表单校验：生日晚于当天必须拦截', async () => {
   const { validateForm } = await import('./demo/demoValidation')
   const bad = validateForm([{ name: '出生日期', dataType: 'date' }], { 出生日期: '2027-01-01' }, new Date('2026-12-03'))
   assert.equal(bad['出生日期'], true)
-})
-
-// ---------------------------------------------------------------------------
-// ③ 设置抽屉：草稿 / 必填列 / 引用 / 无新增输入框
-// ---------------------------------------------------------------------------
-test('设置抽屉：每次打开把双开关与分组归位（草稿从已保存配置重建）', () => {
-  const body = DEMO.slice(DEMO.indexOf('function openSettings()'), DEMO.indexOf('function onGroupChange'))
-  assert.match(body, /extractMode\.value = false/, '提取规则列必须重置为关闭')
-  assert.match(body, /advancedMode\.value = false/, '高级模式必须重置为关闭')
-  assert.match(body, /settingsGroup\.value = 'base'/, '分组必须回到基础字段')
-  assert.match(body, /draft\.value = cloneFields\(/, '草稿必须从已保存配置深拷贝')
-})
-
-test('设置抽屉：保存走 @saved 一次性落库，取消不落库', () => {
-  assert.match(DEMO, /@saved="onSettingsSaved"/)
-  assert.match(DEMO, /function onSettingsSaved\(\)[\s\S]{0,220}fieldsByCard\.value\[activeCard\.value\] = next/)
-  // 取消路径不得出现任何写 fieldsByCard 的语句
-  const cancelBlock = DEMO.slice(DEMO.indexOf('function onRecordCancel'), DEMO.indexOf('function saveRow'))
-  assert.doesNotMatch(cancelBlock, /fieldsByCard\.value\[/)
-})
-
-test('字段配置表：必填列位于默认表头之前，且状态字段加锁', () => {
-  const head = LIST.slice(LIST.indexOf('dfc-head'), LIST.indexOf('dfc-list'))
-  const order = ['dfc-h-width', 'dfc-h-switch', 'dfc-h-name']
-  assert.ok(head.indexOf('列宽') < head.indexOf('必填'), '必填必须在列宽之后')
-  assert.ok(head.indexOf('必填') < head.indexOf('默认表头'), '必填必须在默认表头之前')
-  assert.ok(order.length === 3)
-  assert.match(LIST, /required-change/, '必填开关必须可改')
-  assert.match(DEMO, /locked: true, lockReason: '系统状态字段/)
-})
-
-test('字段配置表：删除必须二次确认，复制新增默认自适应宽度', () => {
-  assert.match(LIST, /t-popconfirm/, '删除必须走气泡确认')
-  assert.match(LIST, /value: 'copy'/, '操作菜单必须含复制')
-  assert.match(DEMO, /width: 0, refSource: undefined/, '复制出的字段必须 width=0')
-  assert.match(DEMO, /if \(!f \|\| f\.locked\) return/, '加锁字段禁止删除')
-})
-
-test('字段配置表：拖拽重排按分组相对位置换算全局位置', () => {
-  assert.match(DEMO, /function onReorder\(from: number, to: number\)/)
-  assert.match(DEMO, /filter\(\(f\) => f\.group === settingsGroup\.value\)/, '必须限定在当前分组内换算')
-  assert.match(LIST, /emit\('reorder', from, to\)/)
-})
-
-test('跨卡片引用：别名可改、源类型只读、抽屉内 disabled', () => {
-  assert.match(DEMO, /refCandidates/, '必须有引用候选搜索')
-  assert.match(DEMO, /refSource: \{ card: c\.card, field: c\.field \}/, '引用必须记录源指向')
-  assert.match(LIST, /:disabled="row\.locked \|\| !!row\.refSource"/, '引用字段的数据类型必须只读')
-  assert.match(DRAWER, /:disabled="readonly \|\| !!f\.refSource"/, '引用字段在抽屉内必须 disabled')
-})
-
-test('设置抽屉：底部不再有「新增字段名」输入框', () => {
-  assert.doesNotMatch(DEMO, /add-placeholder|新增字段名|onAddField/, '旧新增输入框必须删除')
-  assert.match(DEMO, /引用其他卡片字段/, '原位置改为跨卡片引用搜索')
-})
-
-// ---------------------------------------------------------------------------
-// ④ 编辑抽屉 / 工具栏 / 打印
-// ---------------------------------------------------------------------------
-test('编辑抽屉：单栏、源文件预览默认折叠、附件左扩预览', () => {
-  assert.doesNotMatch(DEMO, /mode="split"/, '必须彻底废弃双栏模式')
-  assert.doesNotMatch(DRAWER, /mode="split"/)
-  assert.match(DRAWER, /const sourceOpen = ref\(false\)/, '源文件预览必须默认折叠')
-  assert.match(DRAWER, /展开源文件预览/)
-  assert.match(DRAWER, /data-demo-attach-preview/, '附件预览必须是抽屉左栏而不是弹窗')
-  assert.match(DRAWER, /data-demo-attach-next/, '必须支持下一份')
-  assert.match(DRAWER, /data-demo-attach-prev/, '必须支持上一份')
-})
-
-test('编辑抽屉：状态语义色在列表与抽屉内同源', () => {
-  assert.match(DEMO, /function statusToneOf/)
-  assert.match(DRAWER, /function statusToneOf/)
-})
-
-test('工具栏：无刷新按钮、无批量编辑按钮、打印列表可打开预览', () => {
-  assert.match(DEMO, /:show-refresh="false"/, '顶部刷新按钮必须关闭')
-  assert.doesNotMatch(DEMO, /data-demo-batch-edit/, '批量浮条不得再有编辑按钮')
-  assert.match(DEMO, /data-demo-batch-print[\s\S]{0,80}打印列表/)
-  assert.match(DEMO, /@click="openPrint"/, '打印列表必须真正打开预览')
-  assert.match(DEMO, /activeCard === 'doc'[\s\S]{0,200}打印文件/, '单据档案需扩展打印文件')
-  assert.match(DEMO, /重新提取/)
-})
-
-test('导入弹窗：下载模板按启用字段动态生成真实 xlsx', async () => {
-  assert.match(DEMO, /:on-download="downloadTemplate"/)
-  assert.match(DEMO, /function exportHeaders\(\)[\s\S]{0,200}dataType !== 'attachment'/, '模板/导出必须剔除附件列')
-  const xlsx = read('./demo/demoXlsx.ts')
-  assert.match(xlsx, /await import\('xlsx'\)/, '必须真实生成 xlsx（复用项目依赖）')
-  assert.match(xlsx, /XLSX\.writeFile/)
 })

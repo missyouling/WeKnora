@@ -2904,7 +2904,12 @@ watch(activeGroup, () => { editingId.value = ''; addVisible.value = false })
 
   /* 第 85 轮：字段列表本体由 StandardFieldConfigList 渲染，这里的网格规则只剩
      「行下方展开区」（明细子项 / 细项）复用 —— 容器在中台组件内部，必须 :deep 穿透。 */
-  :deep(.field-config-list) {
+  /* 第 90 轮：限定为「真的有子项」的展开区。
+     中台组件会给每一行都渲染一个空的 `.sfcf-extras.field-config-list` 占位，
+     旧规则无差别命中它 → 每行下方多出 8px 内距 + 1px 下边框，
+     视觉上就是「字段卡片之间多余横线、行距被撑大」。
+     `:has(> *)` 让空占位完全不进这条规则；有子项时表现不变。 */
+  :deep(.field-config-list:has(> *)) {
     /* 第 64 轮：容器绝不出现横向滚动条。
        旧实现 min-width:510px + overflow-x:auto，在 820px 以下抽屉里必然出横滚轨道。 */
     min-width: 0;

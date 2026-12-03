@@ -117,8 +117,8 @@ test('Demo 六同步：保存字段配置后立即重置可见列', () => {
   assert.match(DEMO, /function onSettingsSaved\(\)/)
   assert.match(DEMO, /visibleByCard\.value\[activeCard\.value\] = next\.filter\(\(f\) => f\.enabled && f\.isDefault\)/)
   assert.match(DEMO, /@saved="onSettingsSaved"/)
-  assert.match(DEMO, /<DemoFieldConfigList/)
-  assert.match(DEMO, /:show-rules="extractMode"/)
+  assert.match(DEMO, /<StandardFieldConfigList/)
+  assert.match(DEMO, /:show-extract-rule="extractMode"/)
 })
 
 test('Demo：零后端请求 + 状态色语义唯一出口', () => {

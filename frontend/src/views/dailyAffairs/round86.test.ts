@@ -86,7 +86,7 @@ test('活体 Demo：隐藏路由 + 零后端请求 + 全组件串联', () => {
   assert.match(read('../../router/index.ts'), /daily-affairs\/_standard-demo/, '必须挂隐藏路由')
   assert.match(read('../../router/index.ts'), /standardMidplatformDemo/)
   for (const c of ['StandardPageHeader', 'DashboardKpiGroup', 'BusinessFilterBar',
-    'StandardSettingDrawer', 'DemoFieldConfigList', 'DemoRecordDrawer']) {
+    'StandardSettingDrawer', 'StandardFieldConfigList', 'StandardDetailDrawer']) {
     assert.ok(DEMO.includes(`<${c}`), `Demo 未演示 ${c}`)
   }
   assert.doesNotMatch(DEMO, /from '@\/api\//, 'Demo 必须零后端请求')

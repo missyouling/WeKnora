@@ -14,7 +14,7 @@
     人事 / 车队 / 能耗 / 发票全部设置抽屉共用这一份实现。
   -->
   <div class="standard-field-config" data-standard-field-config
-    :class="{ 'has-rule': showExtractRule }">
+    :class="{ 'has-rule': showExtractRule, 'has-required': showRequired }">
     <!-- 分组胶囊：仅多分组时出现 -->
     <div v-if="groups.length > 1" class="sfcf-groups" data-sfcf-groups>
       <button v-for="g in groups" :key="g.key" type="button" class="sfcf-group-tab"
@@ -30,11 +30,12 @@
       <slot name="toolbar" />
     </div>
 
-    <div class="sfcf-head" :class="{ 'has-rule': showExtractRule }">
+    <div class="sfcf-head" :class="{ 'has-rule': showExtractRule, 'has-required': showRequired }">
       <span class="sfcf-h-drag"></span>
       <span class="sfcf-h-name">字段名</span>
       <span class="sfcf-h-type">数据类型</span>
       <span class="sfcf-h-width">列宽(px)</span>
+      <span v-if="showRequired" class="sfcf-h-switch">必填</span>
       <span class="sfcf-h-switch">默认表头</span>
       <span class="sfcf-h-switch">启用字段</span>
       <span v-if="showExtractRule" class="sfcf-h-rule">提取规则</span>
@@ -52,7 +53,7 @@
         </div>
 
         <div v-else class="sfcf-row" data-sfcf-row :data-sfcf-field="row.name"
-          :class="{ 'has-rule': showExtractRule, 'is-locked': row.locked, 'is-dragging': row.key === draggingKey }"
+          :class="{ 'has-rule': showExtractRule, 'has-required': showRequired, 'is-locked': row.locked, 'is-dragging': row.key === draggingKey }"
           draggable="true"
           @dragstart="$emit('drag-start', row)"
           @dragover.prevent
@@ -82,12 +83,18 @@
           </t-tooltip>
 
           <span v-if="row.itemsToggle" class="sfcf-blank"></span>
-          <t-tooltip v-else content="默认字段：重置字段筛选器时自动勾选" placement="top">
-            <t-switch :model-value="!!row.isDefault" size="small"
+          <t-tooltip v-if="showRequired" content="必填：为空时不允许保存，标签前显示红色 *" placement="top">
+            <t-switch class="sfcf-sw" :model-value="!!row.required" size="small" :disabled="row.locked"
+              :data-sfcf-required="row.name"
+              @update:model-value="(v: any) => $emit('required-change', row, !!v)" />
+          </t-tooltip>
+
+          <t-tooltip content="默认字段：重置字段筛选器时自动勾选" placement="top">
+            <t-switch class="sfcf-sw" :model-value="!!row.isDefault" size="small"
               @update:model-value="(v: any) => $emit('default-change', row, !!v)" />
           </t-tooltip>
 
-          <t-switch :model-value="row.locked ? true : !!row.enabled" size="small" :disabled="row.locked"
+          <t-switch class="sfcf-sw" :model-value="row.locked ? true : !!row.enabled" size="small" :disabled="row.locked"
             @update:model-value="(v: any) => { if (!row.locked) $emit('enabled-change', row, !!v) }" />
 
           <t-tooltip v-if="showExtractRule" :content="row.ruleDisabledReason || '模型未提取到该字段时，用此正则从原文唯一命中回填'"
@@ -156,6 +163,10 @@ export interface StandardFieldRow {
   width?: number
   isDefault?: boolean
   enabled?: boolean
+  /** 是否必填（仅 showRequired 时生效） */
+  required?: boolean
+  /** 引用字段来源（仅用于 #name 插槽渲染来源标签，不参与列配置计算） */
+  refSource?: { card: string; field: string }
   /** 系统内置：名称 / 类型 / 启用不可改 */
   locked?: boolean
   deletable?: boolean
@@ -172,6 +183,8 @@ export interface StandardFieldRow {
 
 const props = withDefaults(defineProps<{
   fields: StandardFieldRow[]
+  /** 第 90 轮：是否渲染「必填」列（Demo 沙盒启用；业务页不传，行为不变） */
+  showRequired?: boolean
   groups?: Array<{ key: string; label: string; count: number }>
   activeGroup?: string
   dataTypeOptions?: Array<{ label: string; value: string }>
@@ -205,6 +218,7 @@ const emit = defineEmits<{
   (e: 'label-change', row: StandardFieldRow, v: string): void
   (e: 'type-change', row: StandardFieldRow, v: string): void
   (e: 'width-change', row: StandardFieldRow, v: number): void
+  (e: 'required-change', row: StandardFieldRow, v: boolean): void
   (e: 'default-change', row: StandardFieldRow, v: boolean): void
   (e: 'enabled-change', row: StandardFieldRow, v: boolean): void
   (e: 'rule-change', row: StandardFieldRow, v: string): void
@@ -308,6 +322,9 @@ function commitAdd() {
   /* 拖拽 | 名称 | 类型 | 列宽 | 默认 | 启用 | 操作 */
   grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
 
+  /* 第 90 轮：必填列（44px），开关列一律 width:auto + 居中，禁止被网格横向拉宽 */
+  &.has-required { grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 44px 56px 60px 68px; }
+
   &.has-rule {
     /* 拖拽 | 名称 | 类型 | 列宽 | 默认 | 启用 | 提取规则 | 操作
        第 87 轮：按 680px 最小抽屉反算 —— 固定列 24+96+52+52+52+56 = 332，
@@ -315,6 +332,11 @@ function commitAdd() {
        保证最右侧锁标 + ⋮（56px 末列）在最小宽度下也 0 裁切。 */
     grid-template-columns: 24px minmax(92px, 1fr) 96px 52px 52px 52px minmax(88px, 1fr) 56px;
     gap: 6px;
+
+    &.has-required {
+      /* 24+96+52+44+52+52+56 = 376 固定 + 8×6 间距 = 424，余下给名称与规则两列弹性 */
+      grid-template-columns: 24px minmax(92px, 1fr) 96px 52px 44px 52px 52px minmax(88px, 1fr) 56px;
+    }
   }
 }
 
@@ -334,12 +356,31 @@ function commitAdd() {
   min-width: 0;
 }
 
+/**
+ * 第 90 轮：隐藏**空的**行后附加容器。
+ *
+ * 它本来是给「明细子项 / 汇总细项」用的展开区，业务页对每一行都会渲染这个节点，
+ * 其 CSS 自带 `padding-bottom: 8px`；没有子项时它依然占 9px，
+ * 于是每两行之间凭空多出 9px 与一条视觉分隔感 —— 这正是「卡片间多余横线/行距过大」的来源。
+ * 只隐藏真正为空的实例（`:empty`），有子项时行为完全不变。
+ */
+/* 空壳时不允许占位：把间距从「容器 padding」改成「内容自带 margin」，
+   没有子项时高度为 0，行距只剩 .sfcf-list 的 6px gap。 */
+.sfcf-extras {
+  padding-bottom: 0;
+}
+.sfcf-extras > *:last-child {
+  margin-bottom: 8px;
+}
+
 .sfcf-row {
   min-height: 40px;
   padding: 4px 10px;
   box-sizing: border-box;
   background: var(--sfcf-card);
-  border: 1px solid var(--sfcf-line);
+  /* 第 90 轮：卡片不再描边 —— 白卡与浅灰容器本身就能区分，
+     描边会在相邻两行之间形成「双横线」。分隔只靠 .sfcf-list 的 row-gap。 */
+  border: 0;
   border-radius: 8px;
 
   &.is-dragging { opacity: 0.5; }
@@ -357,8 +398,11 @@ function commitAdd() {
   .sfcf-name, .sfcf-type, .sfcf-width, .sfcf-rule { width: 100%; min-width: 0; }
 
   > *:nth-child(4) { justify-self: stretch; }
-  > *:nth-child(5),
-  > *:nth-child(6) { justify-self: center; }
+  .sfcf-sw {
+    justify-self: center;
+    width: auto;
+    max-width: 44px;
+  }
   &.has-rule > *:nth-child(7) { justify-self: stretch; }
   &.has-rule > *:nth-child(8) { justify-self: center; }
 }
@@ -435,4 +479,65 @@ function commitAdd() {
 
 /* 行下方展开区容器：不产生盒子，只作为调用方样式的祖先锚点 */
 .sfcf-extras { display: contents; }
+</style>
+
+<style lang="less">
+/**
+ * 第 90 轮：分组胶囊样式**全局化**（限定在字段配置容器与 Demo 沙盒容器内）。
+ *
+ * 为什么不能只留在 scoped 块：活体 Demo 用同一套生产字段列表，但分组条由页面自己
+ * 渲染（切到「高级」时列表要让位给 Prompt 编辑器），scoped 样式命中不到页面节点，
+ * 于是第 89 轮出现了「两种绿」。这里把胶囊与计数徽标提成一份全局定义，
+ * 生产与 Demo 共用同一组颜色变量与圆角，视觉必然同值。
+ */
+.standard-field-config .sfcf-groups,
+.demo-groups {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.standard-field-config .sfcf-group-tab,
+.demo-groups .sfcf-group-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--sfcf-line, #ebeef5);
+  border-radius: 14px;
+  background: var(--sfcf-card, #fff);
+  color: var(--td-text-color-primary);
+  font-size: var(--td-font-size-body-small);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+  &.active {
+    background: var(--sfcf-brand, #00a870);
+    border-color: var(--sfcf-brand, #00a870);
+    color: #fff;
+  }
+}
+
+.standard-field-config .sfcf-group-count,
+.demo-groups .sfcf-group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--sfcf-bg, #f7f8fa);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.standard-field-config .sfcf-group-tab.active .sfcf-group-count,
+.demo-groups .sfcf-group-tab.active .sfcf-group-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
 </style>

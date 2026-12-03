@@ -61,13 +61,16 @@ onBeforeUnmount(() => finish())
 </script>
 
 <style scoped lang="less">
-/* 第 89 轮：视觉规格对齐 WeKnora 原生知识库文档详情抽屉（doc-content.vue 的
-   `.doc-drawer-resize-handle` / `.doc-drawer-resize-line`）：
-     · 热区 12px 宽，**跨骑在抽屉边缘**（half in / half out），不做任何外移；
-     · 抓手是一条 2px × 48px、圆角 1px 的细竖线，默认 --td-component-border @55%，
-       悬停 / 聚焦 / 拖拽时变实为品牌色 —— 原生抽屉就是这个观感；
-     · 旧实现是 6px × 56px 的灰色胶囊、整体平移 ±12px 浮在抽屉外侧，
-       在业务抽屉上被看成一条「粗灰污染条」，已删除。 */
+/* 第 90 轮：按原项目知识库文档详情抽屉的**浏览器实测几何**重定锚点。
+ *
+ * 基准来源：把 doc-content.vue 的 `.doc-drawer-resize-handle` / `-line` 原样复刻到
+ * 空白页实测（1920×1080，抽屉宽 760）：
+ *   handle 盒 [抽屉左缘 -12, 抽屉左缘]，width 12 / height 100%（flex 居中）
+ *   line   2×48 / radius 1px / dx = -7（即线右缘距抽屉白边 5px）
+ *   bg     var(--td-component-border) / opacity .55 / hover 与拖拽 → var(--td-brand-color) @1
+ * 关键差异：线必须整体落在抽屉**外侧**的遮罩区，与白边留 5px 间隔；
+ * 第 89 轮把热区跨骑在边框上（line dx = -1），视觉上压在白边上发亮，已纠正。
+ */
 .panel-resize-handle {
   position: absolute;
   top: 0;
@@ -80,12 +83,11 @@ onBeforeUnmount(() => finish())
   cursor: col-resize;
   touch-action: none;
   outline: none;
+  /* 盒内 line 居中 → line 左缘 = 边缘 -7px（与原生一致） */
+  &--left { left: -12px; }
+  &--right { right: -12px; }
 
-  // 跨骑边缘：热区中心 = 抽屉边框
-  &--left { left: -6px; }
-  &--right { right: -6px; }
-
-  // 竖向加长热区（细线本身只有 48px 高，鼠标沿边缘上下也能抓住）
+  // 竖向加长热区：细线只有 48px 高，鼠标沿整条边缘也能抓住
   &::before {
     content: '';
     position: absolute;
@@ -107,11 +109,7 @@ onBeforeUnmount(() => finish())
   }
 
   &:hover &__grip,
-  &:focus-visible &__grip {
-    opacity: 1;
-    background: var(--td-brand-color);
-  }
-
+  &:focus-visible &__grip,
   &.is-dragging &__grip {
     opacity: 1;
     background: var(--td-brand-color);

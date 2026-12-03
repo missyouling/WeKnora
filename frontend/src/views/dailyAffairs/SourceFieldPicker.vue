@@ -22,23 +22,29 @@
       @update:model-value="onInput" @focus="open = true" @enter="pickFirst">
       <template #prefixIcon><t-icon name="search" size="16px" /></template>
     </t-input>
-    <div v-if="open" class="sfp-panel">
-      <div v-if="loading" class="sfp-empty">正在加载字段…</div>
-      <div v-else-if="!filtered.length" class="sfp-empty">没有匹配的字段</div>
-      <button v-for="(o, i) in filtered" :key="o.value" type="button" class="sfp-option"
-        :class="{ 'is-active': i === activeIndex }" :title="o.label" @click="pick(o)">
-        <!-- 一级：分类 -->
-        <span class="sfp-cat">{{ o.category }}</span>
-        <!-- 二级：分组（同名候选的唯一区分点） -->
-        <span v-if="o.groupLabel" class="sfp-group">· {{ o.groupLabel }}</span>
-        <span class="sfp-name">{{ o.name }}</span>
-      </button>
-    </div>
+    <!-- 第 90 轮：候选面板 teleport 到 body 并按输入框实测矩形定位。
+         旧实现是抽屉滚动容器内的 absolute 元素，被 overflow 裁剪成 1 行；
+         脱离文档流后不受任意祖先裁剪，并可在底部自动向上避让。 -->
+    <teleport to="body">
+      <div v-if="open" ref="panelRef" class="sfp-panel sfp-panel--floating"
+        :style="panelStyle" data-sfp-panel @mousedown.stop>
+        <div v-if="loading" class="sfp-empty">正在加载字段…</div>
+        <div v-else-if="!filtered.length" class="sfp-empty">没有匹配的字段</div>
+        <button v-for="(o, i) in filtered" :key="o.value" type="button" class="sfp-option"
+          :class="{ 'is-active': i === activeIndex }" :title="o.label" @click="pick(o)">
+          <!-- 一级：分类 -->
+          <span class="sfp-cat">{{ o.category }}</span>
+          <!-- 二级：分组（同名候选的唯一区分点） -->
+          <span v-if="o.groupLabel" class="sfp-group">· {{ o.groupLabel }}</span>
+          <span class="sfp-name">{{ o.name }}</span>
+        </button>
+      </div>
+    </teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   loadCategorySubsInScope, listCategoryNamesInScope, type EnergySub,
 } from './energyViewColumns'
@@ -102,6 +108,37 @@ const keyword = ref('')
 const open = ref(false)
 const activeIndex = ref(0)
 const rootRef = ref<HTMLElement | null>(null)
+const panelRef = ref<HTMLElement | null>(null)
+/** 输入框实测矩形（视口坐标），用于给 teleport 面板定位。 */
+const anchorRect = ref<{ left: number; top: number; bottom: number; width: number }>({ left: 0, top: 0, bottom: 0, width: 260 })
+/** 面板最大高度：至少 7 条（7×32+8），最多 280px。 */
+const PANEL_MAX_H = 280
+
+const panelStyle = computed(() => {
+  const r = anchorRect.value
+  const gap = 4
+  const spaceBelow = window.innerHeight - r.bottom - gap - 8
+  const spaceAbove = r.top - gap - 8
+  // 优先向下；下方放不下 200px 且上方更宽裕时向上弹（抽屉底部场景）
+  const up = spaceBelow < 200 && spaceAbove > spaceBelow
+  const maxH = Math.max(140, Math.min(PANEL_MAX_H, up ? spaceAbove : spaceBelow))
+  const style: Record<string, string> = {
+    position: 'fixed',
+    left: `${Math.round(r.left)}px`,
+    width: `${Math.round(r.width)}px`,
+    maxHeight: `${Math.round(maxH)}px`,
+    zIndex: '4000',
+  }
+  if (up) style.bottom = `${Math.round(window.innerHeight - r.top + gap)}px`
+  else style.top = `${Math.round(r.bottom + gap)}px`
+  return style
+})
+
+function measureAnchor() {
+  const el = rootRef.value?.getBoundingClientRect()
+  if (!el) return
+  anchorRect.value = { left: el.left, top: el.top, bottom: el.bottom, width: el.width }
+}
 /** 复合键 `scope\u0000分类名` → subs（HR 多 scope 下分类名可能重复）。 */
 const bySource = ref<Record<string, EnergySub[]>>({})
 /** 当前实际参与检索的候选源（scope + 分类名）。 */
@@ -171,9 +208,17 @@ const filtered = computed(() => {
 
 watch(filtered, () => { activeIndex.value = 0 })
 
+// 打开瞬间测量输入框矩形；nextTick 再测一次，避免刚插入 DOM 时拿不到宽度
+watch(open, (v) => {
+  if (!v) return
+  measureAnchor()
+  void nextTick(measureAnchor)
+})
+
 function onInput(v: string) {
   keyword.value = String(v ?? '')
   open.value = true
+  measureAnchor()
 }
 
 function pick(o: Option) {
@@ -198,8 +243,17 @@ function pickFirst() {
 /** 点击外部收起面板（输入框自身与其面板除外）。 */
 function onDocClick(e: MouseEvent) {
   if (!open.value) return
-  const el = rootRef.value
-  if (el && !el.contains(e.target as Node)) open.value = false
+  const target = e.target as Node
+  // 输入框仍在 rootRef 内；候选面板已 teleport 出 rootRef，必须单独判断，
+  // 否则点击候选会先被当成「点外部」而收起，pick 永远不触发。
+  if (rootRef.value?.contains(target)) return
+  if (panelRef.value?.contains(target)) return
+  open.value = false
+}
+
+/** 视口尺寸或滚动容器位置变化时重算面板位置（面板 fixed 定位，不同步会飘走）。 */
+function onViewportChange() {
+  if (open.value) measureAnchor()
 }
 
 onMounted(async () => {
@@ -243,7 +297,11 @@ onMounted(async () => {
   }
 })
 
-onBeforeUnmount(() => { document.removeEventListener('mousedown', onDocClick) })
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocClick)
+  window.removeEventListener('resize', onViewportChange)
+  window.removeEventListener('scroll', onViewportChange, true)
+})
 </script>
 
 <style lang="less" scoped>
@@ -264,6 +322,17 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', onDocClick) })
   border-radius: 6px;
   background: var(--td-bg-color-container);
   box-shadow: var(--td-shadow-2);
+}
+
+/* 第 90 轮：teleport 到 body 的浮层版本 —— 位置/宽度/最大高度全部由 panelStyle 内联给出，
+   这里只兜底滚动与滚动条观感，确保 5~7 条候选可完整看到。 */
+.sfp-panel--floating {
+  position: fixed;
+  left: auto;
+  right: auto;
+  top: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .sfp-option {
   display: flex;
