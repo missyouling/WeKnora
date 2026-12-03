@@ -5615,6 +5615,16 @@ onUnmounted(() => {
 </style>
 
 <style>
+/* 共享列表样式（第 88 轮修复：@import 必须是本块的第一条语句）。
+ *
+ * 第 72 轮把 .dorm-state-inline 规则插到了 @import 之前，触发 CSS 规范
+ * 「@import 只能在所有规则之前」——Vite 编译该 style 块时**整条丢弃**了
+ * @import（dev 产物里搜不到 business-list-shared.css），于是 `.biz-page`
+ * 的 padding 24/32、`.doc-list-scroll` 的圆角+边框+表头底色全部失效，
+ * 真机表现为标题贴顶贴左、表格无卡片外框、合计贴视口底边。
+ * 修复方式：把 @import 顶到块首（发票页同款写法），宿舍规则排在其后。 */
+@import './styles/business-list-shared.css';
+
 /* 第 72 轮：宿舍状态文字 + 空置开关同行紧凑展示（抽屉内插槽） */
 .dorm-state-inline {
   display: inline-flex;
@@ -5635,10 +5645,6 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--td-text-color-secondary);
 }
-/* 共享列表样式必须在**非 scoped** 块再引入一次：TDesign 内部的
-   .t-table__content / .t-table__body / tfoot 等元素拿不到当前组件的 data-v，
-   scoped 版本的选择器命中不到它们（发票 / 车队页同款做法）。 */
-@import './styles/business-list-shared.css';
 </style>
 
 <style>

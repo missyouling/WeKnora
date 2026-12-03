@@ -22,12 +22,12 @@
     </div>
 
     <div class="biz-list-view">
-      <!-- 实心绿方块子标签：与人事管理「在职人员 / 离职人员」同款 -->
+      <!-- 实心绿方块子标签：与人事管理「在职人员 / 离职人员」同款。
+           第 88 轮：删除右侧多余的记录计数文案（人事页同一位置没有该文案）。 -->
       <div class="demo-subview-bar" data-demo-subview-bar>
         <t-radio-group v-model="subView" size="small" @change="onSubViewChange">
           <t-radio-button v-for="t in subViews" :key="t.value" :value="t.value">{{ t.label }}</t-radio-button>
         </t-radio-group>
-        <span class="demo-count">{{ filteredRows.length }} 条记录</span>
       </div>
 
       <BusinessFilterBar v-model="filterState" :fields="filterFields" search-placeholder="搜索名称、编号或负责人"
@@ -52,11 +52,14 @@
         </template>
       </BusinessFilterBar>
 
-      <div class="doc-list-scroll">
-        <div class="doc-list-view">
+      <!-- 第 88 轮：与人事管理完全同构 —— .doc-list-scroll（圆角卡片外框）
+           > .doc-list-view（相对定位，承载表头遮罩变量 + 提升后的合计行）
+           > t-table（sticky 表头，max-height 100%，纵向滚动在卡片内部）。 -->
+      <div class="doc-list-scroll" :data-demo-row-count="filteredRows.length">
+        <div :class="listViewClass" :style="headerFixStyle">
           <t-table :data="pagedRows" :columns="tableColumns" row-key="id" size="small" :hover="true"
             :max-height="'100%'" :foot-data="footData" :rowspan-and-colspan-in-footer="footSpan"
-            :selected-row-keys="selectedKeys" sticky-header class="doc-table"
+            :selected-row-keys="selectedKeys" :scroll="tableScroll" sticky-header class="doc-table demo-table"
             :row-class-name="({ row }: any) => (selectedKeys.includes(row.id) ? 'is-selected' : '')"
             @row-click="({ row }: any) => openEdit(row)" @select-change="onSelectChange">
             <template #status="{ row }: any">
@@ -127,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import DashboardKpiGroup, { type KpiCard } from '@/components/business/DashboardKpiGroup.vue'
@@ -137,7 +140,10 @@ import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue
 import StandardImportDialog from '@/components/business/StandardImportDialog.vue'
 import BusinessFilterBar from './BusinessFilterBar.vue'
 import BusinessEmptyState from './BusinessEmptyState.vue'
-import { colWidthOf, withSpacerColumn } from './columnWidth'
+import { colWidthOf, tableScrollOf, withSpacerColumn } from './columnWidth'
+import { installListFootHoistAll } from './listFootHoist'
+import { useTableFlatState, flatClassOf } from './useTableFlatState'
+import { useTableHeaderFix } from './useTableHeaderFix'
 import { statusTagThemeOf } from './hrStatusStyle'
 import type { FilterFieldSpec } from './businessFilter'
 import type { DetailDrawerField } from '@/components/business/StandardDetailForm.vue'
@@ -388,6 +394,19 @@ const tableColumns = computed(() => {
   return withSpacerColumn(cols)
 })
 
+// ---------------------------------------------------------------------------
+// 表格骨架（与人事管理同一组 composable，几何尺寸因此必然同源）
+// ---------------------------------------------------------------------------
+const { isTableFlat } = useTableFlatState({ loading: false, rows: filteredRows })
+const listViewClass = computed(() => flatClassOf(isTableFlat.value))
+const { headerFixStyle } = useTableHeaderFix()
+const tableScroll = computed(() => tableScrollOf(fields.value.filter((f) => f.enabled)))
+
+onMounted(() => {
+  // 合计行搬出纵向滚动容器并贴卡片底边（第 66 轮机制，与人事页同一入口）
+  installListFootHoistAll()
+})
+
 const totalAmount = computed(() => filteredRows.value.reduce((s, r) => s + Number(r.amount || 0), 0))
 const footData = computed(() => [{
   'row-select': `合计 (共 ${filteredRows.value.length} 条)`,
@@ -516,13 +535,20 @@ function noop() { /* 演示占位 */ }
 </script>
 
 <style scoped lang="less">
+/* 骨架尺寸逐项对齐 HrManagement.vue 的同名规则（24px 外边距来自 .biz-page，
+   这里只补页面自用的 flex 约束）。数值改动必须与人事页同步，否则像素比对必然失败。 */
 .demo-page {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 0;
+  flex: 1;
 }
 
-/* 实心绿方块子标签：与人事管理 .hr-subview-bar 同款 */
+.overview-group { flex: 0 0 auto; }
+.biz-list-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+
+/* 实心绿方块子标签：与人事管理 .hr-subview-bar 同款（gap 16 / padding 2 0 / mb 14） */
 .demo-subview-bar {
   display: flex;
   align-items: center;
@@ -532,17 +558,10 @@ function noop() { /* 演示占位 */ }
   flex: 0 0 auto;
 }
 
-.demo-count {
-  font-size: 13px;
-  color: var(--td-text-color-secondary);
-}
-
-/* 合计栏：文案单行，不折行不竖排 */
-.demo-page :deep(.t-table tfoot td) {
+/* 合计行文案单行：与人事页 `.biz-foot-host > table.biz-foot-table td` 的
+   nowrap / 40px 同值（极窄窗口下也不折行、不竖排）。 */
+.demo-page :deep(.biz-foot-host td) {
   white-space: nowrap;
-  height: 44px;
-  padding-top: 0;
-  padding-bottom: 0;
 }
 
 .demo-attach-cell {
@@ -619,4 +638,17 @@ function noop() { /* 演示占位 */ }
   text-align: right;
   color: var(--td-text-color-secondary);
 }
+</style>
+
+<style>
+/* 共享列表样式（第 88 轮补齐）。
+ *
+ * Demo 此前完全没有引入这份样式，`.biz-page` 的 padding 24/32、`.doc-list-scroll`
+ * 的 1px 边框 + 9px 圆角 + 卡片底色、表头整行底色全都不生效 —— 表现就是标题贴顶、
+ * 表格没有卡片外框、合计行掉出视口。
+ *
+ * `@import` 必须是本块第一条语句（CSS 规范硬约束）：只要前面出现哪怕一条规则，
+ * Vite 就会整条丢弃该 @import（人事页第 88 轮踩过同一个坑）。
+ */
+@import './styles/business-list-shared.css';
 </style>

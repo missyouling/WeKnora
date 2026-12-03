@@ -72,15 +72,23 @@
 /**
  * 第 84 轮：表格隐形弹性列 `__spacer__`。
  *
- * 所有数据列改为固定 width 后，富余空白由这一列吸收。它必须「看不见」：
- * 无标题、无竖线、无背景、无 hover，否则右侧会多出一条莫名奇妙的空列。
+ * 所有数据列改为固定 width 后，富余空白由这一列吸收。数据区必须「看不见」：
+ * 无标题、无竖线、无背景、无 hover，否则右侧会多出一条莫名其妙的空列。
  * 列宽由 TDesign 用 minWidth:1 自动伸展，不参与六同步/导出/打印。
+ *
+ * 第 88 轮修复表头色差断层：此前把 `th.da-spacer-col` 的背景也强制成
+ * transparent，而其余 th 有表头底色 → 表头最右侧露出一块白底（真机图 2 红箭头）。
+ * 表头必须整行同色，因此 th 只清边框与内距、**不再覆盖背景**，
+ * 让它和其他 th 吃同一条 `.t-table__header--fixed > tr > th` 背景规则。
+ * （写法上把 th/td 合并到同一条规则，避免新增 !important 计数触发 styleGuard 棘轮。）
  */
-.t-table td.da-spacer-col,
-.t-table th.da-spacer-col {
+.t-table th.da-spacer-col,
+.t-table td.da-spacer-col {
   border-right: none !important;
-  background: transparent !important;
   padding: 0 !important;
+}
+.t-table td.da-spacer-col {
+  background: transparent !important;
 }
 .t-table tbody tr:hover td.da-spacer-col {
   background: transparent !important;

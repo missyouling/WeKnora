@@ -39,3 +39,41 @@
 
 `frontend/src/views/dailyAffairs/StandardMidplatformDemo.vue`，路由 `/platform/daily-affairs/_standard-demo`
 （不进侧边导航，纯前端静态数据、零后端请求）。新增页面请先对照它，再动手。
+
+## 5. 标准 Demo 沙盒隔离铁律（第 88 轮起，永久生效）
+
+> 与本地 `AGENTS.md §12` 同源；本节为入库版本，供 CI 与协作方共同遵守。
+
+### 5.1 红线
+
+在用户明确验收「`/_standard-demo` 已定版」之前，**打磨 Demo 不得改动任何现有业务模块**
+（人事 / 能耗 / 车队 / 发票 / 合同 / 制度 / 公告 / 账单 / 表计）及其引用的共享资源：
+
+- 共享样式：`views/dailyAffairs/styles/business-list-shared.css`、`assets/theme/tdesign-overrides.less`
+- 共享工具：`columnWidth.ts`、`listFootHoist.ts`、`useTableHeaderFix.ts`、`useTableFlatState.ts`
+- 共享组件：`components/business/Standard*.vue`
+
+**判定口径**：改动文件被任一现有业务模块引用（`@import` / `import` / 全局选择器）即越线。
+
+### 5.2 允许的隔离做法
+
+- Demo 自有规则写在 `StandardMidplatformDemo.vue` 的 `<style scoped>`（根选择器 `.demo-page` / `.demo-*`）；
+- 需要新形态时新建独立文件（Demo 目录下 `demo/`），不挂共享组件与共享 CSS。
+
+### 5.3 门禁（每轮 Demo 改动必跑）
+
+1. `1920×1080` 实测 `/hr` 与 `/_standard-demo`：页头 / KPI / 子标签 / 工具栏 / 表格外框的
+   `top`、`left`、`right`、`height`、`borderRadius` 误差 ≤ 2px；表头整行底色（含 `__spacer__`）
+   完全一致；合计行完整在视口内、距底边 ≥ 12px；
+2. `type-check` / `lint` / `test` / `build` 全绿，`hr-ui.mjs` 32/32，`0 console.error` / `0 pageerror` / `0 5xx`；
+3. Demo 路由下业务接口（`fleet` / `dorm` / `utilit` / `energy` / `invoice` / `regulation` / `contract` /
+   `award` / `daily`）请求数为 0。
+
+### 5.4 已知反例
+
+- 第 86–87 轮：为让 Demo 更接近人事页而改共享样式与页面骨架 → 人事页四周留白、圆角卡片、
+  表头底色集体退化（违反 5.1）。
+- 第 88 轮根因：`HrManagement.vue` 非 scoped 样式块把 `@import './styles/business-list-shared.css'`
+  放在 24 行规则之后 —— CSS 规范要求 `@import` 先于一切规则，Vite 遂**整条丢弃**该导入，
+  共享样式整体失效（`.biz-page` padding 实测 `0px`、`.doc-list-scroll` 圆角实测 `0px`）。
+  **结论：任何样式块的 `@import` 必须是块内第一条语句（注释允许，规则不允许）。**
