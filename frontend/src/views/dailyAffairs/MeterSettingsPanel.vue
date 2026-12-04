@@ -121,13 +121,11 @@
               <t-switch :model-value="!!m.enabled" size="small" @update:model-value="(v: any) => toggleEnabled(m, !!v)" />
             </span>
             <span class="meter-row-actions" @click.stop>
-              <t-popconfirm theme="warning" :content="`确定删除${meterLabel}「${m.alias}」吗？`"
-                :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }" placement="top"
-                @confirm="deleteMeter(m)">
+              <CompactConfirm :content="`确定删除${meterLabel}「${m.alias}」？`" @confirm="deleteMeter(m)" placement="top">
                 <t-button variant="text" size="small" class="biz-del-btn" @click.stop>
                   <template #icon><t-icon name="delete" size="16px" /></template>
                 </t-button>
-              </t-popconfirm>
+              </CompactConfirm>
             </span>
           </div>
           <!-- 编辑表计：点击行展开，再点折叠 -->
@@ -231,6 +229,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import Sortable from 'sortablejs'
 import { MessagePlugin } from 'tdesign-vue-next'

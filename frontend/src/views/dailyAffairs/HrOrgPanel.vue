@@ -24,12 +24,11 @@
         <span class="org-unit__code">{{ u.code }}</span>
         <span class="org-unit__depts">{{ (u.departments || []).length }} 个部门</span>
         <span class="org-unit__ops" @click.stop>
-          <t-popconfirm theme="warning" :content="`确定删除单位「${u.name || '未命名单位'}」吗？`"
-            @confirm="removeUnit(i)">
+          <CompactConfirm :content="`确定删除单位「${u.name || '未命名单位'}」？`" @confirm="removeUnit(i)">
             <t-button variant="text" shape="square" size="small" title="删除">
               <DeleteIcon />
             </t-button>
-          </t-popconfirm>
+          </CompactConfirm>
         </span>
       </div>
       <div v-if="!units.length" class="org-units__empty">暂无单位</div>
@@ -110,12 +109,11 @@
           <span class="org-depts__drag" title="拖动排序"><t-icon name="move" size="14px" /></span>
           <t-input v-model="d.name" size="small" placeholder="部门名称" />
           <t-input v-model="d.code" size="small" placeholder="5 位编码" :maxlength="5" />
-          <t-popconfirm theme="warning" :content="`确定删除部门「${d.name || '未命名部门'}」吗？`"
-            @confirm="removeDept(i)">
+          <CompactConfirm :content="`确定删除部门「${d.name || '未命名部门'}」？`" @confirm="removeDept(i)">
             <t-button variant="text" shape="square" size="small" title="删除">
               <DeleteIcon />
             </t-button>
-          </t-popconfirm>
+          </CompactConfirm>
         </div>
         <div v-if="!(activeUnit.departments || []).length" class="org-depts__empty">
           暂无下属部门（单位可单独保存）
@@ -142,6 +140,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { computed, ref, watch, nextTick } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { DeleteIcon } from 'tdesign-icons-vue-next'

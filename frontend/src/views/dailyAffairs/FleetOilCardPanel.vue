@@ -20,12 +20,11 @@
             <t-button variant="text" size="small" class="icon-btn" @click="toggleExpand(card)">
               <t-icon :name="expanded.has(card.id) ? 'chevron-up' : 'chevron-down'" size="14px" />
             </t-button>
-            <t-popconfirm theme="warning" content="确定删除该油卡吗？" :confirm-btn="{ content: '删除', theme: 'danger' }"
-              :cancel-btn="{ content: '取消' }" placement="top" @confirm="removeCard(card)">
+            <CompactConfirm content="确定删除此油卡？" @confirm="removeCard(card)" placement="top">
               <t-button variant="text" size="small" theme="danger" class="icon-btn">
                 <t-icon name="delete" size="14px" />
               </t-button>
-            </t-popconfirm>
+            </CompactConfirm>
           </div>
         </div>
         <transition name="cat-expand">
@@ -79,6 +78,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { ref, computed, onMounted } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listFleetFuelCards, createFleetFuelCard, updateFleetFuelCard, deleteFleetFuelCard, listFleetVehicles, listFleetDrivers } from '@/api/fleet'

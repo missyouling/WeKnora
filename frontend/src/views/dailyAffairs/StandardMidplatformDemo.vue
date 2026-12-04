@@ -59,11 +59,9 @@
             <t-button theme="default" variant="outline" size="small" data-demo-batch-reextract
               @click="mockAction('重新提取')">重新提取</t-button>
           </template>
-          <t-popconfirm theme="warning" :content="`删除所选 ${selectedKeys.length} 条记录？`"
-            :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-            :popup-props="CONFIRM_POPUP" @confirm="deleteSelected">
+          <CompactConfirm :content="`确定删除所选 ${selectedKeys.length} 条记录？`" @confirm="deleteSelected">
             <t-button theme="danger" variant="outline" size="small" data-demo-batch-delete>删除</t-button>
-          </t-popconfirm>
+          </CompactConfirm>
         </template>
       </BusinessFilterBar>
 
@@ -136,14 +134,31 @@
             </template>
           </StandardFieldConfigList>
 
+          <!-- 高级 Prompt 模板：与「设置 · 能耗 → 提取规则 → 高级」同构（第 92 轮） -->
           <div v-else class="demo-advanced" data-demo-advanced-panel>
             <div class="demo-advanced-title">
-              自定义 Prompt
+              高级 Prompt 模板
               <span class="demo-advanced-scope">{{ subLabelOf(advancedSub) }}</span>
             </div>
-            <t-textarea v-model="promptModel" :autosize="{ minRows: 10, maxRows: 22 }"
-              placeholder="打开高级模式后，这里会依据当前子分类启用的字段与字段规则自动生成"
-              data-demo-prompt />
+            <div class="demo-slot-tags">
+              <!-- 用原生 span 而不是 t-tag：Tag 组件把 click 当自身事件处理，
+                   外层 @click 不一定能稳定触发（真机点不动），这里直接自己渲染胶囊。 -->
+              <span v-for="item in PROMPT_SLOTS" :key="item" class="demo-slot-tag" role="button" tabindex="0"
+                :data-demo-slot="item" @click="insertPromptSlot(item)"
+                @keydown.enter="insertPromptSlot(item)">{{ item }}</span>
+              <span class="demo-slot-hint">点击插入变量</span>
+              <t-button variant="text" size="small" class="demo-example-btn"
+                data-demo-prompt-example @click="applyPromptExample">示例模板</t-button>
+            </div>
+            <div ref="promptWrapEl" class="demo-prompt-wrap">
+              <t-textarea v-model="promptModel" class="demo-prompt-area" :autosize="{ minRows: 8, maxRows: 20 }"
+                :placeholder="PROMPT_PLACEHOLDER" data-demo-prompt />
+            </div>
+            <div class="demo-advanced-actions">
+              <t-button variant="outline" size="small" data-demo-prompt-reset @click="resetPromptTemplate">
+                恢复默认模板
+              </t-button>
+            </div>
           </div>
 
           <!-- 引用搜索：与「劳动合同设置」同款（浮层不被裁剪）。高级分组下隐藏。 -->
@@ -216,14 +231,12 @@
                       <template #icon><t-icon name="browse" size="15px" /></template>
                     </t-button>
                   </t-tooltip>
-                  <t-popconfirm theme="warning" placement="left" content="删除该附件？"
-                    :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-                    :popup-props="CONFIRM_POPUP" @confirm="onAttachRemove(i)">
+                  <CompactConfirm content="确定删除此附件？" @confirm="onAttachRemove(i)" placement="left">
                     <t-button variant="text" size="small" shape="square" theme="danger" class="demo-icon-btn"
                       title="删除" data-demo-attach-del>
                       <template #icon><t-icon name="delete" size="15px" /></template>
                     </t-button>
-                  </t-popconfirm>
+                  </CompactConfirm>
                 </span>
               </div>
               <div v-if="!formAttachments.length" class="demo-attach-empty">暂无附件</div>
@@ -264,7 +277,10 @@
               </div>
             </div>
             <div class="demo-src-stage" :class="{ 'is-full': sourceFull }">
-              <iframe class="demo-src-iframe" :srcdoc="sourceDocHtml" sandbox="" data-demo-source-iframe
+              <!-- 真实两页 PDF（frontend/public/demo-sample.pdf），与原项目知识库预览同样
+                   用 <iframe> 直接交给浏览器内置阅读器 —— 页码 / 缩放 / 旋转 / 下载 / 打印都来自浏览器本身。
+                   不写 sandbox：PDF 阅读器是插件，沙箱会把它挡掉（原项目同样不加）。 -->
+              <iframe class="demo-src-iframe" :src="samplePdfUrl" data-demo-source-iframe
                 :title="`${formModel['名称'] || '源文件'}预览`"
                 :style="{ width: `${srcZoom}%`, height: `${srcZoom}%` }" />
             </div>
@@ -282,6 +298,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
@@ -470,6 +487,14 @@ const rows = ref<DemoRow[]>([
   { id: 'd6', card: 'doc', archived: false, 名称: '道路运输证', 编号: 'YS-2026-006', 金额: 0, 日期: '2026-11-19', 状态: '停用', 附件: [], 所属公司: '重庆均和汽车运输有限公司', 备注: '已注销' },
   { id: 'd7', card: 'doc', archived: true, 名称: '发票（通行费）', 编号: 'FP-2026-007', 金额: 3260.8, 日期: '2026-10-12', 状态: '正常', 附件: [{ name: '通行费发票.pdf' }, { name: '行程单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '已归档' },
   { id: 'd8', card: 'doc', archived: true, 名称: '光伏账单 2026-10', 编号: 'GF-2026-008', 金额: 86400.2, 日期: '2026-10-25', 状态: '正常', 附件: [{ name: '光伏结算单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '已归档' },
+  // 第 92 轮：15 个附件的演示记录 —— 用来验证附件区在限定高度内滚动，而不是把抽屉撑爆
+  { id: 'd9', card: 'doc', archived: false, 名称: '车辆综合档案（多附件）', 编号: 'ZH-2026-009', 金额: 0, 日期: '2026-11-20', 状态: '正常', 附件: [
+    { name: '行驶证正页.jpg' }, { name: '行驶证副页.jpg' }, { name: '道路运输证.pdf' },
+    { name: '交强险保单.pdf' }, { name: '商业险保单.pdf' }, { name: '车船税完税证明.pdf' },
+    { name: '二级维护竣工合格证.pdf' }, { name: '综合性能检测报告.pdf' }, { name: '尾气检测报告.pdf' },
+    { name: 'GPS 安装证明.pdf' }, { name: '驾驶员从业资格证.jpg' }, { name: '车辆登记证书.pdf' },
+    { name: '购车发票.pdf' }, { name: '车辆照片-正面.jpg' }, { name: '车辆照片-侧面.jpg' },
+  ], 所属公司: '重庆均和汽车运输有限公司', 备注: '15 个附件，用于验证内部滚动' },
 ])
 
 // ---------------------------------------------------------------------------
@@ -688,9 +713,6 @@ const selectedKeys = ref<string[]>([])
 const onSelectChange = (keys: any[]) => { selectedKeys.value = (keys || []) as string[] }
 const selectedRows = computed(() => rows.value.filter((r) => selectedKeys.value.includes(r.id)))
 
-/** 全站统一的气泡浮层类名（样式见本文件末尾的全局块）。 */
-const CONFIRM_POPUP = { overlayClassName: 'demo-popconfirm' }
-
 function deleteSelected() {
   const n = selectedKeys.value.length
   if (!n) return
@@ -740,10 +762,49 @@ const settingsTabs = computed(() => {
   return tabs
 })
 
+/** 与「设置 · 能耗」一致的变量插槽（顺序也一致）。 */
+const PROMPT_SLOTS = ['{{fields_schema}}', '{{document_text}}']
+const PROMPT_PLACEHOLDER = '你是一个单据信息提取助手。请从以下文档中提取结构化信息：{{document_text}}。\n需要提取的字段定义见 {{fields_schema}}，严格按字段名输出 JSON，未找到的字段输出 null，不臆造内容。'
+/** 「示例模板」按能耗同款内容填充（含两个插槽）。 */
+const PROMPT_EXAMPLE = `你是一个单据信息提取助手。请从以下文档中提取结构化信息：{{document_text}}
+
+需要提取的字段如下（{{fields_schema}}）：
+- 严格按字段名输出 JSON 对象
+- 未找到的字段输出 null，不要臆造内容
+- 日期统一为 YYYY-MM-DD
+- 金额与数字保留原文精度`
+
+const promptWrapEl = ref<HTMLElement | null>(null)
+
 const promptModel = computed<string>({
   get: () => settingsPrompts.value[advancedSub.value] || '',
   set: (v: string) => { settingsPrompts.value[advancedSub.value] = v },
 })
+
+/** 点击变量胶囊：插到光标处（无光标则追加），并把光标移到插入内容之后。 */
+function insertPromptSlot(slot: string) {
+  const cur = promptModel.value || ''
+  const ta = promptWrapEl.value?.querySelector('textarea') as HTMLTextAreaElement | null
+  if (!ta) { promptModel.value = cur + slot; return }
+  const start = ta.selectionStart ?? cur.length
+  const end = ta.selectionEnd ?? cur.length
+  promptModel.value = cur.slice(0, start) + slot + cur.slice(end)
+  void nextTick(() => {
+    ta.focus()
+    const pos = start + slot.length
+    ta.setSelectionRange(pos, pos)
+  })
+}
+
+function applyPromptExample() {
+  promptModel.value = PROMPT_EXAMPLE
+}
+
+/** 恢复默认：按当前子分类启用的字段 + 规则重新生成（与打开高级模式时同一份实现）。 */
+function resetPromptTemplate() {
+  settingsPrompts.value[advancedSub.value] = buildPromptFor(advancedSub.value)
+  MessagePlugin.success('已恢复默认模板')
+}
 
 /** 当前子分类的自动 Prompt（真实字段 / 类型 / 正则，不是写死的句子）。 */
 function buildPromptFor(sub: SubKey): string {
@@ -991,35 +1052,38 @@ watch(previewOpen, async () => {
   bindFormRo()
 })
 
-/** 源文件预览的演示文档（iframe srcdoc，纯前端字符串，零请求）。 */
-const sourceDocHtml = computed(() => {
-  const title = escapeHtml(String(formModel.value['名称'] || '未命名源文件'))
-  const no = escapeHtml(String(formModel.value['编号'] || ''))
-  const date = escapeHtml(String(formModel.value['日期'] || ''))
-  const company = escapeHtml(String(formModel.value['所属公司'] || ''))
-  const lines = Array.from({ length: 9 }, (_, i) => `<div class="ln" style="width:${92 - i * 6}%"></div>`).join('')
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" />
-<title>${title}</title>
-<style>
-  html,body{margin:0;padding:0;background:#fff;color:#1f2733;
-    font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}
-  .page{box-sizing:border-box;min-height:100%;padding:28px 30px;}
-  h1{margin:0 0 6px;font-size:17px;text-align:center;letter-spacing:1px;}
-  .meta{display:flex;justify-content:center;gap:18px;font-size:11px;color:#6b7684;margin-bottom:20px;}
-  .ln{height:9px;border-radius:4px;background:#eef1f5;margin:9px 0;}
-  .stamp{margin-top:26px;font-size:11px;color:#8a94a2;text-align:right;}
-</style></head>
-<body><div class="page">
-  <h1>${title}</h1>
-  <div class="meta"><span>编号 ${no}</span><span>日期 ${date}</span><span>${company}</span></div>
-  ${lines}
-  <div class="stamp">演示文档 · 由前端生成，不代表真实文件</div>
-</div></body></html>`
+/**
+ * 必填红 `*`（第 92 轮）。
+ *
+ * 生产 `StandardDetailForm` 的字段定义没有 required 语义（它是纯渲染器），
+ * 而 §12 又不允许为了 Demo 去改共享表单，所以这里按当前配置**生成一段样式表**：
+ * 只对 `data-sdf-field` 命中必填字段的 label 追加伪元素星号。
+ * 配置一变（勾掉必填 / 改字段名 / 切卡片）样式表随之重建，抽屉立刻同步。
+ */
+const requiredCss = computed(() => {
+  const names = drawerFormFields.value.filter((f) => f.required).map((f) => f.name)
+  if (!names.length) return ''
+  return names
+    .map((n) => `.t-drawer--open [data-sdf-field="${n}"] .t-form__label::before{content:'*';color:var(--td-error-color);margin-right:2px}`)
+    .join('\n')
 })
 
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
+const REQUIRED_STYLE_ID = 'demo-required-asterisk'
+function applyRequiredCss() {
+  if (typeof document === 'undefined') return
+  let el = document.getElementById(REQUIRED_STYLE_ID) as HTMLStyleElement | null
+  if (!requiredCss.value) { el?.remove(); return }
+  if (!el) {
+    el = document.createElement('style')
+    el.id = REQUIRED_STYLE_ID
+    document.head.appendChild(el)
+  }
+  el.textContent = requiredCss.value
 }
+watch(requiredCss, applyRequiredCss, { immediate: true })
+
+/** 真实示例 PDF（随前端静态资源发布，零后端请求）。 */
+const samplePdfUrl = `${import.meta.env.BASE_URL}demo-sample.pdf`
 
 function zoomSource(delta: number) {
   srcZoom.value = Math.min(150, Math.max(70, srcZoom.value + delta))
@@ -1164,6 +1228,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.getElementById(REQUIRED_STYLE_ID)?.remove()
   ro?.disconnect()
   ro = null
   formRo?.disconnect()
@@ -1258,6 +1323,38 @@ onBeforeUnmount(() => {
 }
 
 .demo-advanced { display: flex; flex-direction: column; gap: 8px; min-height: 320px; }
+
+/* 变量工具条：与「设置 · 能耗 → 提取规则 → 高级」同构 */
+.demo-slot-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.demo-slot-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--td-brand-color);
+  border-radius: 3px;
+  color: var(--td-brand-color);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  &:hover { background: var(--td-brand-color-1); }
+}
+.demo-slot-hint { font-size: 12px; color: var(--td-text-color-placeholder); }
+.demo-example-btn { margin-left: auto; }
+.demo-prompt-wrap { min-width: 0; }
+.demo-prompt-area :deep(textarea),
+.demo-prompt-area textarea {
+  font-family: Consolas, Monaco, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.demo-advanced-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .demo-advanced-title {
   display: flex;
   align-items: center;
@@ -1307,11 +1404,33 @@ onBeforeUnmount(() => {
 }
 .demo-form-wrap[data-cols='1'] :deep(.sdf-grid) { column-gap: 0; }
 
-/* 附件网格：列数与表单列数联动（1 / 2 / 3 个一行） */
-.demo-attach { display: grid; gap: 8px; width: 100%; }
-.demo-attach.is-cols-1 { grid-template-columns: minmax(0, 1fr); }
-.demo-attach.is-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.demo-attach.is-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/*
+ * 附件网格：列数与表单列数联动，且**与上方输入框逐像素对齐**（第 92 轮）。
+ *
+ * 表单每列的结构是 `[Label 84px][gap 8px][控件]`，列间距 G = 20（2 列）/ 16（3 列）。
+ * 附件区整体是一个跨列的 form-item，控件起点正好等于第 1 列控件的左缘；
+ * 因此相邻附件卡的左缘间距必须是 `控件宽 + G + Label + gap`，即
+ * `column-gap = G + L + g`（2 列 112 / 3 列 108）。
+ * 这样每张卡的宽高与同一列的输入框完全相等，左右边缘严丝合缝。
+ */
+.demo-attach {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  /* 最多显示约 4 行（4×34 + 3×8 = 160），超出内部滚动，避免几十个附件把抽屉撑爆 */
+  max-height: 164px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 2px;
+}
+.demo-attach.is-cols-1 { grid-template-columns: minmax(0, 1fr); column-gap: 0; }
+.demo-attach.is-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 112px; }
+.demo-attach.is-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 108px; }
+.demo-attach::-webkit-scrollbar { width: 6px; }
+.demo-attach::-webkit-scrollbar-thumb {
+  background: var(--td-component-border);
+  border-radius: 3px;
+}
 
 .demo-attach-card {
   display: flex;
@@ -1463,46 +1582,4 @@ onBeforeUnmount(() => {
 /* 共享列表样式（@import 必须是本块第一条语句） */
 @import './styles/business-list-shared.css';
 
-/**
- * 全站统一的二次确认气泡（第 91 轮，Demo 沙盒口径）。
- *
- * 通过 `popupProps.overlayClassName = 'demo-popconfirm'` 挂到浮层根节点上，
- * 因此样式必须写在**非 scoped** 块里（浮层被 teleport 到 body，父级作用域管不到）。
- *
- * 解决的问题：默认气泡内距只有 8/12，两枚按钮贴在一起、描述与图标顶部不对齐，
- * 在抽屉边缘还容易被裁。这里给定统一的内距、行高与按钮间距。
- */
-.demo-popconfirm .t-popconfirm__content {
-  padding: 14px 16px 12px;
-  min-width: 220px;
-  max-width: 320px;
-}
-.demo-popconfirm .t-popconfirm__body {
-  align-items: flex-start;
-  gap: 8px;
-}
-.demo-popconfirm .t-popconfirm__icon--warning,
-.demo-popconfirm .t-popconfirm__icon--danger {
-  margin-top: 2px;
-}
-.demo-popconfirm .t-popconfirm__inner {
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--td-text-color-primary);
-}
-.demo-popconfirm .t-popconfirm__buttons {
-  margin-top: 12px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-/* TDesign 给「确认」按钮自带 margin-left: 8px，叠加 gap 会变成 16px —— 抹掉它，统一 8px */
-.demo-popconfirm .t-popconfirm__buttons .t-button + .t-button {
-  margin-left: 0;
-}
-.demo-popconfirm .t-popconfirm__content .t-button {
-  min-width: 60px;
-  height: 30px;
-  border-radius: 6px;
-}
 </style>

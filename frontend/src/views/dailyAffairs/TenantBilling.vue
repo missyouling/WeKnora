@@ -153,14 +153,12 @@
               <template #icon><t-icon name="print" size="14px" /></template>
               打印目录
             </t-button>
-            <t-popconfirm theme="warning" :content="`确定删除所选 ${selectedKeys.size} 条账单吗？`"
-              :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }" placement="top"
-              @confirm="handleDelete">
+            <CompactConfirm :content="`确定删除所选 ${selectedKeys.size} 条账单？`" @confirm="handleDelete" placement="top">
               <t-button theme="danger" variant="outline" size="small" @click.stop>
                 <template #icon><t-icon name="delete" size="14px" /></template>
                 删除
               </t-button>
-            </t-popconfirm>
+            </CompactConfirm>
           </div>
         </div>
       </div>
@@ -231,6 +229,7 @@ import BillingCellTip from './BillingCellTip.vue'
 import './styles/row-expand-toggle.css'
 // 逐列表尾汇总行样式（TDesign 表尾 td 拿不到 scoped 作用域）
 import './styles/list-summary-footer.css'
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import type { FilterFieldSpec, FilterState } from './businessFilter'
 
 // 表头右侧滚动条轨道遮罩的实测值（与发票管理同一套机制）

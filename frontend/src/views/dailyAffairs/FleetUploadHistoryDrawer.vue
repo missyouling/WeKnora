@@ -86,18 +86,14 @@
                 <span class="row-mono">{{ fmtTime(row.created_at) }}</span>
               </template>
               <template #op="{ row }: any">
-                <t-popconfirm theme="warning" :visible="delPopRow?.id === row.id" placement="left"
-                  :content="'确定从知识库删除该文件吗？已解析记录将一并清除。'"
-                  :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-                  @confirm="onPopRemove" @cancel="delPopRow = null"
-                  @visible-change="(v: boolean) => { if (!v) delPopRow = null }">
+                <CompactConfirm :content="'确定从知识库删除该文件？已解析记录一并清除'" @confirm="onPopRemove" @cancel="delPopRow = null" placement="left"> { if (!v) delPopRow = null }">
                   <t-dropdown :options="rowMenuOptions(row)" placement="bottom-right" min-column-width="120px"
                     @click="(ctx: any) => onRowMenu(row, ctx.value)">
                     <t-button variant="text" size="small" shape="square" class="row-more-btn">
                       <template #icon><t-icon name="more" size="16px" /></template>
                     </t-button>
                   </t-dropdown>
-                </t-popconfirm>
+                </CompactConfirm>
               </template>
             </t-table>
           </div>
@@ -118,6 +114,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { ref, computed, watch, onBeforeUnmount, nextTick, h } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { RefreshIcon, CloudUploadIcon, DownloadIcon, DeleteIcon } from 'tdesign-icons-vue-next'

@@ -48,14 +48,11 @@
         <button type="button" class="attach-bag__act" title="下载" @click="download(a)">
           <t-icon name="download" size="15px" />
         </button>
-        <t-popconfirm theme="warning" placement="left"
-          content="删除后不可恢复，确认删除该附件吗？"
-          :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-          @confirm="remove(a)">
+        <CompactConfirm content="确定删除此附件？" @confirm="remove(a)" placement="left">
           <button type="button" class="attach-bag__act is-danger" title="删除">
             <t-icon name="delete" size="15px" />
           </button>
-        </t-popconfirm>
+        </CompactConfirm>
       </li>
     </ul>
 
@@ -65,6 +62,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import FilePreviewDialog from '@/components/business/FilePreviewDialog.vue'

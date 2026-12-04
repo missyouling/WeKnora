@@ -45,7 +45,8 @@ test('共享字段列表：内置字段不再画锁图标，删除项改为置�
   assert.doesNotMatch(opBlock, /lock-on|sfcf-used/, '操作列不得再渲染锁图标')
   // 默认菜单：图标 + 2 字文案，删除按 deletable 置灰
   assert.match(SFCL, /content: '复制', value: 'copy', prefixIcon:/)
-  assert.match(SFCL, /content: '删除',[\s\S]{0,120}theme: 'error',[\s\S]{0,80}disabled: !deletable/)
+  // 第 92 轮：禁用时不挂 error 主题（否则渲染成淡红），改为条件展开 + 全局禁用灰
+  assert.match(SFCL, /content: '删除',[\s\S]{0,220}\.\.\.\(deletable \? \{ theme: 'error' \} : \{\}\)[\s\S]{0,80}disabled: !deletable/)
   assert.match(SFCL, /const deletable = !row\.locked && row\.deletable !== false/)
 })
 
@@ -258,7 +259,7 @@ test('Demo 编辑抽屉：两段绿竖条分区 + 附件网格 + 纯图标操作
   assert.match(DEMO, /\.demo-form-wrap\[data-cols='3'\] :deep\(\.sdf-grid\)/)
   // 附件网格列数随表单列数
   assert.match(DEMO, /:class="`is-cols-\$\{attachCols\}`"/)
-  assert.match(DEMO, /\.demo-attach\.is-cols-3 \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/)
+  assert.match(DEMO, /\.demo-attach\.is-cols-3 \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); column-gap: 108px; \}/)
   // 纯图标：预览/删除按钮不出现文字
   const attachStart = DEMO.indexOf('data-demo-attach-field')
   const attachBlock = DEMO.slice(attachStart, DEMO.indexOf('data-demo-form-ext', attachStart))
@@ -278,27 +279,20 @@ test('编辑抽屉：ResizeObserver 实测宽度并在分栏切换后重绑', ()
 // ---------------------------------------------------------------------------
 // ⑧ 源文件预览 iframe + 气泡统一
 // ---------------------------------------------------------------------------
-test('源文件预览：iframe + srcdoc + 顶栏缩放/全屏，零请求', () => {
-  assert.match(DEMO, /<iframe class="demo-src-iframe" :srcdoc="sourceDocHtml" sandbox=""/)
-  assert.match(DEMO, /const sourceDocHtml = computed\(\(\) => \{/)
-  assert.match(DEMO, /<!DOCTYPE html>/)
+test('源文件预览：iframe 加载真实 PDF + 顶栏缩放/全屏，零请求', () => {
+  // 第 92 轮：演示文档换成真实两页 PDF（public/demo-sample.pdf），不再用 srcdoc 拼 HTML
+  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfUrl"/)
+  assert.match(DEMO, /const samplePdfUrl = `\$\{import\.meta\.env\.BASE_URL\}demo-sample\.pdf`/)
   assert.match(DEMO, /data-demo-src-zoom/)
   assert.match(DEMO, /data-demo-src-full/)
   assert.match(DEMO, /function zoomSource\(delta: number\)/)
-  // 演示文档不得引用任何后端地址
-  const html = DEMO.slice(DEMO.indexOf('const sourceDocHtml'), DEMO.indexOf('function escapeHtml'))
-  assert.doesNotMatch(html, /https?:\/\//, '演示文档不得引用外链')
+  assert.doesNotMatch(DEMO, /https?:\/\//, '演示侧不得引用外链资源')
 })
 
-test('气泡：统一 overlayClassName + 统一内距与按钮间距', () => {
-  assert.match(DEMO, /const CONFIRM_POPUP = \{ overlayClassName: 'demo-popconfirm' \}/)
-  // Demo 自己渲染的两处（批量删除 / 附件删除）必须挂统一类；
-  // 第三处「删字段」气泡由共享 StandardFieldConfigList 渲染（全站同一份实现，不另挂 Demo 类）
-  assert.equal((DEMO.match(/:popup-props="CONFIRM_POPUP"/g) || []).length, 2,
-    '批量删除与附件删除都必须挂统一气泡样式')
-  assert.match(DEMO, /\.demo-popconfirm \.t-popconfirm__inner \{/)
-  assert.match(DEMO, /\.demo-popconfirm \.t-popconfirm__content \{[\s\S]{0,120}padding: 14px 16px 12px;/)
-  assert.match(DEMO, /\.demo-popconfirm \.t-popconfirm__buttons \{[\s\S]{0,140}gap: 8px;/)
+test('气泡：Demo 全部走 CompactConfirm（第 92 轮全站统一实现）', () => {
+  assert.match(DEMO, /<CompactConfirm/, '删除类气泡必须用统一组件')
+  assert.doesNotMatch(DEMO, /demo-popconfirm|CONFIRM_POPUP/, '自造气泡样式必须删除')
+  assert.equal((DEMO.match(/<CompactConfirm/g) || []).length, 2, '批量删除与附件删除各一处')
 })
 
 test('引用搜索：生产侧浮层未被裁剪，Demo 侧同样 teleport', () => {

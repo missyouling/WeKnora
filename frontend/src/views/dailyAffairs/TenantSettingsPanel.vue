@@ -71,13 +71,11 @@
                     <t-button variant="text" size="small" @click="openTenantForm(t)">
                       <template #icon><t-icon name="edit" size="15px" /></template>
                     </t-button>
-                    <t-popconfirm theme="warning" :content="`确定删除租户「${t.name}」吗？`"
-                      :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }" placement="top"
-                      @confirm="removeTenant(t)">
+                    <CompactConfirm :content="`确定删除租户「${t.name}」？`" @confirm="removeTenant(t)" placement="top">
                       <t-button variant="text" size="small" class="biz-del-btn" @click.stop>
                         <template #icon><t-icon name="delete" size="16px" /></template>
                       </t-button>
-                    </t-popconfirm>
+                    </CompactConfirm>
                   </span>
                 </div>
                 <div class="tenant-card-grid">
@@ -218,6 +216,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {

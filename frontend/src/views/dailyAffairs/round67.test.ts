@@ -139,7 +139,7 @@ test('第67轮（第 91 轮改写）：人事新增自定义字段走「操作 �
   assert.doesNotMatch(src, /function addField\(/, '手输新增函数必须删除（否则是死代码）')
   // 复制入口必须可用：菜单固定两项，删除项按 deletable 置灰
   assert.match(src, /content: '复制', value: 'copy'/)
-  assert.match(src, /content: '删除',[\s\S]{0,80}disabled: !deletable/)
+  assert.match(src, /content: '删除',[\s\S]{0,160}disabled: !deletable/)
   // 复制后沿用生产命名口径（-副本 / -副本2）且 width=0 走自适应
   assert.match(src, /function duplicateField/)
 })

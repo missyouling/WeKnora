@@ -68,7 +68,8 @@ test('字段表头：必填列位于默认表头之前，且支持 showRequired 
 })
 
 test('分组胶囊：样式全局化，与生产同值（避免 Demo 出现第二种绿）', () => {
-  assert.match(SFCL, /<style lang="less">[\s\S]{0,400}\.demo-groups \.sfcf-group-tab/,
+  // 第 92 轮：全局块里又加了「下拉禁用灰」，胶囊样式前的内容变长，放宽窗口
+  assert.match(SFCL, /<style lang="less">[\s\S]{0,1600}\.demo-groups \.sfcf-group-tab/,
     '胶囊样式必须对 Demo 容器同样生效')
   assert.match(SFCL, /border-radius: 14px;/)
   assert.match(SFCL, /var\(--sfcf-brand, #00a870\)/)

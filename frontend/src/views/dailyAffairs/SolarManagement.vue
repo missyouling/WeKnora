@@ -123,15 +123,12 @@
                   <template #icon><t-icon name="view-list" size="14px" /></template>
                   打印目录
                 </t-button>
-                <t-popconfirm theme="warning"
-                  :content="`确定删除所选 ${selectedRowKeys.length} 条账单记录吗？源文件将移入删除历史。`"
-                  :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }" placement="top"
-                  @confirm="handleBatchDelete">
+                <CompactConfirm :content="`确定删除所选 ${selectedRowKeys.length} 条账单？源文件移入删除历史`" @confirm="handleBatchDelete" placement="top">
                   <t-button theme="danger" variant="outline" size="small" @click.stop>
                     <template #icon><t-icon name="delete" size="14px" /></template>
                     删除
                   </t-button>
-                </t-popconfirm>
+                </CompactConfirm>
               </div>
             </div>
           </div>
@@ -449,6 +446,7 @@ import { buildFootRow, footSpanOf, summaryScopeRows, type SummaryColumn } from '
 import { installListFootHoistAll } from './listFootHoist'
 // 逐列表尾汇总行样式（TDesign 表尾 td 拿不到 scoped 作用域）
 import './styles/list-summary-footer.css'
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import TagEditDialog from '@/views/knowledge/components/TagEditDialog.vue'
 import KbTagManageDrawer from '@/views/knowledge/components/KbTagManageDrawer.vue'
 import UtilitiesKbWizard from './UtilitiesKbWizard.vue'

@@ -180,15 +180,16 @@
          左侧放删除与重新提取，右侧由 SettingDrawer 默认渲染 取消 / 保存。 -->
     <template #footer-left>
       <slot name="footer-left" />
-      <t-popconfirm v-if="showDelete && !readonly" content="确定删除该记录吗？该操作不可恢复" @confirm="emit('delete')">
+      <CompactConfirm content="确定删除该记录？" @confirm="emit('delete')">
         <t-button variant="outline" size="small" theme="danger">删除</t-button>
-      </t-popconfirm>
+      </CompactConfirm>
       <t-button v-if="showReExtract && !readonly" variant="outline" size="small" @click="emit('re-extract')">重新提取</t-button>
     </template>
   </StandardDetailDrawer>
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { computed, ref, watch } from 'vue'
 import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 import FleetAttachmentBag from './FleetAttachmentBag.vue'

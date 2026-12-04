@@ -12,12 +12,11 @@
         <span v-else class="group-header__title" title="双击重命名分组" @dblclick.stop="startRename(g)">{{ displayLabel(g) }}</span>
         <span class="group-header__count">{{ groupCount(g.key) }}</span>
         <span v-if="!g.builtin" class="group-header__del-wrap" @click.stop>
-          <t-popconfirm theme="warning" :visible="delGroupKey === g.key" placement="bottom"
-            content="确定删除该自定义分组吗？仅空分组可删除。"
-            :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-            @confirm="doRemoveGroup(g)" @visible-change="(v: boolean) => onDelGroupVisible(g, v)">
+          <CompactConfirm content="确定删除该分组？仅空分组可删" :visible="delGroupKey === g.key" placement="bottom"
+            @confirm="doRemoveGroup(g)"
+            @update:visible="(v: boolean) => onDelGroupVisible(g, v)">
             <t-icon name="close" size="12px" class="group-header__del" />
-          </t-popconfirm>
+          </CompactConfirm>
         </span>
       </div>
       <div class="group-header group-header--add" @click="startAddGroup" title="新增分组">
@@ -53,18 +52,14 @@
               <t-switch :model-value="!!item.enabled" size="small" @update:model-value="(v: any) => toggleEnabled(item, !!v)" />
             </span>
             <span class="meter-row-actions" @click.stop>
-              <t-popconfirm theme="warning" :visible="delItemPop?.id === item.id" placement="left"
-                :content="`确定删除分类「${item.name}」吗？该分类的字段配置与提取规则将一并清除，且不可恢复。`"
-                :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-                @confirm="onItemPopRemove" @cancel="delItemPop = null"
-                @visible-change="(v: boolean) => { if (!v) delItemPop = null }">
+              <CompactConfirm :content="`确定删除分类「${item.name}」？字段与提取规则一并清除`" @confirm="onItemPopRemove" @cancel="delItemPop = null" placement="left"> { if (!v) delItemPop = null }">
                 <t-dropdown :options="itemMenuOptions(item)" placement="bottom-right" min-column-width="120px"
                   @click="(ctx: any) => onItemMenu(item, ctx.value)">
                   <t-button variant="text" size="small" shape="square">
                     <template #icon><t-icon name="more" size="16px" /></template>
                   </t-button>
                 </t-dropdown>
-              </t-popconfirm>
+              </CompactConfirm>
             </span>
           </div>
         </template>
@@ -223,16 +218,13 @@
                       <span class="sub-blank"></span>
                       <t-switch :model-value="subFieldEnabled(sf)" size="small"
                         @update:model-value="(v: any) => (sf.enabled = !!v)" />
-                      <t-popconfirm theme="warning" placement="left"
-                        :content="`确认删除子项「${sf.label || sf.key}」吗？`"
-                        :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-                        @confirm="removeSubField(row.fd, sf)">
+                      <CompactConfirm :content="`确定删除子项「${sf.label || sf.key}」？`" @confirm="removeSubField(row.fd, sf)" placement="left">
                         <t-tooltip content="删除子项" placement="top">
                           <t-button variant="text" size="small" shape="square" class="biz-del-btn">
                             <template #icon><t-icon name="delete" size="16px" /></template>
                           </t-button>
                         </t-tooltip>
-                      </t-popconfirm>
+                      </CompactConfirm>
                     </div>
                     <div class="field-config-add sub-inline-add">
                       <t-input v-model="newSubFieldLabel" size="small" class="fc-add-input"
@@ -278,16 +270,13 @@
                         <t-switch :model-value="!!ch.enabled" size="small"
                           @change="(v: any) => (ch.enabled = !!v)" />
                       </t-tooltip>
-                      <t-popconfirm theme="warning" placement="left"
-                        :content="`确认删除细项「${ch.label || ch.name}」吗？删除后账单里对应的行将不再单独统计。`"
-                        :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-                        @confirm="removeChild(ch)">
+                      <CompactConfirm :content="`确定删除细项「${ch.label || ch.name}」？账单不再单独统计该行`" @confirm="removeChild(ch)" placement="left">
                         <t-tooltip content="删除细项" placement="top">
                           <t-button variant="text" size="small" shape="square" theme="danger" class="fc-del-btn biz-del-btn">
                             <template #icon><t-icon name="delete" size="16px" /></template>
                           </t-button>
                         </t-tooltip>
-                      </t-popconfirm>
+                      </CompactConfirm>
                     </div>
                     <div class="field-config-add child-add">
                       <t-input v-model="newChildLabel" size="small" class="fc-add-input"
@@ -350,6 +339,7 @@
 </template>
 
 <script setup lang="ts">
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { ref, reactive, computed, onMounted, watch, nextTick, h } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { CopyIcon, DeleteIcon } from 'tdesign-icons-vue-next'
@@ -1883,7 +1873,8 @@ const fieldMenuOptions = (fd: any) => {
     {
       content: '删除',
       value: 'delete',
-      theme: 'error',
+      // 第 92 轮：禁用时不挂 error 主题（否则是淡红而不是标准灰）
+      ...(deletable ? { theme: 'error' } : {}),
       disabled: !deletable,
       prefixIcon: () => h(DeleteIcon, { size: '14px' }),
     },

@@ -242,7 +242,9 @@ function defaultMenu(row: StandardFieldRow) {
     {
       content: '删除',
       value: 'delete',
-      theme: 'error',
+      // 禁用态**不带 error 主题**：TDesign 的 `--theme-error` 会把禁用项染成淡红，
+      // 而我们又在全局块里统一了禁用色，两套规则叠加就会出现粉红字。
+      ...(deletable ? { theme: 'error' } : {}),
       disabled: !deletable,
       prefixIcon: () => h(DeleteIcon, { size: '14px' }),
     },
@@ -484,6 +486,23 @@ function ruleOf(name?: string): string {
 </style>
 
 <style lang="less">
+/**
+ * 第 92 轮：下拉菜单禁用项统一为「标准灰 + 禁止光标」。
+ *
+ * TDesign 对 `--theme-error.t--disabled` 只声明了 `color`，且项目里的 error 主题
+ * 规则排在其后，禁用项真机实测渲染成 rgb(227,77,89) 的淡红、光标还是 pointer。
+ * 这里用双类选择器把文字、图标与光标一起锁死；调用方也不再给禁用项挂 error 主题。
+ */
+.t-dropdown__item.t-dropdown__item--disabled,
+.t-dropdown__item.t-dropdown__item--disabled .t-icon,
+.t-dropdown__item.t-dropdown__item--disabled .t-dropdown__item-text {
+  color: var(--td-text-color-disabled);
+  cursor: not-allowed;
+}
+.t-dropdown__item.t-dropdown__item--disabled:hover {
+  background: transparent;
+}
+
 /**
  * 第 90 轮：分组胶囊样式**全局化**（限定在字段配置容器与 Demo 沙盒容器内）。
  *

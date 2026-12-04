@@ -191,8 +191,9 @@ test('内置字段：发票 3 个；车队档案「证照状态/提取状态」�
 test('明细子项删除走冒泡二次确认；items 行无箭头、无默认表头开关', () => {
   // 冒泡确认
   const subBlock = panel.slice(panel.indexOf('class="field-config-row sub-row"'))
-  assert.match(subBlock.slice(0, 2200), /<t-popconfirm[\s\S]{0,300}removeSubField\(row\.fd, sf\)/)
-  assert.match(subBlock.slice(0, 2200), /确认删除子项/)
+  // 第 92 轮：气泡统一到 CompactConfirm（紧凑单行 + 红底删除 + 文字取消）
+  assert.match(subBlock.slice(0, 2400), /<CompactConfirm[\s\S]{0,300}removeSubField\(row\.fd, sf\)/)
+  assert.match(subBlock.slice(0, 2400), /确定删除子项/)
   // 无展开箭头（点击字段名本体展开/收起）
   assert.doesNotMatch(panel, /fc-caret/, 'items 行不再渲染箭头图标')
   assert.match(panel, /class="fc-name fc-name-toggle"/)

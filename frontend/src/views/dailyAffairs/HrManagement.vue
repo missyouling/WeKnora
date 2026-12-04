@@ -232,14 +232,12 @@
               </t-button>
             </t-popconfirm>
             <!-- 第 56 轮：社保「生成汇总」下线，改为右侧常驻「生成账单」 -->
-            <t-popconfirm theme="warning" :content="`确定删除所选 ${selectedRowKeys.length} 条记录吗？删除后不可恢复。`"
-              :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }" placement="top"
-              @confirm="handleBatchDelete">
+            <CompactConfirm :content="`确定删除所选 ${selectedRowKeys.length} 条记录？`" @confirm="handleBatchDelete" placement="top">
               <t-button theme="danger" variant="outline" size="small" @click.stop>
                 <template #icon><t-icon name="delete" size="14px" /></template>
                 删除
               </t-button>
-            </t-popconfirm>
+            </CompactConfirm>
           </div>
         </template>
 
@@ -914,6 +912,7 @@ import { buildFootRow, footSpanOf, summaryScopeRows, type SummaryColumn } from '
 // 第 66 轮：合计行搬出纵向滚动容器（滚动条不再贯穿合计栏）
 import { installListFootHoistAll } from './listFootHoist'
 import './styles/list-summary-footer.css'
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { generateCatalogPdf } from './useCatalogPdf'
 import { grouped } from './formatNumber'
 import {

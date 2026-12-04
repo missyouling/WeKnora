@@ -73,14 +73,12 @@
             <template #icon><t-icon name="file-paste" size="14px" /></template>
             打印目录
           </t-button>
-          <t-popconfirm theme="warning" :content="deleteHint"
-            :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }" placement="top"
-            @confirm="handleDelete">
+          <CompactConfirm :content="deleteHint" placement="top" @confirm="handleDelete">
             <t-button theme="danger" variant="outline" size="small" @click.stop>
               <template #icon><t-icon name="delete" size="14px" /></template>
               删除
             </t-button>
-          </t-popconfirm>
+          </CompactConfirm>
         </template>
       </BusinessFilterBar>
 
@@ -302,6 +300,7 @@ import { buildFootRow, footSpanOf, summaryScopeRows } from './listSummary'
 // 第 66 轮：合计行搬出纵向滚动容器（滚动条不再贯穿合计栏）
 import { installListFootHoistAll } from './listFootHoist'
 import './styles/list-summary-footer.css'
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { filterRowsByPendingFiles } from './invoicePendingGate'
 import { fleetHistoryFilesOf } from './fleetHistoryStats'
 import {
@@ -1417,8 +1416,8 @@ async function batchRetry(kind: 'parse' | 'extract') {
 
 const deleteHint = computed(() =>
   isArchive.value
-    ? `确定删除所选 ${selectedRows.value.length} 项吗？文件将从知识库移除。`
-    : `确定删除所选 ${selectedRows.value.length} 条记录吗？删除后不可恢复。`,
+    ? `确定删除所选 ${selectedRows.value.length} 项？文件将从知识库移除`
+    : `确定删除所选 ${selectedRows.value.length} 条记录？`,
 )
 
 async function handleDelete() {

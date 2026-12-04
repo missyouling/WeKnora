@@ -168,15 +168,12 @@
               <template #icon><t-icon name="print" size="14px" /></template>
               打印
             </t-button>
-            <t-popconfirm theme="warning"
-              :content="`确定删除所选 ${selectedKeys.size} 条记录吗？`"
-              :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }" placement="top"
-              @confirm="handleDelete">
+            <CompactConfirm :content="`确定删除所选 ${selectedKeys.size} 条记录？`" @confirm="handleDelete" placement="top">
               <t-button theme="danger" variant="outline" size="small" @click.stop>
                 <template #icon><t-icon name="delete" size="14px" /></template>
                 删除
               </t-button>
-            </t-popconfirm>
+            </CompactConfirm>
           </div>
         </div>
       </div>
@@ -228,6 +225,7 @@ import BusinessFilterBar from './BusinessFilterBar.vue'
 import MeterRecordDrawer from './MeterRecordDrawer.vue'
 // 行内展开徽标的唯一样式源（与「费用清单」共用，避免各写一套）
 import './styles/row-expand-toggle.css'
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import PrintPreviewDialog from './PrintPreviewDialog.vue'
 import type { FilterFieldSpec, FilterState } from './businessFilter'
 import { colWidthOf, distributeSurplus } from './columnWidth'
