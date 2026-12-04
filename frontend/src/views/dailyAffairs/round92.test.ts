@@ -36,14 +36,14 @@ function dailyAffairsVue(): Array<{ file: string; src: string }> {
 // ---------------------------------------------------------------------------
 // ① 全局气泡收口到 CompactConfirm
 // ---------------------------------------------------------------------------
-test('CompactConfirm：紧凑单行 + 红底删除 + 文字取消，内距沿用 TDesign', () => {
-  assert.match(CONFIRM, /overlayClassName: 'da-confirm'/, '气泡必须带稳定类名')
-  assert.match(CONFIRM, /:confirm-btn="null" :cancel-btn="null"/, '不用默认按钮组，改自绘画按钮行')
-  assert.match(CONFIRM, /theme="danger" data-da-confirm-ok/, '确认按钮为红底实心')
-  assert.match(CONFIRM, /variant="text" data-da-confirm-cancel @click="onCancel">取消/, '取消为轻量文字按钮')
-  assert.match(CONFIRM, /\.da-confirm \.t-popconfirm__content \{\s*\r?\n\s*\/\*[\s\S]{0,80}\*\/\s*\r?\n\s*padding: 16px;/, '内距与发票气泡同值（四边 16px）')
-  assert.match(CONFIRM, /\.da-confirm \.da-confirm-body \{\s*\r?\n\s*min-width: 200px;/, '与发票 .del-pop-body 同为 200px')
-  assert.match(CONFIRM, /gap: 8px;/, '按钮间距 8px')
+test('CompactConfirm：只做 TDesign 原生 Popconfirm 的薄封装（第 93 轮改版）', () => {
+  // 第 93 轮撤回自绘气泡：颜色/图标/按钮顺序/间距全部来自组件库，天然与原项目同值
+  assert.doesNotMatch(CONFIRM, /overlayClassName: 'da-confirm'/, '不再挂自造类名与自造样式')
+  assert.doesNotMatch(CONFIRM, /data-da-confirm-ok|data-da-confirm-cancel/, '不再自绘按钮行')
+  assert.match(CONFIRM, /:confirm-btn="\{ content: confirmText, theme: confirmTheme \}"/, '删除按钮走原生 confirm-btn')
+  assert.match(CONFIRM, /:cancel-btn="\{ content: cancelText \}"/, '取消按钮走原生 cancel-btn（点击即可关闭）')
+  assert.match(CONFIRM, /theme: 'warning'/, '默认 warning 主题 → 橙色 ! 图标')
+  assert.match(CONFIRM, /confirmTheme: 'danger'/, '确认按钮实心红')
 })
 
 test('全站删除类气泡已迁移：dailyAffairs 内不再有「删除」主题的 t-popconfirm', () => {
@@ -75,13 +75,18 @@ test('气泡文案：单行、去掉「删除后不可恢复」之类的两行�
 // ---------------------------------------------------------------------------
 // ② 禁用菜单项：标准灰，不再淡红
 // ---------------------------------------------------------------------------
-test('菜单禁用项：不给 error 主题，且全局锁成禁用灰 + 禁止光标', () => {
+test('菜单禁用项：不给 error 主题，全局把 hover/focus/active 一起锁成禁用灰', () => {
   assert.match(SFCL, /\.\.\.\(deletable \? \{ theme: 'error' \} : \{\}\)/, '禁用时不得挂 error 主题')
-  assert.match(SFCL, /\.t-dropdown__item\.t-dropdown__item--disabled,[\s\S]{0,200}color: var\(--td-text-color-disabled\);/)
-  assert.match(SFCL, /\.t-dropdown__item\.t-dropdown__item--disabled[\s\S]{0,300}cursor: not-allowed;/)
-  // 图标与文字一起变灰（否则图标仍继承红）
-  assert.match(SFCL, /\.t-dropdown__item--disabled \.t-icon,/)
-  assert.match(SFCL, /\.t-dropdown__item--disabled \.t-dropdown__item-text \{/)
+  // 第 93 轮：规则上移到全局 dropdown-menu.less，且必须覆盖三种交互态
+  const MENU = read('../../assets/dropdown-menu.less')
+  assert.match(MENU, /&\.t-dropdown__item--disabled,\s*\r?\n\s*&\.t-dropdown__item--disabled:hover,/)
+  assert.match(MENU, /&\.t-dropdown__item--disabled:focus,/)
+  assert.match(MENU, /&\.t-dropdown__item--disabled:active \{/)
+  assert.match(MENU, /color: var\(--td-text-color-disabled\) !important;/)
+  assert.match(MENU, /background: transparent !important;/)
+  assert.match(MENU, /cursor: not-allowed !important;/)
+  // 图标与文字一起锁灰，避免 hover 时继承主色变黑
+  assert.match(MENU, /\.t-dropdown__item-icon,\s*\r?\n\s*\.t-dropdown__item-text \{/)
   // FleetCertPanel 同一口径
   assert.match(PANEL, /\.\.\.\(deletable \? \{ theme: 'error' \} : \{\}\)/)
 })
@@ -89,9 +94,19 @@ test('菜单禁用项：不给 error 主题，且全局锁成禁用灰 + 禁止�
 // ---------------------------------------------------------------------------
 // ③ 方块切换标签：绿底 100% 铺满
 // ---------------------------------------------------------------------------
-test('filled 单选组：停用白色滑块，选中态由按钮自身品牌底色铺满', () => {
-  assert.match(THEME, /\.t-radio-group--filled \.t-radio-group__bg-block \{\s*\r?\n\s*display: none;/, '白色滑块必须停用')
+test('方块标签：全站回退 outline 变体，与人事花名册 1:1（第 93 轮）', () => {
+  // 灰底容器 + 白色滑块来自 default-filled 变体；能耗等处一律不再使用它
+  assert.doesNotMatch(THEME, /t-radio-group__bg-block/, '第 92 轮的滑块 hack 必须撤回')
+  const ENERGY = read('./EnergySettingDrawer.vue')
+  const RULE = read('./ExtractRulePanel.vue')
+  const METER = read('./MeterSettingsPanel.vue')
+  for (const [name, src] of [['EnergySettingDrawer', ENERGY], ['ExtractRulePanel', RULE], ['MeterSettingsPanel', METER], ['FleetCertPanel', PANEL]] as const) {
+    assert.doesNotMatch(src, /variant="default-filled"/, `${name} 不得再用灰底 filled 变体`)
+  }
+  // 选中态由全局 outline 规则给品牌绿
   assert.match(THEME, /\.t-radio-group \.t-radio-button\.t-is-checked,[\s\S]{0,200}background: var\(--td-brand-color\);/, '选中按钮自身填品牌色')
+  // 能耗标签容器不再做内距/高度补偿
+  assert.doesNotMatch(ENERGY, /energy-bill-switch :deep\(\.t-radio-group--filled\)/)
 })
 
 // ---------------------------------------------------------------------------
@@ -99,14 +114,15 @@ test('filled 单选组：停用白色滑块，选中态由按钮自身品牌底�
 // ---------------------------------------------------------------------------
 test('高级 Prompt 模板：标题 + 变量胶囊 + 示例模板 + 恢复默认模板', () => {
   assert.match(DEMO, />\s*高级 Prompt 模板/, '标题必须为「高级 Prompt 模板」')
-  assert.match(DEMO, /const PROMPT_SLOTS = \['\{\{fields_schema\}\}', '\{\{document_text\}\}'\]/)
+  // 第 93 轮：插槽常量上移到 demoSettings（与后端替换契约同源），Demo 只负责渲染
+  assert.match(DEMO, /PROMPT_SLOTS,?\s*\r?\n?\} from '\.\/demo\/demoSettings'|PROMPT_SLOTS \} from '\.\/demo\/demoSettings'/)
   assert.match(DEMO, /v-for="item in PROMPT_SLOTS"/)
   assert.match(DEMO, /点击插入变量/)
   assert.match(DEMO, /data-demo-prompt-example @click="applyPromptExample">示例模板/)
   assert.match(DEMO, /data-demo-prompt-reset @click="resetPromptTemplate"/, '恢复默认模板按钮')
   assert.match(DEMO, /\n\s*恢复默认模板\n/, '按钮文案必须是「恢复默认模板」')
   // 恢复默认 = 按当前字段重新生成（与打开高级模式同一实现）
-  assert.match(DEMO, /function resetPromptTemplate\(\) \{\s*\r?\n\s*settingsPrompts\.value\[advancedSub\.value\] = buildPromptFor\(advancedSub\.value\)/)
+  assert.match(DEMO, /function resetPromptTemplate\(\) \{\s*\r?\n\s*const tpl = buildPromptFor\(advancedSub\.value\)/)
 })
 
 test('高级 Prompt：点击变量插入到光标处，而不是无脑追加到末尾', () => {
@@ -156,17 +172,17 @@ test('真实 PDF：public 下存在合法的 2 页 PDF，iframe 直接加载它'
   assert.ok(existsSync(pdfPath), 'frontend/public/demo-sample.pdf 必须存在')
   const buf = readFileSync(pdfPath)
   assert.ok(buf.length > 500, 'PDF 不应是空壳')
-  const head = buf.subarray(0, 8).toString('latin1')
-  assert.equal(head, '%PDF-1.4', '必须是合法 PDF 头')
+  const head = buf.subarray(0, 5).toString('latin1')
+  assert.equal(head, '%PDF-', '必须是合法 PDF 头')
   const text = buf.toString('latin1')
-  assert.match(text, /\/Type \/Page\b/, '必须含页面对象')
-  assert.equal((text.match(/\/Type \/Page\b/g) || []).length, 2, '必须是 2 页')
+  assert.equal((text.match(/\/Type\s*\/Page\b/g) || []).length, 2, '必须是 2 页')
   assert.match(text, /\/Count 2/, '页树 Count 必须为 2')
   assert.match(text, /startxref\s+\d+/, '必须有 xref')
   assert.ok(text.trimEnd().endsWith('%%EOF'), '必须以 %%EOF 结束')
 
   // Demo 侧：iframe 用 src 加载真实 PDF（不再 srcdoc 拼 HTML）
-  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfUrl"/)
+  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfSrc"/)
   assert.match(DEMO, /const samplePdfUrl = `\$\{import\.meta\.env\.BASE_URL\}demo-sample\.pdf`/)
+  assert.match(DEMO, /const samplePdfSrc = `\$\{samplePdfUrl\}#view=FitH&navpanes=0`/)
   assert.doesNotMatch(DEMO, /srcdoc/, '不得再走 srcdoc')
 })

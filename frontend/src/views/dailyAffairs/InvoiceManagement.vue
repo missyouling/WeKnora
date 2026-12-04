@@ -73,14 +73,16 @@
                     </div>
                     <div v-else class="del-pop-title">确定删除所选 {{ selectedRowKeys.length }} 条发票记录吗？删除后不可恢复。</div>
                     <div class="del-pop-actions">
+                      <!-- 第 93 轮：按钮顺序与原项目确认气泡一致 —— 取消在左（浅色底），
+                           危险操作在右（实心红）；多页文件时把「删除此页 / 删除文件」放在右侧。 -->
                       <template v-if="delMultiCount > 0">
-                        <t-button size="small" theme="danger" @click="confirmPageDelete">删除此页</t-button>
+                        <t-button size="small" @click="closeDelPop">取消</t-button>
                         <t-button size="small" theme="danger" variant="outline" @click="confirmFileDelete">删除文件</t-button>
-                        <t-button size="small" variant="text" @click="closeDelPop">取消</t-button>
+                        <t-button size="small" theme="danger" @click="confirmPageDelete">删除此页</t-button>
                       </template>
                       <template v-else>
+                        <t-button size="small" @click="closeDelPop">取消</t-button>
                         <t-button size="small" theme="danger" @click="confirmPageDelete">删除</t-button>
-                        <t-button size="small" variant="text" @click="closeDelPop">取消</t-button>
                       </template>
                     </div>
                   </div>

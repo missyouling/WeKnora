@@ -117,14 +117,6 @@
     opacity: 0.9;
 }
 
-/* 方块单选组（variant="default-filled"）：TDesign 用一块**白色滑块**画选中态，
-   滑块尺寸由 JS 按当前按钮量出来。只要字体/内距/标签文案一变，滑块就与按钮错位，
-   真机表现就是「绿底只盖住文字、外面套一圈白框」。
-   这里直接停用滑块，选中态改由按钮自身的品牌底色铺满（下方 .t-is-checked 规则）。 */
-.t-radio-group--filled .t-radio-group__bg-block {
-    display: none;
-}
-
 /* 全局 t-radio-button outline 选中态：填充品牌色（绿底白字） */
 .t-radio-group .t-radio-button {
     border-color: var(--td-component-stroke);

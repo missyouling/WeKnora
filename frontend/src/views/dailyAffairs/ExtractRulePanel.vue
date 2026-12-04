@@ -6,7 +6,7 @@
            第 78 轮：维保记录（一般维修 / 二级维护）同样用方块标签 —— 只有 2 个分类时
            下拉是多余的一步点击，平铺标签一眼可见。 -->
       <div v-if="(isEnergyScope || blockTabScope) && certTypeOptions.length" class="energy-type-tabs" data-extract-type-tabs>
-        <t-radio-group :model-value="certType" variant="default-filled" size="small" @change="onCertTypeTabChange">
+        <t-radio-group :model-value="certType" size="small" @change="onCertTypeTabChange">
           <t-radio-button v-for="o in certTypeOptions" :key="o.value" :value="o.value">{{ o.label }}</t-radio-button>
         </t-radio-group>
       </div>

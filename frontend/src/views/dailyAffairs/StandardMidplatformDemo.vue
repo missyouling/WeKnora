@@ -154,6 +154,11 @@
               <t-textarea v-model="promptModel" class="demo-prompt-area" :autosize="{ minRows: 8, maxRows: 20 }"
                 :placeholder="PROMPT_PLACEHOLDER" data-demo-prompt />
             </div>
+            <!-- 第 93 轮：占位变量缺失的轻量提醒（删掉 {{fields_schema}} / {{document_text}} 时立即出现） -->
+            <div v-if="promptMissing.length" class="demo-prompt-warn" data-demo-prompt-warn>
+              <t-icon name="error-circle-filled" size="14px" />
+              模板缺少必需变量 {{ promptMissing.join(' / ') }}，保存后该部分内容不会注入提示词
+            </div>
             <div class="demo-advanced-actions">
               <t-button variant="outline" size="small" data-demo-prompt-reset @click="resetPromptTemplate">
                 恢复默认模板
@@ -256,33 +261,15 @@
           <div v-if="sourceOpen" class="demo-src-frame" data-demo-source-panel>
             <div class="demo-src-bar">
               <span class="demo-src-name" :title="formModel['名称']">{{ formModel['名称'] || '未命名源文件' }}</span>
-              <div class="demo-src-tools">
-                <span class="demo-src-zoom" data-demo-src-zoom>{{ srcZoom }}%</span>
-                <t-button variant="text" size="small" shape="square" title="缩小" data-demo-src-zoom-out
-                  :disabled="srcZoom <= 70" @click="zoomSource(-10)">
-                  <template #icon><t-icon name="zoom-out" size="16px" /></template>
-                </t-button>
-                <t-button variant="text" size="small" shape="square" title="放大" data-demo-src-zoom-in
-                  :disabled="srcZoom >= 150" @click="zoomSource(10)">
-                  <template #icon><t-icon name="zoom-in" size="16px" /></template>
-                </t-button>
-                <t-button variant="text" size="small" shape="square" title="适应高度" data-demo-src-reset
-                  @click="srcZoom = 100">
-                  <template #icon><t-icon name="refresh" size="16px" /></template>
-                </t-button>
-                <t-button variant="text" size="small" shape="square" title="全屏" data-demo-src-full
-                  @click="sourceFull = !sourceFull">
-                  <template #icon><t-icon :name="sourceFull ? 'fullscreen-exit' : 'fullscreen'" size="16px" /></template>
-                </t-button>
-              </div>
             </div>
-            <div class="demo-src-stage" :class="{ 'is-full': sourceFull }">
+            <div class="demo-src-stage">
               <!-- 真实两页 PDF（frontend/public/demo-sample.pdf），与原项目知识库预览同样
-                   用 <iframe> 直接交给浏览器内置阅读器 —— 页码 / 缩放 / 旋转 / 下载 / 打印都来自浏览器本身。
+                   用 <iframe> 直接交给浏览器内置阅读器 —— 页码 / 缩放 / 旋转 / 下载 / 打印
+                   全部来自浏览器原生工具栏（第 93 轮删掉自造的 100% / ± 缩放 / 全屏按钮组）。
+                   `#view=FitH` 让页面按容器宽度自适应，最窄抽屉下也不会出现横向滚动条。
                    不写 sandbox：PDF 阅读器是插件，沙箱会把它挡掉（原项目同样不加）。 -->
-              <iframe class="demo-src-iframe" :src="samplePdfUrl" data-demo-source-iframe
-                :title="`${formModel['名称'] || '源文件'}预览`"
-                :style="{ width: `${srcZoom}%`, height: `${srcZoom}%` }" />
+              <iframe class="demo-src-iframe" :src="samplePdfSrc" data-demo-source-iframe
+                :title="`${formModel['名称'] || '源文件'}预览`" />
             </div>
           </div>
         </div>
@@ -317,7 +304,9 @@ import { useTableHeaderFix } from './useTableHeaderFix'
 import { budgetColumnWidths, type BudgetColumnInput } from './demo/columnBudget'
 import { validateForm, isValid, syncBirthdayFromIdCard } from './demo/demoValidation'
 import { downloadXlsxTemplate } from './demo/demoXlsx'
-import { buildExtractPrompt, nextCopyFieldName, splitFieldSections } from './demo/demoSettings'
+import {
+  buildExtractPrompt, missingPromptSlots, nextCopyFieldName, splitFieldSections, PROMPT_SLOTS,
+} from './demo/demoSettings'
 import { sortRowsForList, DEFAULT_SORT_KEY } from './demo/demoList'
 import { formColumnsOf, attachmentColumnsOf, type FormColumns } from './demo/demoLayout'
 import DemoListPrint from './demo/DemoListPrint.vue'
@@ -762,8 +751,7 @@ const settingsTabs = computed(() => {
   return tabs
 })
 
-/** 与「设置 · 能耗」一致的变量插槽（顺序也一致）。 */
-const PROMPT_SLOTS = ['{{fields_schema}}', '{{document_text}}']
+/** 与「设置 · 能耗」一致的变量插槽（顺序也一致，来自 demoSettings，生产同款契约）。 */
 const PROMPT_PLACEHOLDER = '你是一个单据信息提取助手。请从以下文档中提取结构化信息：{{document_text}}。\n需要提取的字段定义见 {{fields_schema}}，严格按字段名输出 JSON，未找到的字段输出 null，不臆造内容。'
 /** 「示例模板」按能耗同款内容填充（含两个插槽）。 */
 const PROMPT_EXAMPLE = `你是一个单据信息提取助手。请从以下文档中提取结构化信息：{{document_text}}
@@ -780,6 +768,9 @@ const promptModel = computed<string>({
   get: () => settingsPrompts.value[advancedSub.value] || '',
   set: (v: string) => { settingsPrompts.value[advancedSub.value] = v },
 })
+
+/** 当前模板缺哪些必需占位变量（空数组 = 完整，可直接交给后端提取器）。 */
+const promptMissing = computed(() => missingPromptSlots(promptModel.value))
 
 /** 点击变量胶囊：插到光标处（无光标则追加），并把光标移到插入内容之后。 */
 function insertPromptSlot(slot: string) {
@@ -802,7 +793,12 @@ function applyPromptExample() {
 
 /** 恢复默认：按当前子分类启用的字段 + 规则重新生成（与打开高级模式时同一份实现）。 */
 function resetPromptTemplate() {
-  settingsPrompts.value[advancedSub.value] = buildPromptFor(advancedSub.value)
+  const tpl = buildPromptFor(advancedSub.value)
+  if (!tpl) {
+    MessagePlugin.warning('当前子分类没有启用字段，无法生成默认模板')
+    return
+  }
+  settingsPrompts.value[advancedSub.value] = tpl
   MessagePlugin.success('已恢复默认模板')
 }
 
@@ -1000,8 +996,6 @@ const saving = ref(false)
 const previewOpen = ref(false)
 const previewIndex = ref(0)
 const sourceOpen = ref(false)
-const sourceFull = ref(false)
-const srcZoom = ref(100)
 
 const recordTitle = computed(() => (editingId.value ? '记录详情' : '新增记录'))
 const formAttachments = computed<Array<{ name: string }>>(() => (Array.isArray(formModel.value['附件'])
@@ -1084,10 +1078,8 @@ watch(requiredCss, applyRequiredCss, { immediate: true })
 
 /** 真实示例 PDF（随前端静态资源发布，零后端请求）。 */
 const samplePdfUrl = `${import.meta.env.BASE_URL}demo-sample.pdf`
-
-function zoomSource(delta: number) {
-  srcZoom.value = Math.min(150, Math.max(70, srcZoom.value + delta))
-}
+/** 追加浏览器原生阅读器的「适应宽度」参数：抽屉最窄 680px 下也不出现横向滚动条。 */
+const samplePdfSrc = `${samplePdfUrl}#view=FitH&navpanes=0`
 
 function hydrate(row?: DemoRow) {
   const next: Record<string, any> = {}
@@ -1107,8 +1099,6 @@ function resetDrawerState() {
   previewOpen.value = false
   previewIndex.value = 0
   sourceOpen.value = false
-  sourceFull.value = false
-  srcZoom.value = 100
 }
 
 function openCreate() {
@@ -1495,29 +1485,38 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--td-text-color-primary);
 }
-.demo-src-tools { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
-.demo-src-zoom {
-  min-width: 40px;
-  text-align: right;
-  font-size: 11px;
-  color: var(--td-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-}
+/**
+ * 源文件预览舞台（第 93 轮）：
+ *  · 不再自造缩放 —— 交互全部交给浏览器原生 PDF 工具栏，这里只给一个固定高度的框；
+ *  · `overflow: hidden` 是关键：iframe 已经按 `#view=FitH` 适应宽度，
+ *    再套一层 auto 会被 iframe 的 1px 边框/滚动条撑出底部横向滚动条（真机踩过）。
+ */
 .demo-src-stage {
-  display: flex;
-  justify-content: center;
   height: 460px;
-  padding: 10px;
-  overflow: auto;
-  &.is-full { height: 640px; }
+  padding: 0;
+  overflow: hidden;
+  background: var(--td-bg-color-secondarycontainer);
 }
 .demo-src-iframe {
-  flex: 0 0 auto;
-  min-width: 60%;
+  display: block;
+  width: 100%;
+  height: 100%;
   border: 0;
-  border-radius: 4px;
   background: #fff;
-  box-shadow: var(--td-shadow-1);
+}
+
+/* 高级模板缺失必需变量时的轻量提醒（13px，品牌红，不抢正文） */
+.demo-prompt-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--td-error-color-1, #fff0ed);
+  color: var(--td-error-color-6, #d54941);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 /* ---- 附件预览（左栏） ---- */

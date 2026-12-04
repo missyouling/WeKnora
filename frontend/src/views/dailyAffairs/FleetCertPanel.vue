@@ -52,7 +52,12 @@
               <t-switch :model-value="!!item.enabled" size="small" @update:model-value="(v: any) => toggleEnabled(item, !!v)" />
             </span>
             <span class="meter-row-actions" @click.stop>
-              <CompactConfirm :content="`确定删除分类「${item.name}」？字段与提取规则一并清除`" @confirm="onItemPopRemove" @cancel="delItemPop = null" placement="left"> { if (!v) delItemPop = null }">
+              <!-- 第 93 轮：修复模板泄露（同历史抽屉）—— 属性尾巴 `{ if (!v) ... }">`
+                   被当成文本节点渲染，且丢失了 `:visible` 受控绑定。 -->
+              <CompactConfirm :content="`确定删除分类「${item.name}」？字段与提取规则一并清除`"
+                :visible="delItemPop?.id === item.id" placement="left"
+                @confirm="onItemPopRemove" @cancel="delItemPop = null"
+                @update:visible="(v: boolean) => { if (!v) delItemPop = null }">
                 <t-dropdown :options="itemMenuOptions(item)" placement="bottom-right" min-column-width="120px"
                   @click="(ctx: any) => onItemMenu(item, ctx.value)">
                   <t-button variant="text" size="small" shape="square">
@@ -87,7 +92,7 @@
               <!-- 第 76 轮：保险单专属 3 个配置标签（交强险 / 商业险 / 险种类别）。
                    数据仍是一个「保险单」分类，标签只过滤 subs.group 前缀。 -->
               <div v-if="props.insuranceTabs" class="fc-insurance-tabs" data-insurance-tabs>
-                <t-radio-group v-model="fieldTab" variant="default-filled" size="small">
+                <t-radio-group v-model="fieldTab" size="small">
                   <t-radio-button v-for="t in INSURANCE_TABS" :key="t" :value="t">{{ t }}</t-radio-button>
                 </t-radio-group>
               </div>

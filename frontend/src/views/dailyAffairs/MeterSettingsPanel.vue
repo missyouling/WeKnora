@@ -13,7 +13,7 @@
          介质切换由本面板自持（父级 v-model:category），既保证同一行布局，
          也让切换时整块重置草稿（三介质互不串写）。 -->
     <div class="settings-head" data-meter-toolbar>
-      <t-radio-group :model-value="props.category" variant="default-filled" size="small"
+      <t-radio-group :model-value="props.category" size="small"
         data-meter-tabs @change="onCategoryChange">
         <t-radio-button value="electricity">电表</t-radio-button>
         <t-radio-button value="water">水表</t-radio-button>

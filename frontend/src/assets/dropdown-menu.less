@@ -450,6 +450,28 @@
       color: var(--td-text-color-primary);
     }
 
+    /**
+     * 第 93 轮：禁用项（内置字段的「删除」）在任何鼠标态下都必须纹丝不动。
+     *
+     * TDesign 自带 `--theme-default.--disabled:hover` 会给背景上 hover 灰，
+     * 而本文件上面的 `&:hover { color: primary }` 又把文字从禁用灰刷回主色 ——
+     * 真机表现就是「鼠标一放上去，灰色菜单项变黑」。禁用态与交互态无关，
+     * 这里用 !important 把颜色 / 背景 / 光标一起锁死（三态 + 图标 + 文本）。
+     */
+    &.t-dropdown__item--disabled,
+    &.t-dropdown__item--disabled:hover,
+    &.t-dropdown__item--disabled:focus,
+    &.t-dropdown__item--disabled:active {
+      color: var(--td-text-color-disabled) !important;
+      background: transparent !important;
+      cursor: not-allowed !important;
+
+      .t-dropdown__item-icon,
+      .t-dropdown__item-text {
+        color: var(--td-text-color-disabled) !important;
+      }
+    }
+
     .t-dropdown__item-text {
       color: inherit !important;
       font-size: var(--app-text-base) !important;

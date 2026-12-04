@@ -59,6 +59,30 @@ export function splitFieldSections<T extends { group?: string }>(
  *  3. 配了正则的字段追加「兜底正则」，让模型知道该字段允许被正则二次命中；
  *  4. 没有任何启用字段时返回空串（组件据此显示占位提示，而不是编一句假话）。
  */
+/**
+ * 提取 Prompt 的两个**必需**占位变量 —— 与后端 Go 提取器的替换契约一致：
+ *  · `{{fields_schema}}`：`service.BuildFieldsSchema` 生成的 JSON Schema（字段名 + 类型），
+ *    字段的「规则 / 兜底正则」由下面的字段清单行负责描述；
+ *  · `{{document_text}}`：文档原文注入点（`BuildExtractSystemPrompt` 会把它包成
+ *    `<document>…</document>`，再由提取链路填入正文）。
+ *
+ * 少任何一个都不行：缺 schema 时后端只会用 `EnsureFieldsSchemaSlot` 在末尾补一段
+ * 光秃秃的 schema，用户写的口径全部失效；缺 document_text 时提示词里根本没有原文位置。
+ */
+export const PROMPT_SLOTS = ['{{fields_schema}}', '{{document_text}}'] as const
+
+/**
+ * 根据当前子分类**实际启用**的字段、数据类型与字段级正则动态生成提取 Prompt。
+ *
+ * 规则：
+ *  1. 只写启用字段（禁用字段不应出现在提示里，否则会诱导模型多提字段）；
+ *  2. 每行形如 `1. 名称（单行文本，必填）`；
+ *  3. 配了正则的字段追加「兜底正则」，让模型知道该字段允许被正则二次命中；
+ *  4. 没有任何启用字段时返回空串（组件据此显示占位提示，而不是编一句假话）；
+ *  5. 生成结果**必须同时包含** `{{fields_schema}}` 与 `{{document_text}}`
+ *     （第 93 轮修正：第 92 轮的默认模板只有自然语言，没有插槽，
+ *      点「恢复默认模板」后高级参数实际不生效）。
+ */
 export function buildExtractPrompt(input: {
   scopeLabel: string
   fields: readonly PromptField[]
@@ -67,9 +91,7 @@ export function buildExtractPrompt(input: {
   const enabled = input.fields.filter((f) => f.enabled !== false)
   if (!enabled.length) return ''
   const scope = String(input.scopeLabel || '').trim()
-  const head = scope
-    ? `请从「${scope}」原文中提取以下字段，按字段名原样回填；原文未出现的字段留空，不要推测。`
-    : '请从原文中提取以下字段，按字段名原样回填；原文未出现的字段留空，不要推测。'
+  const subject = scope ? `「${scope}」` : '当前单据'
 
   const lines = enabled.map((f, i) => {
     const type = DATA_TYPE_LABEL[f.dataType] || f.dataType || '单行文本'
@@ -80,7 +102,29 @@ export function buildExtractPrompt(input: {
     return `${i + 1}. ${f.label || f.name}（${tags.join('，')}${tail}）`
   })
 
-  return `${head}\n\n${lines.join('\n')}`
+  return [
+    `你是一个${subject}信息提取助手，负责从上传文档中提取结构化字段。`,
+    '',
+    '【提取原则】',
+    '1. 只提取文档中真实出现的内容；文档没有的字段一律留空（数组留 []、数字留 0），严禁编造或推测。',
+    '2. 日期统一为 YYYY-MM-DD；金额与数字只保留数值本体，去掉千分位逗号与货币符号。',
+    '3. 同一字段在文档中多次出现时取信息最完整的一处；严格按字段的「规则 / 兜底正则」取值。',
+    '',
+    '【字段与规则】',
+    '{{fields_schema}}',
+    '',
+    '【字段口径】',
+    lines.join('\n'),
+    '',
+    '【待提取文档】',
+    '{{document_text}}',
+  ].join('\n')
+}
+
+/** 高级模板缺失的必需占位变量（空数组表示模板完整）。 */
+export function missingPromptSlots(template: string): string[] {
+  const tpl = String(template || '')
+  return PROMPT_SLOTS.filter((slot) => !tpl.includes(slot))
 }
 
 /**

@@ -115,12 +115,12 @@
           </t-tooltip>
 
           <div class="sfcf-op">
-            <t-popconfirm theme="warning" :visible="delName === row.name" placement="left"
-              :popup-props="{ overlayClassName: 'sfcf-confirm' }"
-              :content="`确定删除字段「${row.label || row.name}」吗？该字段将不可恢复。`"
-              :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
+            <!-- 第 93 轮：删除确认改用全站唯一的 CompactConfirm（= 原项目 Popconfirm
+                 原生形态：橙色 ! + 取消在左 / 删除在右），不再单独维护一套气泡样式。 -->
+            <CompactConfirm :visible="delName === row.name" placement="left"
+              :content="`确定删除字段「${row.label || row.name}」？该字段将不可恢复。`"
               @confirm="$emit('remove', row)" @cancel="$emit('del-visible', '')"
-              @visible-change="(v: boolean) => { if (!v) $emit('del-visible', '') }">
+              @update:visible="(v: boolean) => { if (!v) $emit('del-visible', '') }">
               <!-- 第 91 轮：trigger 明确为 click。TDesign 的 Dropdown 默认 **hover** 触发，
                    鼠标点 ⋮ 什么都不发生，用户会以为「没有菜单」；
                    提示气泡是受控 visible（只在选中「删除」后打开），因此不会与 click 抢事件。 -->
@@ -131,7 +131,7 @@
                   <template #icon><t-icon name="more" size="15px" /></template>
                 </t-button>
               </t-dropdown>
-            </t-popconfirm>
+            </CompactConfirm>
           </div>
         </div>
 
@@ -153,6 +153,7 @@
 <script setup lang="ts">
 import { h } from 'vue'
 import { CopyIcon, DeleteIcon } from 'tdesign-icons-vue-next'
+import CompactConfirm from './CompactConfirm.vue'
 
 /** 一行字段（或来源区块标题）的渲染描述。 */
 export interface StandardFieldRow {
@@ -487,21 +488,9 @@ function ruleOf(name?: string): string {
 
 <style lang="less">
 /**
- * 第 92 轮：下拉菜单禁用项统一为「标准灰 + 禁止光标」。
- *
- * TDesign 对 `--theme-error.t--disabled` 只声明了 `color`，且项目里的 error 主题
- * 规则排在其后，禁用项真机实测渲染成 rgb(227,77,89) 的淡红、光标还是 pointer。
- * 这里用双类选择器把文字、图标与光标一起锁死；调用方也不再给禁用项挂 error 主题。
+ * 第 93 轮：禁用「删除」项的鼠标态锁死写在全局 `@/assets/dropdown-menu.less`
+ * （下拉被 teleport 到 body，这里的选择器根本命中不到），本组件不再重复声明。
  */
-.t-dropdown__item.t-dropdown__item--disabled,
-.t-dropdown__item.t-dropdown__item--disabled .t-icon,
-.t-dropdown__item.t-dropdown__item--disabled .t-dropdown__item-text {
-  color: var(--td-text-color-disabled);
-  cursor: not-allowed;
-}
-.t-dropdown__item.t-dropdown__item--disabled:hover {
-  background: transparent;
-}
 
 /**
  * 第 90 轮：分组胶囊样式**全局化**（限定在字段配置容器与 Demo 沙盒容器内）。
@@ -562,44 +551,4 @@ function ruleOf(name?: string): string {
   color: #fff;
 }
 
-/**
- * 第 91 轮：删字段确认气泡的统一口径。
- *
- * 气泡被 teleport 到 body，页面作用域管不到，必须写在全局块里。
- * 与 Demo 的 `.demo-popconfirm` 数值一致：内距 14/16/12、按钮间距 8px、
- * 按钮最小宽 60 / 高 30 / 圆角 6 —— 三处危险操作（删字段 / 删附件 / 批量删除）
- * 长得完全一样。
- */
-.sfcf-confirm .t-popconfirm__content {
-  padding: 14px 16px 12px;
-  min-width: 220px;
-  max-width: 320px;
-}
-.sfcf-confirm .t-popconfirm__body {
-  align-items: flex-start;
-  gap: 8px;
-}
-.sfcf-confirm .t-popconfirm__icon--warning,
-.sfcf-confirm .t-popconfirm__icon--danger {
-  margin-top: 2px;
-}
-.sfcf-confirm .t-popconfirm__inner {
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--td-text-color-primary);
-}
-.sfcf-confirm .t-popconfirm__buttons {
-  margin-top: 12px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.sfcf-confirm .t-popconfirm__content .t-button {
-  min-width: 60px;
-  height: 30px;
-  border-radius: 6px;
-}
-.sfcf-confirm .t-popconfirm__buttons .t-button + .t-button {
-  margin-left: 0;
-}
 </style>

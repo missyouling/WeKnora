@@ -279,13 +279,13 @@ test('编辑抽屉：ResizeObserver 实测宽度并在分栏切换后重绑', ()
 // ---------------------------------------------------------------------------
 // ⑧ 源文件预览 iframe + 气泡统一
 // ---------------------------------------------------------------------------
-test('源文件预览：iframe 加载真实 PDF + 顶栏缩放/全屏，零请求', () => {
+test('源文件预览：iframe 加载真实 PDF，缩放交给浏览器原生工具栏', () => {
   // 第 92 轮：演示文档换成真实两页 PDF（public/demo-sample.pdf），不再用 srcdoc 拼 HTML
-  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfUrl"/)
+  // 第 93 轮：删掉自造的 100% / ± / 全屏按钮组，改用浏览器原生 PDF 工具栏 + #view=FitH
+  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfSrc"/)
   assert.match(DEMO, /const samplePdfUrl = `\$\{import\.meta\.env\.BASE_URL\}demo-sample\.pdf`/)
-  assert.match(DEMO, /data-demo-src-zoom/)
-  assert.match(DEMO, /data-demo-src-full/)
-  assert.match(DEMO, /function zoomSource\(delta: number\)/)
+  assert.match(DEMO, /const samplePdfSrc = `\$\{samplePdfUrl\}#view=FitH&navpanes=0`/)
+  assert.doesNotMatch(DEMO, /data-demo-src-zoom|data-demo-src-full/, '自造缩放/全屏按钮必须删除')
   assert.doesNotMatch(DEMO, /https?:\/\//, '演示侧不得引用外链资源')
 })
 

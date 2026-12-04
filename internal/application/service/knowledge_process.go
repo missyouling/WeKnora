@@ -4491,6 +4491,18 @@ func (s *knowledgeService) convert(
 	}
 
 	result, err := s.callDocReaderWithTimeout(ctx, reader, req)
+	// 第 93 轮：云端解析引擎的凭据失效（401 / token expired）时整条解析链会直接失败，
+	// 发票永远停在「解析失败」。这不是网络抖动，重试无意义，但换本地 docreader 立刻可用 ——
+	// 因此做一次性降级，并在日志里保留原始引擎与原因，凭据续期后自动回到云端引擎。
+	// 真实事故：MinerU Cloud apply upload URLs: API status 401 A0211 user token expired。
+	if shouldFallbackParserOnAuthError(err, parserEngine, s.documentReader != nil, isURL) {
+		logger.Warnf(ctx, "[convert] engine %q credential rejected for kb=%s file=%s (%v), falling back to builtin docreader",
+			parserEngine, kb.ID, payload.FileName, err)
+		fallbackReq := *req
+		fallbackReq.ParserEngine = docparser.BuiltinEngineName
+		parserEngine = docparser.BuiltinEngineName
+		result, err = s.callDocReaderWithTimeout(ctx, s.documentReader, &fallbackReq)
+	}
 	// Parser resource limits are permanent document rejections, not transient reader failures.
 	if errors.Is(err, docparser.ErrCSVMarkdownTooLarge) || errors.Is(err, anydoc.ErrResourceLimit) {
 		result, err = &types.ReadResult{Error: err.Error()}, nil
@@ -4530,6 +4542,21 @@ func (s *knowledgeService) convert(
 	}
 	s.endStage(ctx, knowledge.ID, types.StageDocReader, docOutput)
 	return result, nil
+}
+
+// shouldFallbackParserOnAuthError 决定一次解析失败是否值得换本地 docreader 重试。
+//
+// 只对「云端引擎凭据失效」这类**确定性**失败降级：网络超时、文件损坏、
+// 资源超限都保持原样，以免用错误的引擎掩盖真正的故障。URL 解析不走 docreader
+// （URL 由各自 reader 直接抓取），所以排除。
+func shouldFallbackParserOnAuthError(err error, parserEngine string, hasDocReader, isURL bool) bool {
+	if err == nil || isURL || !hasDocReader {
+		return false
+	}
+	if parserEngine == docparser.BuiltinEngineName {
+		return false
+	}
+	return docparser.IsParserAuthFailure(err)
 }
 
 // callDocReaderWithTimeout wraps the DocReader RPC in a child context whose

@@ -86,7 +86,14 @@
                 <span class="row-mono">{{ fmtTime(row.created_at) }}</span>
               </template>
               <template #op="{ row }: any">
-                <CompactConfirm :content="'确定从知识库删除该文件？已解析记录一并清除'" @confirm="onPopRemove" @cancel="delPopRow = null" placement="left"> { if (!v) delPopRow = null }">
+                <!-- 第 93 轮：修复模板泄露 —— 第 92 轮批量替换时把 `@visible-change`
+                     的属性尾巴留在了文本节点里（页面上直接渲染出 `{ if (!v) ... }">`），
+                     同时丢掉了 `:visible` 绑定（菜单点「删除」后气泡根本不打开）。
+                     这里按原始语义恢复为受控气泡。 -->
+                <CompactConfirm :content="'确定从知识库删除该文件？已解析记录一并清除'"
+                  :visible="delPopRow?.id === row.id" placement="left"
+                  @confirm="onPopRemove" @cancel="delPopRow = null"
+                  @update:visible="(v: boolean) => { if (!v) delPopRow = null }">
                   <t-dropdown :options="rowMenuOptions(row)" placement="bottom-right" min-column-width="120px"
                     @click="(ctx: any) => onRowMenu(row, ctx.value)">
                     <t-button variant="text" size="small" shape="square" class="row-more-btn">

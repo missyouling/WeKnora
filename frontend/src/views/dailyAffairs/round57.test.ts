@@ -46,7 +46,8 @@ test('操作列不换行：⋮ 独占 .sfcf-op，行高恒 40px，列宽按第 6
   // 第 91 轮：锁图标已删除（内置字段改为「菜单删除项置灰」），操作列只剩一列 ⋮。
   const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
   const opStart = sfcl.indexOf('<div class="sfcf-op">')
-  const opEnd = sfcl.indexOf('</div>', sfcl.indexOf('</t-popconfirm>', opStart))
+  // 第 93 轮：字段删除确认改用 CompactConfirm，op 区块的右边界随组件名同步
+  const opEnd = sfcl.indexOf('</div>', sfcl.indexOf('</CompactConfirm>', opStart))
   assert.ok(opStart > 0, '.sfcf-op 容器必须存在')
   const opBlock = sfcl.slice(opStart, opEnd)
   assert.doesNotMatch(opBlock, /sfcf-used|lock-on/, '操作列不得再出现锁图标')

@@ -177,19 +177,16 @@
 
     <!-- 第 80 轮：底栏从滚动体移入 SettingDrawer 的**固定 footer**（与「设置·能耗」
          100% 同款：顶部细分隔线 / 右侧 白底描边 取消 + 唯一绿底 保存）。
-         左侧放删除与重新提取，右侧由 SettingDrawer 默认渲染 取消 / 保存。 -->
+         第 93 轮：左下角红色描边「删除」已移除 —— 详情抽屉底栏统一只有右侧
+         `取消 / 保存`，删除统一走列表勾选后的底部浮动工具栏（或行内 ⋮ 菜单）。 -->
     <template #footer-left>
       <slot name="footer-left" />
-      <CompactConfirm content="确定删除该记录？" @confirm="emit('delete')">
-        <t-button variant="outline" size="small" theme="danger">删除</t-button>
-      </CompactConfirm>
       <t-button v-if="showReExtract && !readonly" variant="outline" size="small" @click="emit('re-extract')">重新提取</t-button>
     </template>
   </StandardDetailDrawer>
 </template>
 
 <script setup lang="ts">
-import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { computed, ref, watch } from 'vue'
 import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 import FleetAttachmentBag from './FleetAttachmentBag.vue'
@@ -280,6 +277,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'update:visible', v: boolean): void
   (e: 'save'): void
+  /** 第 93 轮起详情抽屉不再渲染删除按钮；事件保留，供未来从列表级入口回传。 */
   (e: 'delete'): void
   (e: 're-extract'): void
   (e: 'cancel'): void

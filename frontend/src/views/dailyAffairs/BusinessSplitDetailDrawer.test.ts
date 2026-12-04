@@ -51,7 +51,10 @@ test('单栏抽屉：底部动作绑定脏检查与 loading', () => {
   assert.match(src, /:saving="saving"/)
   // 第 86 轮：底栏禁用/loading 由 StandardDetailDrawer 统一处理，BSD 只传 dirty。
   assert.match(src, /:dirty="dirty"/)
-  assert.match(src, /@confirm="emit\('delete'\)"/)
+  // 第 93 轮：详情抽屉不再渲染删除按钮（删除收敛到列表浮动工具栏），
+  // 底栏只保留「重新提取」由 footer-left 承载。
+  assert.doesNotMatch(src, /theme="danger">删除<\/t-button>/)
+  assert.doesNotMatch(src, /@confirm="emit\('delete'\)"/)
   assert.match(src, /emit\('re-extract'\)/)
 })
 

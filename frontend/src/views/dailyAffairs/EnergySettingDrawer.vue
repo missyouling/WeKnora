@@ -18,7 +18,7 @@
       <!-- ① 能耗账单：仅保留账单分类子标签（第 76 轮精简） -->
       <t-tab-panel value="bill" label="能耗账单">
         <div class="energy-bill-switch" data-energy-bill-switch>
-          <t-radio-group v-model="billTab" variant="default-filled" size="small">
+          <t-radio-group v-model="billTab" size="small">
             <t-radio-button v-for="t in billCategories" :key="t" :value="t">{{ t }}</t-radio-button>
           </t-radio-group>
         </div>
@@ -43,7 +43,7 @@
            租户档案与分摊子项已迁入「公司设置 → 单位与部门」） -->
       <t-tab-panel value="billing" label="费用清单">
         <div class="energy-bill-switch" data-cost-tabs>
-          <t-radio-group v-model="costTab" variant="default-filled" size="small">
+          <t-radio-group v-model="costTab" size="small">
             <t-radio-button value="default">默认分组</t-radio-button>
             <t-radio-button v-for="t in costTenants" :key="t.id" :value="`tenant:${t.id}`">
               {{ t.label }}
@@ -287,29 +287,13 @@ async function onCancel() {
 }
 
 /**
- * 方块切换标签：选中绿底必须**贴满**标签容器（第 84 轮）。
+ * 第 93 轮：能耗账单的「市电账单 | 光伏账单」与「费用清单」标签，
+ * 改回 TDesign 的 outline 单选组 —— 与「人事管理 -> 花名册 -> 在职人员 | 离职人员」
+ * 完全同款（白底薄灰边框矩形、选中态品牌实心绿铺满整个按钮）。
  *
- * 真机实测 TDesign `default-filled` 的容器带 `padding: 2px`，
- * 选中按钮只有 20px 高而容器 24px —— 四周露出一圈灰底，看起来像
- * 「绿底没铺满」。把容器内边距归零、按钮撑到容器高度后，
- * 绿底与容器边沿严丝合缝（高/宽差 0）。
+ * 第 84/92 轮曾在 default-filled 变体上做补偿（归零容器内距、按钮撑高、停用滑块），
+ * 结果仍然残留一圈灰底容器与四周留白 —— 直接换回 outline 变体即可，无需任何覆写。
  */
-.energy-bill-switch :deep(.t-radio-group--filled) {
-  padding: 0;
-  overflow: hidden;
-}
-.energy-bill-switch :deep(.t-radio-button) {
-  height: 26px;
-  line-height: 26px;
-  padding: 0 14px;
-  border-radius: 0;
-}
-.energy-bill-switch :deep(.t-radio-button:first-child) {
-  border-radius: 3px 0 0 3px;
-}
-.energy-bill-switch :deep(.t-radio-button:last-child) {
-  border-radius: 0 3px 3px 0;
-}
 </style>
 
 <style lang="less">
