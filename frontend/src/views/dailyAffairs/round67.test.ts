@@ -130,16 +130,18 @@ test('第67轮：抽屉字段以 subs 为唯一驱动源（自定义字段不再
   assert.match(src, /const name = p\.key \|\| p\.label/)
 })
 
-test('第67轮：人事设置恢复自由新增字段入口（自定义字段六同步闭环）', () => {
+test('第67轮（第 91 轮改写）：人事新增自定义字段走「操作 → 复制」，不再有手输名称行', () => {
   const src = read('FleetCertPanel.vue')
-  // 第 85 轮：新增行由中台组件渲染，父组件用 show-add 控制；引用选择器在 #add-extra 并列。
-  assert.match(src, /:show-add="showFreeFieldAdd"/)
-  assert.match(src, /<template #add-extra>/)
-  // 人事同时是「引用分类」，自由新增与引用选择器必须并列可用而不是互斥；
-  // 第 85 轮起 direct 模式（车队一卡一设）同样允许新增自定义字段。
-  assert.match(src, /const showFreeFieldAdd = computed\(\(\) => props\.singleCategory \|\| !isRefCategory\.value\)/)
-  // 手输字段名 → 继承当前胶囊分组（否则 subsOfTab 会把它过滤掉）
-  assert.match(src, /const g = activeSubGroup\.value[\s\S]{0,300}group: g/)
+  // 第 91 轮：全站删掉「新增字段名 + 添加」，新增字段的唯一入口是行内 操作(⋮) → 复制 → 改名。
+  // 这条契约比原来的「自由输入框」更强：复制出来的字段天然带上完整字段配置（类型/宽度/分组）。
+  assert.doesNotMatch(src, /:show-add=/)
+  assert.doesNotMatch(src, /add-placeholder="新增字段名"/)
+  assert.doesNotMatch(src, /function addField\(/, '手输新增函数必须删除（否则是死代码）')
+  // 复制入口必须可用：菜单固定两项，删除项按 deletable 置灰
+  assert.match(src, /content: '复制', value: 'copy'/)
+  assert.match(src, /content: '删除',[\s\S]{0,80}disabled: !deletable/)
+  // 复制后沿用生产命名口径（-副本 / -副本2）且 width=0 走自适应
+  assert.match(src, /function duplicateField/)
 })
 
 test('第67轮：后端模板/导入按已保存 subs 动态生成，排除跨模块引用', () => {

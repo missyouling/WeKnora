@@ -113,9 +113,9 @@ test('Demo 合计：单行 colspan 跨首两列 + 金额精确合计', () => {
 })
 
 test('Demo 六同步：保存字段配置后立即重置可见列', () => {
-  // 第 89 轮：一卡一设 —— 字段配置按下标存进 fieldsByCard，保存时同步该卡片的可见列
+  // 第 91 轮：配置粒度下沉到「卡片 + 子分类」，保存时两个子分类的可见列一起重算
   assert.match(DEMO, /function onSettingsSaved\(\)/)
-  assert.match(DEMO, /visibleByCard\.value\[activeCard\.value\] = next\.filter\(\(f\) => f\.enabled && f\.isDefault\)/)
+  assert.match(DEMO, /visibleByState\.value\[key\] = next\.filter\(\(f\) => f\.enabled && f\.isDefault\)/)
   assert.match(DEMO, /@saved="onSettingsSaved"/)
   assert.match(DEMO, /<StandardFieldConfigList/)
   assert.match(DEMO, /:show-extract-rule="extractMode"/)

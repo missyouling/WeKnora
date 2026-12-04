@@ -8,7 +8,8 @@
       · 每行字段是一张独立白色圆角卡片（#fff / 8px / #ebeef5），
         拖拽手柄 + 字段名 + 数据类型 + 列宽 + 默认表头 + 启用 + ⋮；
       · showExtractRule 时在同一卡片行内增加「提取规则」正则列，无二级页面；
-      · 行列表下方保留紧凑的「新增字段」输入行。
+      · **第 91 轮起不再有底部新增输入行**：新增字段统一走
+        `操作(⋮) -> 复制 -> 改名`，避免同一件事有两个入口。
 
     组件只负责结构与样式，字段数据与业务动作由调用方注入 ——
     人事 / 车队 / 能耗 / 发票全部设置抽屉共用这一份实现。
@@ -83,19 +84,28 @@
           </t-tooltip>
 
           <span v-if="row.itemsToggle" class="sfcf-blank"></span>
-          <t-tooltip v-if="showRequired" content="必填：为空时不允许保存，标签前显示红色 *" placement="top">
-            <t-switch class="sfcf-sw" :model-value="!!row.required" size="small" :disabled="row.locked"
-              :data-sfcf-required="row.name"
-              @update:model-value="(v: any) => $emit('required-change', row, !!v)" />
-          </t-tooltip>
+          <!-- 第 91 轮：每个开关都放进定宽 flex 壳里居中。
+               此前开关直接当网格项，开启「提取规则」后列宽变化会把 <t-switch> 拉宽；
+               壳只负责居中，开关自身始终是 TDesign 原生 40×22 外观。 -->
+          <span v-if="showRequired" class="sfcf-swcell">
+            <t-tooltip content="必填：为空时不允许保存，标签前显示红色 *" placement="top">
+              <t-switch class="sfcf-sw" :model-value="!!row.required" size="small" :disabled="row.locked"
+                :data-sfcf-required="row.name"
+                @update:model-value="(v: any) => $emit('required-change', row, !!v)" />
+            </t-tooltip>
+          </span>
 
-          <t-tooltip content="默认字段：重置字段筛选器时自动勾选" placement="top">
-            <t-switch class="sfcf-sw" :model-value="!!row.isDefault" size="small"
-              @update:model-value="(v: any) => $emit('default-change', row, !!v)" />
-          </t-tooltip>
+          <span class="sfcf-swcell">
+            <t-tooltip content="默认字段：重置字段筛选器时自动勾选" placement="top">
+              <t-switch class="sfcf-sw" :model-value="!!row.isDefault" size="small"
+                @update:model-value="(v: any) => $emit('default-change', row, !!v)" />
+            </t-tooltip>
+          </span>
 
-          <t-switch class="sfcf-sw" :model-value="row.locked ? true : !!row.enabled" size="small" :disabled="row.locked"
-            @update:model-value="(v: any) => { if (!row.locked) $emit('enabled-change', row, !!v) }" />
+          <span class="sfcf-swcell">
+            <t-switch class="sfcf-sw" :model-value="row.locked ? true : !!row.enabled" size="small" :disabled="row.locked"
+              @update:model-value="(v: any) => { if (!row.locked) $emit('enabled-change', row, !!v) }" />
+          </span>
 
           <t-tooltip v-if="showExtractRule" :content="row.ruleDisabledReason || '模型未提取到该字段时，用此正则从原文唯一命中回填'"
             placement="top">
@@ -105,16 +115,17 @@
           </t-tooltip>
 
           <div class="sfcf-op">
-            <t-tooltip v-if="row.locked || !row.deletable" :content="row.lockReason || '系统内置字段，不可删除（可复制）'"
-              placement="top">
-              <span class="sfcf-used"><t-icon name="lock-on" size="15px" /></span>
-            </t-tooltip>
             <t-popconfirm theme="warning" :visible="delName === row.name" placement="left"
+              :popup-props="{ overlayClassName: 'sfcf-confirm' }"
               :content="`确定删除字段「${row.label || row.name}」吗？该字段将不可恢复。`"
               :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
               @confirm="$emit('remove', row)" @cancel="$emit('del-visible', '')"
               @visible-change="(v: boolean) => { if (!v) $emit('del-visible', '') }">
-              <t-dropdown :options="row.menuOptions || rowMenuOptions" placement="bottom-right" min-column-width="110px"
+              <!-- 第 91 轮：trigger 明确为 click。TDesign 的 Dropdown 默认 **hover** 触发，
+                   鼠标点 ⋮ 什么都不发生，用户会以为「没有菜单」；
+                   提示气泡是受控 visible（只在选中「删除」后打开），因此不会与 click 抢事件。 -->
+              <t-dropdown :options="row.menuOptions || defaultMenu(row)" placement="bottom-right"
+                min-column-width="104px" trigger="click"
                 @click="(ctx: any) => $emit('menu', row, ctx.value)">
                 <t-button variant="text" size="small" shape="square">
                   <template #icon><t-icon name="more" size="15px" /></template>
@@ -134,18 +145,14 @@
 
       <div v-if="!fields.length" class="sfcf-empty">暂无字段</div>
 
-      <div v-if="showAdd" class="sfcf-add">
-        <t-input v-model="newName" size="small" class="sfcf-add-input" :placeholder="addPlaceholder"
-          @enter="commitAdd" />
-        <t-button variant="outline" size="small" @click="commitAdd">{{ addLabel }}</t-button>
-      </div>
       <slot name="add-extra" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { h } from 'vue'
+import { CopyIcon, DeleteIcon } from 'tdesign-icons-vue-next'
 
 /** 一行字段（或来源区块标题）的渲染描述。 */
 export interface StandardFieldRow {
@@ -192,28 +199,20 @@ const props = withDefaults(defineProps<{
   showExtractRule?: boolean
   /** 字段名 → 正则兜底；未配置为空串 */
   rules?: Record<string, string>
-  showAdd?: boolean
-  addPlaceholder?: string
-  addLabel?: string
   draggingKey?: string
   delName?: string
-  /** ⋮ 菜单项（复制 / 删除等由调用方决定） */
-  rowMenuOptions?: Array<{ content: string; value: string }>
 }>(), {
   groups: () => [],
   activeGroup: '',
   dataTypeOptions: () => [],
   showExtractRule: false,
   rules: () => ({}),
-  showAdd: true,
-  addPlaceholder: '新增字段名',
-  addLabel: '添加',
   draggingKey: '',
   delName: '',
-  rowMenuOptions: () => [],
 })
 
-const emit = defineEmits<{
+// 事件只通过模板里的 $emit 触发（本组件没有命令式 emit 的场景）
+defineEmits<{
   (e: 'update:activeGroup', v: string): void
   (e: 'label-change', row: StandardFieldRow, v: string): void
   (e: 'type-change', row: StandardFieldRow, v: string): void
@@ -228,21 +227,31 @@ const emit = defineEmits<{
   (e: 'drag-start', row: StandardFieldRow): void
   (e: 'drag-end'): void
   (e: 'drop', row: StandardFieldRow): void
-  (e: 'add', name: string): void
 }>()
 
-const newName = ref('')
+/**
+ * ⋮ 默认菜单（第 91 轮统一口径）：图标 + 2 字文案。
+ *
+ * 内置 / 不可删字段不再用锁图标提示，而是在同一份菜单里把「删除」置灰 ——
+ * 入口位置不变、可发现性更好，也不会出现「有锁但不知道能不能删」的歧义。
+ */
+function defaultMenu(row: StandardFieldRow) {
+  const deletable = !row.locked && row.deletable !== false
+  return [
+    { content: '复制', value: 'copy', prefixIcon: () => h(CopyIcon, { size: '14px' }) },
+    {
+      content: '删除',
+      value: 'delete',
+      theme: 'error',
+      disabled: !deletable,
+      prefixIcon: () => h(DeleteIcon, { size: '14px' }),
+    },
+  ]
+}
 
 function ruleOf(name?: string): string {
   if (!name) return ''
   return props.rules[name] || ''
-}
-
-function commitAdd() {
-  const name = newName.value.trim()
-  if (!name) return
-  emit('add', name)
-  newName.value = ''
 }
 </script>
 
@@ -398,9 +407,18 @@ function commitAdd() {
   .sfcf-name, .sfcf-type, .sfcf-width, .sfcf-rule { width: 100%; min-width: 0; }
 
   > *:nth-child(4) { justify-self: stretch; }
+  /* 开关壳：网格项只负责居中，绝不向外拉伸开关本体 */
+  .sfcf-swcell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    width: 100%;
+  }
   .sfcf-sw {
-    justify-self: center;
+    flex: 0 0 auto;
     width: auto;
+    min-width: 0;
     max-width: 44px;
   }
   &.has-rule > *:nth-child(7) { justify-self: stretch; }
@@ -415,13 +433,6 @@ function commitAdd() {
   min-width: 0;
   flex-wrap: nowrap;
   white-space: nowrap;
-}
-
-.sfcf-used {
-  display: inline-flex;
-  align-items: center;
-  color: var(--td-text-color-placeholder);
-  cursor: not-allowed;
 }
 
 .sfcf-blank { display: block; }
@@ -467,15 +478,6 @@ function commitAdd() {
   color: var(--td-text-color-placeholder);
   font-size: var(--td-font-size-body-small);
 }
-
-.sfcf-add {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-top: 2px;
-}
-
-.sfcf-add-input { flex: 1; min-width: 0; }
 
 /* 行下方展开区容器：不产生盒子，只作为调用方样式的祖先锚点 */
 .sfcf-extras { display: contents; }
@@ -539,5 +541,46 @@ function commitAdd() {
 .demo-groups .sfcf-group-tab.active .sfcf-group-count {
   background: rgba(255, 255, 255, 0.22);
   color: #fff;
+}
+
+/**
+ * 第 91 轮：删字段确认气泡的统一口径。
+ *
+ * 气泡被 teleport 到 body，页面作用域管不到，必须写在全局块里。
+ * 与 Demo 的 `.demo-popconfirm` 数值一致：内距 14/16/12、按钮间距 8px、
+ * 按钮最小宽 60 / 高 30 / 圆角 6 —— 三处危险操作（删字段 / 删附件 / 批量删除）
+ * 长得完全一样。
+ */
+.sfcf-confirm .t-popconfirm__content {
+  padding: 14px 16px 12px;
+  min-width: 220px;
+  max-width: 320px;
+}
+.sfcf-confirm .t-popconfirm__body {
+  align-items: flex-start;
+  gap: 8px;
+}
+.sfcf-confirm .t-popconfirm__icon--warning,
+.sfcf-confirm .t-popconfirm__icon--danger {
+  margin-top: 2px;
+}
+.sfcf-confirm .t-popconfirm__inner {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--td-text-color-primary);
+}
+.sfcf-confirm .t-popconfirm__buttons {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sfcf-confirm .t-popconfirm__content .t-button {
+  min-width: 60px;
+  height: 30px;
+  border-radius: 6px;
+}
+.sfcf-confirm .t-popconfirm__buttons .t-button + .t-button {
+  margin-left: 0;
 }
 </style>

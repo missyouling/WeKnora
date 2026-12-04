@@ -41,15 +41,16 @@ test('singleCategory：StandardSettingDrawer 透传，人事页按 true 启用',
   assert.match(read('HrManagement.vue'), /:single-category="true"/)
 })
 
-test('加锁行不换行：🔒 与 ⋮ 同处 .sfcf-op，行高恒 40px，列宽按第 68 轮口径', () => {
-  // 第 85 轮：字段行收口到 StandardFieldConfigList，锁标与 ⋮ 同处 .sfcf-op。
+test('操作列不换行：⋮ 独占 .sfcf-op，行高恒 40px，列宽按第 68 轮口径', () => {
+  // 第 85 轮：字段行收口到 StandardFieldConfigList，⋮ 独占 .sfcf-op。
+  // 第 91 轮：锁图标已删除（内置字段改为「菜单删除项置灰」），操作列只剩一列 ⋮。
   const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
   const opStart = sfcl.indexOf('<div class="sfcf-op">')
   const opEnd = sfcl.indexOf('</div>', sfcl.indexOf('</t-popconfirm>', opStart))
   assert.ok(opStart > 0, '.sfcf-op 容器必须存在')
   const opBlock = sfcl.slice(opStart, opEnd)
-  assert.match(opBlock, /class="sfcf-used"/, '锁标要在 .sfcf-op 内')
-  assert.match(opBlock, /t-dropdown/, '⋮ 菜单也要在 .sfcf-op 内')
+  assert.doesNotMatch(opBlock, /sfcf-used|lock-on/, '操作列不得再出现锁图标')
+  assert.match(opBlock, /t-dropdown/, '⋮ 菜单要在 .sfcf-op 内')
   // 容器自身禁止折行，且行高与末列宽度锁死
   assert.match(sfcl, /\.sfcf-op \{[\s\S]*?flex-wrap: nowrap;[\s\S]*?\}/)
   assert.match(sfcl,

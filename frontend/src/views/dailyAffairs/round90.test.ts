@@ -47,11 +47,13 @@ test('字段卡片：不再描边（消除相邻卡片之间的双横线），�
   assert.match(SFCL, /\.sfcf-list \{[\s\S]{0,120}gap: 6px;/, '行距收紧到 6px')
 })
 
-test('字段行开关：width:auto + 居中，禁止被网格横向拉宽', () => {
-  assert.match(SFCL, /\.sfcf-sw \{[\s\S]{0,120}justify-self: center;[\s\S]{0,80}width: auto;[\s\S]{0,80}max-width: 44px;/,
-    '三列开关必须显式限宽并居中')
-  // 三处开关都要带 sfcf-sw
-  assert.equal((SFCL.match(/class="sfcf-sw"/g) || []).length, 3, '必填/默认表头/启用字段三处开关都必须限宽')
+test('字段行开关：定宽壳居中 + width:auto，禁止被网格横向拉宽', () => {
+  // 第 91 轮：开关外面包一层 .sfcf-swcell（网格项只负责居中），
+  // 开关本体 width:auto / flex:0 0 auto —— 开不开「提取规则」都不可能被拉宽。
+  assert.match(SFCL, /\.sfcf-swcell \{[\s\S]{0,160}justify-content: center;/, '开关必须放进居中的定宽壳里')
+  assert.match(SFCL, /\.sfcf-sw \{[\s\S]{0,140}flex: 0 0 auto;[\s\S]{0,80}max-width: 44px;/, '开关本体禁止参与拉伸')
+  assert.equal((SFCL.match(/class="sfcf-swcell"/g) || []).length, 3, '三处开关都必须有定宽壳')
+  assert.equal((SFCL.match(/class="sfcf-sw"/g) || []).length, 3, '三处开关本体都要带 sfcf-sw')
 })
 
 test('字段表头：必填列位于默认表头之前，且支持 showRequired 开关', () => {
@@ -94,7 +96,9 @@ test('Demo 设置抽屉：直用生产字段列表，且只有一个「提取规
   assert.match(DEMO, /<StandardFieldConfigList/, '必须复用生产字段列表')
   assert.doesNotMatch(DEMO, /DemoFieldConfigList/, '自造字段列表必须删除')
   assert.match(DEMO, /show-required/, '必须启用必填列')
-  assert.match(DEMO, /:show-add="false"/, '底部不再内联新增输入框')
+  // 第 91 轮：底部新增行在共享组件里整体删除，Demo 不再传 show-add
+  assert.doesNotMatch(SFCL, /sfcf-add/, '共享字段列表不得再有底部新增行')
+  assert.doesNotMatch(DEMO, /show-add/, 'Demo 也不再需要控制新增行')
   // 全页只有一个「提取规则列」开关（旧实现在灰底容器里又塞了一个 + 说明条）
   assert.equal((DEMO.match(/data-demo-extract-toggle/g) || []).length, 1, '抽屉内不得出现第二个「提取规则列」开关')
   assert.doesNotMatch(DEMO, /demo-rules-hint|dfc-rules/, '灰底容器内的重复开关与说明条必须删除')
@@ -127,7 +131,9 @@ test('Demo 附件预览：宽屏分栏（1180px）+ 左侧画布 + 关闭恢复'
   assert.match(DEMO, /data-demo-attach-prev/)
   assert.match(DEMO, /data-demo-attach-next/)
   assert.match(DEMO, /data-demo-attach-close/)
-  assert.match(DEMO, /:two-column="!previewOpen"/, '预览打开时右侧表单退化为单列')
+  // 第 91 轮：列数改由实测宽度决定（2/3 自适应，预览展开强制 1 列）
+  assert.match(DEMO, /:two-column="formCols > 1"/, '两列表单由列数计算驱动')
+  assert.match(DEMO, /formColumnsOf\(formWidth\.value, previewOpen\.value\)/, '列数必须由实测宽度 + 预览态决定')
   // 源文件预览仅在单栏模式出现，且默认折叠
   assert.match(DEMO, /v-if="!previewOpen && activeCard === 'doc'"/)
   assert.match(DEMO, /const sourceOpen = ref\(false\)/)

@@ -106,10 +106,8 @@
                 :data-type-options="dataTypeOptions"
                 :show-extract-rule="props.showExtractRule"
                 :rules="extractRuleMap"
-                :show-add="showFreeFieldAdd"
                 :dragging-key="fieldDragName"
                 :del-name="fieldDelPop?.name || ''"
-                add-placeholder="新增字段名"
                 @update:active-group="switchSubGroup"
                 @label-change="onSfclLabel"
                 @type-change="onSfclType"
@@ -123,7 +121,6 @@
                 @drag-start="onSfclDragStart"
                 @drag-end="onFieldDragEnd"
                 @drop="onSfclDrop"
-                @add="addFieldByName"
               >
                 <!-- 提取类卡片：内容顶部极简「高级模式 + 测试」 -->
                 <template v-if="props.showExtractRule" #toolbar>
@@ -181,9 +178,6 @@
                       :title="row.locked ? '系统内置字段：名称与数据类型由系统维护，可拖动排序、可调列宽' : ''"
                       :ref="(el: any) => setFieldInputRef(row.fd.name, el)"
                       @update:model-value="(v: string) => setFieldEdit(row.fd, v)" />
-                    <span v-if="row.locked" class="fc-name-lock" title="系统内置字段">
-                      <t-icon name="lock-on" size="14px" />
-                    </span>
                     <span v-if="childGroupOf(row.fd)" class="fc-child-badge"
                       :class="{ open: openChildGroup === childGroupOf(row.fd) }"
                       :title="`${row.label} · 点击${openChildGroup === childGroupOf(row.fd) ? '收起' : '展开'}细项配置`">
@@ -861,7 +855,6 @@ const isRefCategory = computed(() => {
  * 字段列表下方没有「新增字段」行，只能靠「复制」造新列 —— 与人事花名册不一致。
  * 费用清单这类纯引用分类仍然只允许「搜索并引用」，不放开自由新增。
  */
-const showFreeFieldAdd = computed(() => props.singleCategory || !isRefCategory.value)
 
 /** 已添加的引用 key（`分类__字段`），传给选择器过滤候选。 */
 const refFieldKeys = computed(() =>
@@ -1188,7 +1181,6 @@ const editForm = reactive({ name: '' })
 // 早前这里有三份内联 map（toggleEdit 读 / commitEdit 写 / duplicateItem 复制），
 // 三份都漏搬 sub_fields，导致「字段定义」保存一次就把明细子列抹空。
 const fieldsEditable = ref<EditableField[]>([])
-const newFieldName = ref('')
 const newSubFieldLabel = ref('')
 
 // ---- 业务分组切换（能耗类 scope：市电账单下 12 个费用分项，共 163 个字段）----
@@ -1813,7 +1805,6 @@ function startEdit(item: any) {
   stashDraft()
   const cached = draftCache.get(String(item.id))
   editForm.name = cached ? cached.name : item.name
-  newFieldName.value = ''
   newSubFieldLabel.value = ''
   openSubFieldName.value = ''
   // 字段来源：暂存草稿优先 → 已入库 subs（含 sub_fields）→ 内置 base+detail 底稿
@@ -1884,14 +1875,19 @@ function setFieldInputRef(name: string, el: any) {
  * 系统内置 / 已引用字段只读身份，但仍可复制出自定义字段。
  */
 const fieldMenuOptions = (fd: any) => {
-  const opts: any[] = [
-    { content: '复制', value: 'copy', prefixIcon: () => h(CopyIcon, { size: '14px' }) },
-  ]
+  // 第 91 轮：菜单固定两项「图标 + 2 字文案」。不可删时**保留删除项并置灰**，
+  // 而不是隐藏 —— 隐藏会让人以为这份配置没有删除能力，也不利于发现「为何不能删」。
   const deletable = !isBuiltinField(fd) && !isLockedStatus(fd) && !usedFields.value.has(fd?.name)
-  if (deletable) {
-    opts.push({ content: '删除', value: 'delete', theme: 'error', prefixIcon: () => h(DeleteIcon, { size: '14px' }) })
-  }
-  return opts
+  return [
+    { content: '复制', value: 'copy', prefixIcon: () => h(CopyIcon, { size: '14px' }) },
+    {
+      content: '删除',
+      value: 'delete',
+      theme: 'error',
+      disabled: !deletable,
+      prefixIcon: () => h(DeleteIcon, { size: '14px' }),
+    },
+  ]
 }
 function onFieldMenu(fd: any, value: string) {
   if (value === 'copy') void duplicateField(fd)
@@ -1938,23 +1934,6 @@ async function duplicateField(fd: any) {
   const el: any = fieldInputRefs.get(nm)
   if (el && typeof el.focus === 'function') el.focus()
   else (document?.querySelector?.(`.field-config-row .fc-name input`) as HTMLInputElement | null)?.focus?.()
-}
-function addField() {
-  const name = newFieldName.value.trim()
-  if (!name) { MessagePlugin.warning('请输入字段名'); return }
-  if (fieldsEditable.value.some((f) => f.name === name)) { MessagePlugin.warning('字段已存在'); return }
-  // 新增字段继承当前选中的分组：在「峰电量」分组里点新增，新字段就该属于峰电量，
-  // 否则它会掉进主表、且切到任何分组都看不到。
-  const g = activeSubGroup.value
-  fieldsEditable.value.push({
-    name,
-    enabled: true,
-    isDefault: false,
-    dataType: 'text',
-    width: defaultFieldWidth('text'),
-    ...(g ? { group: g, groupLabel: subGroupLabelOf(g) } : {}),
-  } as any)
-  newFieldName.value = ''
 }
 function removeField(fd: any) {
   fieldsEditable.value = fieldsEditable.value.filter((f) => f !== fd)
@@ -2036,10 +2015,6 @@ function onSfclDragStart(row: any) {
 }
 function onSfclDrop(row: any) {
   onFieldDrop(row?.fd)
-}
-function addFieldByName(name: string) {
-  newFieldName.value = name
-  addField()
 }
 
 // ---------------------------------------------------------------------------
@@ -2732,20 +2707,6 @@ watch(activeGroup, () => { editingId.value = ''; addVisible.value = false })
       .fc-name :deep(.t-input) { padding-right: 46px; }
       .fc-name :deep(input) { cursor: pointer; }
     }
-  }
-
-  /* 系统内置状态字段的锁标（第 44 轮）：绝对定位在输入框右侧内边距上，
-     不占列宽、不压缩字段名；禁用态输入框的灰底本身就是「不可编辑」的视觉，
-     锁标再明确一层「这是系统维护的身份」。 */
-  .fc-name-lock {
-    position: absolute;
-    right: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: inline-flex;
-    align-items: center;
-    color: var(--td-text-color-placeholder);
-    pointer-events: none;
   }
 
   /* 细项数量徽标：绝对定位在输入框右内边距上 —— 不占列宽，字段名输入框

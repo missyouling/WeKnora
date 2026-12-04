@@ -1,20 +1,24 @@
 <!--
-  中台标准活体样板页（第 86 轮创建；第 87/88 轮按人事骨架对齐；第 89 轮沙盒精修；
-  第 90 轮按返工要求改为**复用生产组件**）。
+  中台标准活体样板页（第 86 轮创建；87/88 轮按人事骨架对齐；89/90 轮沙盒精修；
+  第 91 轮按返工单重构设置与编辑抽屉）。
 
   骨架基准：`HrManagement.vue`（页头 / 2 张 KPI / 子标签 / 工具栏 / 圆角卡片表格 / 单行合计）。
 
-  第 90 轮的关键变化（针对第 89 轮的返工项）：
-    · 设置抽屉不再自造字段列表 —— 直接用生产 `StandardFieldConfigList`
-      （新增可选 `showRequired` 列，业务页不传即零影响），分组胶囊、行卡片、
-      开关尺寸、复制/删除确认全部与「花名册设置 / 劳动合同设置」同源；
-    · 编辑抽屉不再自造壳 —— 直接用 `StandardDetailDrawer` + `StandardDetailForm`
-      （人事同款：84px 左标签、双列栅格、校验只变色），仅在两个字段上做插槽级定制：
-      `状态` 渲染为纯语义彩色文字（无 input / 无下拉框），`附件` 提供左扩预览入口；
-    · 附件预览改为宽屏分栏：抽屉动画扩到 1180px，左侧 55% 预览画布，右侧单列表单。
+  第 91 轮的四条主线：
+    1. 设置抽屉的信息架构换成「子分类胶囊 + 纵向基础/扩展分区」：
+       胶囊对应**卡片自己的子标签**（表单台账 → 在用记录 | 归档记录；
+       单据档案 → 有效单据 | 历史单据），每个子分类一套独立字段与草稿；
+       顶部两个开关（提取规则 / 高级模式）与胶囊**同行右侧**，每次打开归位关闭。
+    2. 高级模式：胶囊末尾追加「高级」并自动聚焦，Prompt 依据当前子分类
+       **实际启用的字段 / 数据类型 / 字段级正则**动态生成；该分组下隐藏引用搜索。
+    3. 编辑抽屉：表单容器按实测宽度在 2 / 3 列间自适应，附件改网格（列数联动），
+       附件操作只留纯图标；源文件预览换成原项目同款 iframe 框架。
+    4. 列表：默认按日期升序；合计单元格与列对齐方式一致；设置抽屉改列宽时
+       左侧列表**实时预览**，取消即回滚。
 
-  §12 沙盒隔离：本轮仅按授权修改 `PanelResizeHandle`、`StandardFieldConfigList`、
-  `SourceFieldPicker` 三处共享文件，其余全部在本文件与 `demo/` 内。
+  §12 沙盒隔离：本轮仅按授权修改 `StandardFieldConfigList`（删底部新增行、
+  去锁图标、开关防拉伸）与 `FleetCertPanel`（同上口径），其余改动全部落在本文件
+  与 `demo/` 内。
 -->
 <template>
   <div class="biz-page demo-page" data-standard-demo>
@@ -57,7 +61,7 @@
           </template>
           <t-popconfirm theme="warning" :content="`删除所选 ${selectedKeys.length} 条记录？`"
             :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-            @confirm="deleteSelected">
+            :popup-props="CONFIRM_POPUP" @confirm="deleteSelected">
             <t-button theme="danger" variant="outline" size="small" data-demo-batch-delete>删除</t-button>
           </t-popconfirm>
         </template>
@@ -92,29 +96,28 @@
       storage-key="weknora-demo-settings-width" :show-rules="false" :direct="true" @saved="onSettingsSaved">
       <template #content>
         <div class="demo-settings" data-demo-settings>
-          <div class="demo-settings-bar">
-            <div class="demo-settings-toggle">
-              <span class="demo-settings-label">提取规则列</span>
-              <t-switch v-model="extractMode" size="small" data-demo-extract-toggle />
+          <!-- 工具栏：左侧子分类胶囊，右侧两个开关（同一行，紧凑右对齐） -->
+          <div class="demo-settings-toolbar">
+            <div class="demo-groups" data-demo-groups>
+              <button v-for="g in settingsTabs" :key="g.key" type="button" class="sfcf-group-tab"
+                :class="{ active: g.key === settingsGroup }" :data-demo-group="g.key"
+                @click="pickSettingsGroup(g.key)">
+                {{ g.label }}
+                <span class="sfcf-group-count">{{ g.count }}</span>
+              </button>
             </div>
-            <div class="demo-settings-toggle">
+            <div class="demo-settings-switches">
+              <span class="demo-settings-label">提取规则</span>
+              <t-switch v-model="extractMode" size="small" data-demo-extract-toggle />
               <span class="demo-settings-label">高级模式</span>
               <t-switch v-model="advancedMode" size="small" data-demo-advanced-toggle />
             </div>
           </div>
 
-          <div class="demo-groups" data-demo-groups>
-            <button v-for="g in draftGroups" :key="g.key" type="button" class="sfcf-group-tab"
-              :class="{ active: g.key === settingsGroup }" :data-demo-group="g.key"
-              @click="settingsGroup = g.key as any">
-              {{ g.label }}
-              <span class="sfcf-group-count">{{ g.count }}</span>
-            </button>
-          </div>
-
-          <StandardFieldConfigList v-if="settingsGroup !== 'advanced'" :fields="sfclRows" :groups="[]"
+          <!-- 字段列表：同一份生产组件，行间用小标题切成「基础字段 / 扩展字段」两段 -->
+          <StandardFieldConfigList v-if="settingsGroup !== 'advanced'" :fields="draftFieldRows" :groups="[]"
             show-required :show-extract-rule="extractMode" :rules="draftRules"
-            :data-type-options="dataTypeOptions" :show-add="false"
+            :data-type-options="dataTypeOptions"
             :dragging-key="dragKey" :del-name="delName"
             @label-change="onLabelChange" @type-change="onTypeChange" @width-change="onWidthChange"
             @required-change="onRequiredChange" @default-change="onDefaultChange"
@@ -134,28 +137,30 @@
           </StandardFieldConfigList>
 
           <div v-else class="demo-advanced" data-demo-advanced-panel>
-            <div class="demo-advanced-title">自定义 Prompt</div>
-            <t-textarea v-model="draftPrompt" :autosize="{ minRows: 8, maxRows: 16 }"
-              placeholder="描述该卡片需要模型提取的字段与判定口径" data-demo-prompt />
-            <div class="demo-advanced-hint">与「提取规则列」互补：这里约束整体提取意图，字段级正则负责兜底。</div>
+            <div class="demo-advanced-title">
+              自定义 Prompt
+              <span class="demo-advanced-scope">{{ subLabelOf(advancedSub) }}</span>
+            </div>
+            <t-textarea v-model="promptModel" :autosize="{ minRows: 10, maxRows: 22 }"
+              placeholder="打开高级模式后，这里会依据当前子分类启用的字段与字段规则自动生成"
+              data-demo-prompt />
           </div>
 
-          <!-- 底部：与「劳动合同设置」同款引用搜索（浮层不被裁剪，见 SourceFieldPicker 第 90 轮修复） -->
-          <div class="demo-ref-search" data-demo-ref>
-            <div class="demo-ref-title">搜索并引用模块内其它列表字段</div>
+          <!-- 引用搜索：与「劳动合同设置」同款（浮层不被裁剪）。高级分组下隐藏。 -->
+          <div v-if="settingsGroup !== 'advanced'" class="demo-ref-search" data-demo-ref>
             <DemoRefPicker :options="refOptions" :exclude="draftRefKeys"
-              placeholder="搜索并引用其它卡片的字段（如 金额、所属公司）" @select="onRefSelect" />
+              placeholder="搜索并引用模块内其它列表字段" @select="onRefSelect" />
           </div>
         </div>
       </template>
     </StandardSettingDrawer>
 
-    <!-- 编辑抽屉：人事同款基座；预览打开时切分栏并扩宽 -->
+    <!-- 编辑抽屉：人事同款基座；表单列数按实测宽度自适应，预览打开时切分栏 -->
     <StandardDetailDrawer v-model:visible="recordVisible" :title="recordTitle"
       :mode="previewOpen ? 'split' : 'form'" :width="previewOpen ? '1180px' : ''"
       :min-width="previewOpen ? 1000 : 0" :max-width="1400"
       :storage-key="previewOpen ? 'weknora-demo-record-split-width' : 'weknora-demo-record-width'"
-      section-title="档案信息" :form="formModel" :fields="drawerFormFields" :errors="formErrors"
+      :form="formModel" :fields="drawerFormFields" :errors="formErrors"
       :saving="saving" @save="saveRow" @cancel="onRecordCancel">
       <template #preview>
         <div class="demo-preview" data-demo-attach-preview>
@@ -187,45 +192,81 @@
         </div>
       </template>
 
-      <div class="demo-form-wrap">
-        <StandardDetailForm :fields="drawerFormFields" :form="formModel" :errors="formErrors"
-          section-title="档案信息" :two-column="!previewOpen">
+      <div class="demo-form-wrap" ref="formWrapEl" :data-cols="formCols" data-demo-form-wrap>
+        <StandardDetailForm v-if="baseFormFields.length" :fields="baseFormFields" :form="formModel"
+          :errors="formErrors" section-title="基础信息" :two-column="formCols > 1" data-demo-form-base>
           <!-- 状态：纯语义彩色文字，无 input / 无下拉框 -->
           <template #field-状态="{ field }">
             <span class="demo-status is-plain" :class="`is-${statusToneOf(String(formModel[field.name] || ''))}`"
               data-demo-status-text>{{ formModel[field.name] || '' }}</span>
           </template>
 
-          <!-- 附件：预览走左侧扩栏，删除二次确认 -->
+          <!-- 附件：网格列数与表单列数联动，操作只留纯图标 -->
           <template #field-附件>
-            <div class="demo-attach" data-demo-attach-field>
-              <div v-for="(a, i) in formAttachments" :key="a.name" class="demo-attach-item" :data-demo-attach-item="a.name">
-                <t-icon name="file" size="14px" class="demo-attach-icon" />
+            <div class="demo-attach" :class="`is-cols-${attachCols}`" data-demo-attach-field
+              :data-demo-attach-cols="attachCols">
+              <div v-for="(a, i) in formAttachments" :key="a.name" class="demo-attach-card"
+                :data-demo-attach-item="a.name">
+                <t-icon name="file" size="16px" class="demo-attach-icon" />
                 <span class="demo-attach-name" :title="a.name">{{ a.name }}</span>
-                <t-button variant="text" size="small" data-demo-attach-open @click="openPreview(i)">预览</t-button>
-                <t-popconfirm theme="warning" placement="left" content="删除该附件？"
-                  :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
-                  @confirm="onAttachRemove(i)">
-                  <t-button variant="text" size="small" theme="danger" data-demo-attach-del>删除</t-button>
-                </t-popconfirm>
+                <span class="demo-attach-ops">
+                  <t-tooltip content="预览" placement="top">
+                    <t-button variant="text" size="small" shape="square" class="demo-icon-btn"
+                      data-demo-attach-open @click="openPreview(i)">
+                      <template #icon><t-icon name="browse" size="15px" /></template>
+                    </t-button>
+                  </t-tooltip>
+                  <t-popconfirm theme="warning" placement="left" content="删除该附件？"
+                    :confirm-btn="{ content: '删除', theme: 'danger' }" :cancel-btn="{ content: '取消' }"
+                    :popup-props="CONFIRM_POPUP" @confirm="onAttachRemove(i)">
+                    <t-button variant="text" size="small" shape="square" theme="danger" class="demo-icon-btn"
+                      title="删除" data-demo-attach-del>
+                      <template #icon><t-icon name="delete" size="15px" /></template>
+                    </t-button>
+                  </t-popconfirm>
+                </span>
               </div>
               <div v-if="!formAttachments.length" class="demo-attach-empty">暂无附件</div>
             </div>
           </template>
         </StandardDetailForm>
 
-        <!-- 源文件预览：单栏模式下折叠在表单下方，默认收起 -->
+        <StandardDetailForm v-if="extFormFields.length" :fields="extFormFields" :form="formModel"
+          :errors="formErrors" section-title="扩展信息" :two-column="formCols > 1" data-demo-form-ext />
+
+        <!-- 源文件预览：单栏模式下折叠在表单下方，默认收起；展开后是原项目同款 iframe 框架 -->
         <div v-if="!previewOpen && activeCard === 'doc'" class="demo-source" data-demo-source>
           <button type="button" class="demo-source-toggle" data-demo-source-toggle @click="sourceOpen = !sourceOpen">
             <t-icon :name="sourceOpen ? 'chevron-up' : 'chevron-down'" size="14px" />
             {{ sourceOpen ? '收起源文件预览' : '展开源文件预览' }}
           </button>
-          <div v-if="sourceOpen" class="demo-source-stage" data-demo-source-panel>
-            <div class="demo-paper">
-              <div class="demo-paper-title">源文件</div>
-              <div class="demo-paper-sub">{{ formModel['名称'] || '未命名单据' }}</div>
-              <div v-for="i in 6" :key="i" class="demo-paper-line" :style="{ width: `${90 - i * 9}%` }" />
-              <div class="demo-paper-foot">演示画面 · 非真实文件渲染</div>
+          <div v-if="sourceOpen" class="demo-src-frame" data-demo-source-panel>
+            <div class="demo-src-bar">
+              <span class="demo-src-name" :title="formModel['名称']">{{ formModel['名称'] || '未命名源文件' }}</span>
+              <div class="demo-src-tools">
+                <span class="demo-src-zoom" data-demo-src-zoom>{{ srcZoom }}%</span>
+                <t-button variant="text" size="small" shape="square" title="缩小" data-demo-src-zoom-out
+                  :disabled="srcZoom <= 70" @click="zoomSource(-10)">
+                  <template #icon><t-icon name="zoom-out" size="16px" /></template>
+                </t-button>
+                <t-button variant="text" size="small" shape="square" title="放大" data-demo-src-zoom-in
+                  :disabled="srcZoom >= 150" @click="zoomSource(10)">
+                  <template #icon><t-icon name="zoom-in" size="16px" /></template>
+                </t-button>
+                <t-button variant="text" size="small" shape="square" title="适应高度" data-demo-src-reset
+                  @click="srcZoom = 100">
+                  <template #icon><t-icon name="refresh" size="16px" /></template>
+                </t-button>
+                <t-button variant="text" size="small" shape="square" title="全屏" data-demo-src-full
+                  @click="sourceFull = !sourceFull">
+                  <template #icon><t-icon :name="sourceFull ? 'fullscreen-exit' : 'fullscreen'" size="16px" /></template>
+                </t-button>
+              </div>
+            </div>
+            <div class="demo-src-stage" :class="{ 'is-full': sourceFull }">
+              <iframe class="demo-src-iframe" :srcdoc="sourceDocHtml" sandbox="" data-demo-source-iframe
+                :title="`${formModel['名称'] || '源文件'}预览`"
+                :style="{ width: `${srcZoom}%`, height: `${srcZoom}%` }" />
             </div>
           </div>
         </div>
@@ -241,7 +282,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import StandardPageHeader from '@/components/business/StandardPageHeader.vue'
 import DashboardKpiGroup, { type KpiCard } from '@/components/business/DashboardKpiGroup.vue'
@@ -259,20 +300,38 @@ import { useTableHeaderFix } from './useTableHeaderFix'
 import { budgetColumnWidths, type BudgetColumnInput } from './demo/columnBudget'
 import { validateForm, isValid, syncBirthdayFromIdCard } from './demo/demoValidation'
 import { downloadXlsxTemplate } from './demo/demoXlsx'
+import { buildExtractPrompt, nextCopyFieldName, splitFieldSections } from './demo/demoSettings'
+import { sortRowsForList, DEFAULT_SORT_KEY } from './demo/demoList'
+import { formColumnsOf, attachmentColumnsOf, type FormColumns } from './demo/demoLayout'
 import DemoListPrint from './demo/DemoListPrint.vue'
 import DemoRefPicker, { type DemoRefOption } from './demo/DemoRefPicker.vue'
 import type { FilterFieldSpec } from './businessFilter'
 
 // ---------------------------------------------------------------------------
-// 卡片与字段模型（每张卡片各自一套字段配置）
+// 卡片 / 子分类 / 字段模型
+//
+// 关键变化（第 91 轮）：字段配置的粒度从「卡片」下沉到「卡片 + 子分类」。
+//   表单台账：在用记录 | 归档记录     单据档案：有效单据 | 历史单据
+// 每个子分类各自一套字段、可见列、Prompt 与字段级规则，互不覆盖。
 // ---------------------------------------------------------------------------
 type CardKey = 'form' | 'doc'
+type SubKey = 'active' | 'archived'
+type StateKey = `${CardKey}:${SubKey}`
+
+const SUB_KEYS: SubKey[] = ['active', 'archived']
 
 const CARDS: Array<{ key: CardKey; label: string; unit: string; icon: string }> = [
   { key: 'form', label: '表单台账', unit: '条', icon: 'file' },
   { key: 'doc', label: '单据档案', unit: '份', icon: 'folder' },
 ]
 const cardLabel = (k: CardKey) => CARDS.find((c) => c.key === k)?.label || ''
+
+/** 子分类文案（与列表上的子标签完全一致，避免两处各叫一套名字）。 */
+const SUB_LABEL: Record<CardKey, Record<SubKey, string>> = {
+  form: { active: '在用记录', archived: '归档记录' },
+  doc: { active: '有效单据', archived: '历史单据' },
+}
+const subLabelOf = (sub: SubKey, card: CardKey = activeCard.value) => SUB_LABEL[card][sub]
 
 /** Demo 自有字段模型（不复用行模型的可选字段，避免 name/label 变可选）。 */
 interface DemoField {
@@ -286,8 +345,6 @@ interface DemoField {
   group: 'base' | 'ext'
   locked?: boolean
   lockReason?: string
-  deletable?: boolean
-  menuOptions?: Array<{ content: string; value: string }>
   refSource?: { card: CardKey; field: string }
 }
 
@@ -301,8 +358,7 @@ const dataTypeOptions = [
 
 const mkField = (name: string, dataType: string, opt: Partial<DemoField> = {}): DemoField => ({
   name, label: name, dataType, width: 0, required: false, isDefault: true, enabled: true,
-  group: 'base', deletable: true, menuOptions: [{ content: '复制字段', value: 'copy' }, { content: '删除字段', value: 'delete' }],
-  ...opt,
+  group: 'base', ...opt,
 })
 
 const FIELDS: Record<CardKey, DemoField[]> = {
@@ -332,14 +388,40 @@ const FIELDS: Record<CardKey, DemoField[]> = {
   ],
 }
 
-const fieldsByCard = ref<Record<CardKey, DemoField[]>>({
-  form: FIELDS.form.map((f) => ({ ...f })),
-  doc: FIELDS.doc.map((f) => ({ ...f })),
-})
-const promptByCard = ref<Record<CardKey, string>>({
-  form: '从表单原文中提取：姓名、编号、金额、日期、状态；金额取合计金额。',
-  doc: '从单据原文中提取：单据名称、编号、开票金额、开票日期、状态；证照类取有效期截止日。',
-})
+const ALL_KEYS: StateKey[] = CARDS.flatMap((c) => SUB_KEYS.map((s) => `${c.key}:${s}` as StateKey))
+
+const cloneFields = (list: DemoField[]): DemoField[] => list.map((f) => ({
+  ...f,
+  refSource: f.refSource ? { ...f.refSource } : undefined,
+}))
+
+/** 每个子分类一份**独立副本**：改归档记录的字段不会动到在用记录。 */
+function buildFieldState(): Record<StateKey, DemoField[]> {
+  const out = {} as Record<StateKey, DemoField[]>
+  for (const c of CARDS) for (const s of SUB_KEYS) out[`${c.key}:${s}`] = cloneFields(FIELDS[c.key])
+  return out
+}
+function buildVisibleState(fields: Record<StateKey, DemoField[]>): Record<StateKey, string[]> {
+  const out = {} as Record<StateKey, string[]>
+  for (const k of ALL_KEYS) out[k] = fields[k].filter((f) => f.enabled && f.isDefault).map((f) => f.name)
+  return out
+}
+
+const fieldsByState = ref(buildFieldState())
+const visibleByState = ref(buildVisibleState(fieldsByState.value))
+
+/** 默认字段级规则（编号的形态固定，先给一条可用的兜底正则）。 */
+const DEFAULT_RULES: Record<string, string> = { 编号: '\\b[A-Z]{2}-\\d{4}-\\d{3}\\b' }
+const rulesByState = ref(Object.fromEntries(ALL_KEYS.map((k) => [k, { ...DEFAULT_RULES }])) as Record<StateKey, Record<string, string>>)
+
+const promptByState = ref(Object.fromEntries(ALL_KEYS.map((k) => {
+  const [card, sub] = k.split(':') as [CardKey, SubKey]
+  return [k, buildExtractPrompt({
+    scopeLabel: SUB_LABEL[card][sub],
+    fields: fieldsByState.value[k],
+    rules: rulesByState.value[k],
+  })]
+})) as Record<StateKey, string>)
 
 // ---------------------------------------------------------------------------
 // 数据
@@ -394,16 +476,12 @@ const rows = ref<DemoRow[]>([
 // 卡片 / 子标签 / 可见列
 // ---------------------------------------------------------------------------
 const activeCard = ref<CardKey>('form')
-const subView = ref('active')
-const visibleByCard = ref<Record<CardKey, string[]>>({
-  form: FIELDS.form.filter((f) => f.enabled && f.isDefault).map((f) => f.name),
-  doc: FIELDS.doc.filter((f) => f.enabled && f.isDefault).map((f) => f.name),
-})
-const visibleKeys = computed(() => visibleByCard.value[activeCard.value])
+const subView = ref<SubKey>('active')
+const curKey = computed<StateKey>(() => `${activeCard.value}:${subView.value}` as StateKey)
+const curFields = computed(() => fieldsByState.value[curKey.value])
+const visibleKeys = computed(() => visibleByState.value[curKey.value] || [])
 
-const subViews = computed(() => (activeCard.value === 'form'
-  ? [{ value: 'active', label: '在用记录' }, { value: 'archived', label: '归档记录' }]
-  : [{ value: 'active', label: '有效单据' }, { value: 'archived', label: '历史单据' }]))
+const subViews = computed(() => SUB_KEYS.map((s) => ({ value: s, label: SUB_LABEL[activeCard.value][s] })))
 
 const kpiCards = computed<KpiCard[]>(() => CARDS.map((c) => ({
   key: c.key, label: c.label, icon: c.icon,
@@ -419,22 +497,21 @@ function onCardClick(card: KpiCard) {
 }
 function onSubViewChange() { selectedKeys.value = [] }
 
-function onColumnsChange(keys: string[]) { visibleByCard.value[activeCard.value] = keys }
+function onColumnsChange(keys: string[]) { visibleByState.value[curKey.value] = keys }
 function resetColumns() {
-  visibleByCard.value[activeCard.value] = fieldsByCard.value[activeCard.value]
+  visibleByState.value[curKey.value] = curFields.value
     .filter((f) => f.enabled && f.isDefault).map((f) => f.name)
 }
 function selectAllColumns() {
-  visibleByCard.value[activeCard.value] = fieldsByCard.value[activeCard.value]
-    .filter((f) => f.enabled).map((f) => f.name)
+  visibleByState.value[curKey.value] = curFields.value.filter((f) => f.enabled).map((f) => f.name)
 }
 
-const columnDefs = computed(() => fieldsByCard.value[activeCard.value]
+const columnDefs = computed(() => curFields.value
   .filter((f) => f.enabled)
   .map((f) => ({ key: f.name, label: f.label })))
 
 // ---------------------------------------------------------------------------
-// 筛选
+// 筛选 + 默认升序
 // ---------------------------------------------------------------------------
 const filterState = ref<Record<string, any>>({ keyword: '', dateRange: [], status: '__all__' })
 const filterFields: FilterFieldSpec[] = [
@@ -449,14 +526,19 @@ const filterFields: FilterFieldSpec[] = [
     ],
   },
 ]
+/** 主排序键：日期升序（第 91 轮）。筛选、切卡片、重置都不改变这个默认口径。 */
+const sortKey = ref(DEFAULT_SORT_KEY)
+const sortOrder = ref<'asc' | 'desc'>('asc')
 
 const filteredRows = computed(() => {
   const st = filterState.value
   const kw = String(st.keyword || '').trim().toLowerCase()
   const status = String(st.status || '__all__')
   const range = Array.isArray(st.dateRange) ? st.dateRange : []
-  return rows.value.filter((r) => {
+  const hit = rows.value.filter((r) => {
     if (r.card !== activeCard.value) return false
+    // 「归档」子标签只显示已归档；「在用」保持全量（第 88 轮起 Demo 首屏固定 15 条，
+    // 子分类的职责是**字段配置维度**，不做数据裁剪，避免演示数据随标签切换丢失）
     if (subView.value === 'archived' && !r.archived) return false
     if (status !== '__all__' && r['状态'] !== status) return false
     if (range.length === 2 && range[0] && range[1]) {
@@ -470,6 +552,7 @@ const filteredRows = computed(() => {
     }
     return true
   })
+  return sortRowsForList(hit, sortKey.value, sortOrder.value)
 })
 
 const pagedRows = computed(() => filteredRows.value)
@@ -509,18 +592,32 @@ function statusToneOf(v: string): 'ok' | 'warn' | 'danger' | 'idle' {
 }
 
 // ---------------------------------------------------------------------------
-// 列宽预算
+// 列宽预算（含设置抽屉的实时预览）
 // ---------------------------------------------------------------------------
 const scrollEl = ref<HTMLElement | null>(null)
 const availableWidth = ref(0)
 let ro: ResizeObserver | null = null
 
-const budgetInputs = computed<BudgetColumnInput[]>(() => fieldsByCard.value[activeCard.value]
+/**
+ * 设置抽屉打开时，列表列宽按**草稿**算 —— 改一格列宽，背景列表立刻跟着变。
+ * 取消或直接关抽屉时 `settingsVisible` 变 false，草稿不再参与计算，
+ * 列表自动回到已保存的列宽（这就是「取消即回滚」的实现，无需额外快照）。
+ */
+const settingsVisible = ref(false)
+function widthOfField(f: DemoField): number {
+  if (settingsVisible.value) {
+    const draft = settingsDrafts.value[subView.value]?.find((x) => x.name === f.name)
+    if (draft) return draft.width
+  }
+  return f.width
+}
+
+const budgetInputs = computed<BudgetColumnInput[]>(() => curFields.value
   .filter((f) => f.enabled && visibleKeys.value.includes(f.name))
   .map((f) => ({
     key: f.name,
     label: f.label,
-    width: f.width,
+    width: widthOfField(f),
     values: filteredRows.value.map((r) => cellText(r, f)),
   })))
 
@@ -529,17 +626,23 @@ const planOf = (name: string) => columnPlan.value.find((p) => p.key === name)
 
 const tableColumns = computed(() => {
   const cols: any[] = [{ colKey: 'row-select', type: 'multiple', width: 46 }]
-  for (const f of fieldsByCard.value[activeCard.value]) {
+  for (const f of curFields.value) {
     if (!f.enabled || !visibleKeys.value.includes(f.name)) continue
     const plan = planOf(f.name)
     const width = plan?.width ?? 120
     const ellipsis = !!plan?.ellipsis
+    const numeric = f.dataType === 'amount' || f.dataType === 'number'
+    // TDesign 的 align 只作用到 th / td，表尾 td 拿不到对齐类 —— 必须自己给 foot，
+    // 否则金额数据靠右、合计靠左（第 91 轮修的就是这个）。
+    const foot = numeric
+      ? (h: any) => h('div', { class: 'demo-foot-num' }, footTextOf(f))
+      : undefined
     if (!f.refSource && f.dataType === 'status') {
-      cols.push({ colKey: 'status', title: f.label, width, ellipsis })
+      cols.push({ colKey: 'status', title: f.label, width, ellipsis, foot })
       continue
     }
     if (!f.refSource && f.dataType === 'attachment') {
-      cols.push({ colKey: 'attach', title: f.label, width, ellipsis })
+      cols.push({ colKey: 'attach', title: f.label, width, ellipsis, foot })
       continue
     }
     cols.push({
@@ -547,21 +650,29 @@ const tableColumns = computed(() => {
       title: f.label,
       width,
       ellipsis,
-      align: f.dataType === 'amount' || f.dataType === 'number' ? 'right' : 'left',
+      align: numeric ? 'right' : 'left',
+      foot,
       cell: (_h: any, p: any) => cellText(p?.row || ({} as DemoRow), f),
     })
   }
   return withSpacerColumn(cols)
 })
 
-const tableScroll = computed(() => tableScrollOf(fieldsByCard.value[activeCard.value].filter((f) => f.enabled)))
+const tableScroll = computed(() => tableScrollOf(curFields.value.filter((f) => f.enabled)))
 const { isTableFlat } = useTableFlatState({ loading: false, rows: filteredRows })
 const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 const { headerFixStyle } = useTableHeaderFix()
 
 const totalAmount = computed(() => filteredRows.value.reduce((s, r) => s + Number(r['金额'] || 0), 0))
-const amountVisible = computed(() => fieldsByCard.value[activeCard.value]
+const amountVisible = computed(() => curFields.value
   .some((f) => f.enabled && f.name === '金额' && visibleKeys.value.includes(f.name)))
+
+/** 表尾各数值列的显示文本（与 body 同源格式化）。 */
+function footTextOf(f: DemoField): string {
+  if (f.name === '金额') return amountVisible.value ? money(totalAmount.value) : ''
+  return ''
+}
+
 const footData = computed(() => [{
   'row-select': `合计 (共 ${filteredRows.value.length} 条)`,
   ...(amountVisible.value ? { 金额: money(totalAmount.value) } : {}),
@@ -577,6 +688,9 @@ const selectedKeys = ref<string[]>([])
 const onSelectChange = (keys: any[]) => { selectedKeys.value = (keys || []) as string[] }
 const selectedRows = computed(() => rows.value.filter((r) => selectedKeys.value.includes(r.id)))
 
+/** 全站统一的气泡浮层类名（样式见本文件末尾的全局块）。 */
+const CONFIRM_POPUP = { overlayClassName: 'demo-popconfirm' }
+
 function deleteSelected() {
   const n = selectedKeys.value.length
   if (!n) return
@@ -587,7 +701,7 @@ function deleteSelected() {
 function mockAction(label: string) { MessagePlugin.info(`${label}：演示交互，不产生真实文件`) }
 
 function exportHeaders(): string[] {
-  return fieldsByCard.value[activeCard.value]
+  return curFields.value
     .filter((f) => f.enabled && f.dataType !== 'attachment')
     .map((f) => f.label)
 }
@@ -600,144 +714,222 @@ function exportRows() {
 }
 
 // ---------------------------------------------------------------------------
-// 设置抽屉（生产字段列表 + 草稿隔离）
+// 设置抽屉：子分类胶囊 + 纵向字段分区 + 草稿隔离
 // ---------------------------------------------------------------------------
-const settingsVisible = ref(false)
-const settingsGroup = ref<'base' | 'ext' | 'advanced'>('base')
+const settingsGroup = ref<string>('active')
+const advancedSub = ref<SubKey>('active')
 const extractMode = ref(false)
 const advancedMode = ref(false)
-const draft = ref<DemoField[]>([])
-const draftRules = ref<Record<string, string>>({ 编号: '\\b[A-Z]{2}-\\d{4}-\\d{3}\\b' })
-const draftPrompt = ref('')
+const settingsDrafts = ref<Record<SubKey, DemoField[]>>({ active: [], archived: [] })
+const settingsRules = ref<Record<SubKey, Record<string, string>>>({ active: {}, archived: {} })
+const settingsPrompts = ref<Record<SubKey, string>>({ active: '', archived: '' })
 const dragKey = ref('')
 const delName = ref('')
 
-const draftGroups = computed(() => {
-  const out = [
-    { key: 'base', label: '基础字段', count: draft.value.filter((f) => f.group === 'base').length },
-    { key: 'ext', label: '扩展字段', count: draft.value.filter((f) => f.group === 'ext').length },
-  ]
-  if (advancedMode.value) out.push({ key: 'advanced', label: '高级', count: 1 })
-  return out
+/** 当前分组一定是某个子分类（高级分组不渲染字段列表）。 */
+const activeDraft = computed<DemoField[]>(() => settingsDrafts.value[settingsGroup.value as SubKey] || [])
+const draftRules = computed<Record<string, string>>(() => settingsRules.value[settingsGroup.value as SubKey] || {})
+
+const settingsTabs = computed(() => {
+  const tabs = SUB_KEYS.map((s) => ({
+    key: s as string,
+    label: SUB_LABEL[activeCard.value][s],
+    count: (settingsDrafts.value[s] || []).length,
+  }))
+  if (advancedMode.value) tabs.push({ key: 'advanced', label: '高级', count: 1 })
+  return tabs
 })
 
-/** 当前分组 → 生产字段列表所需的行模型。 */
-const sfclRows = computed<StandardFieldRow[]>(() => draft.value
-  .filter((f) => f.group === settingsGroup.value)
-  .map((f) => ({
-    key: f.name,
-    kind: 'field' as const,
-    name: f.name,
-    label: f.label,
-    dataType: f.dataType,
-    width: f.width,
-    required: !!f.required,
-    isDefault: !!f.isDefault,
-    enabled: !!f.enabled,
-    locked: !!f.locked,
-    lockReason: f.lockReason,
-    deletable: !f.locked,
-    // 透传引用信息给 #name 插槽
-    refSource: f.refSource,
-    menuOptions: [{ content: '复制字段', value: 'copy' }, { content: '删除字段', value: 'delete' }],
-  })) as unknown as StandardFieldRow[])
+const promptModel = computed<string>({
+  get: () => settingsPrompts.value[advancedSub.value] || '',
+  set: (v: string) => { settingsPrompts.value[advancedSub.value] = v },
+})
 
-const cloneFields = (list: DemoField[]): DemoField[] => list.map((f) => ({
-  ...f,
-  refSource: f.refSource ? { ...f.refSource } : undefined,
-}))
+/** 当前子分类的自动 Prompt（真实字段 / 类型 / 正则，不是写死的句子）。 */
+function buildPromptFor(sub: SubKey): string {
+  return buildExtractPrompt({
+    scopeLabel: SUB_LABEL[activeCard.value][sub],
+    fields: settingsDrafts.value[sub] || [],
+    rules: settingsRules.value[sub] || {},
+  })
+}
+
+/** 字段行 → 生产列表行模型；基础 / 扩展之间插入分区小标题。 */
+const draftFieldRows = computed<StandardFieldRow[]>(() => {
+  const rows: StandardFieldRow[] = []
+  for (const sec of splitFieldSections(activeDraft.value)) {
+    if (!sec.fields.length) continue
+    rows.push({
+      key: `__section_${sec.key}`,
+      kind: 'header',
+      title: sec.label,
+      count: sec.fields.length,
+      origin: 'section',
+    })
+    for (const f of sec.fields) {
+      rows.push({
+        key: f.name,
+        kind: 'field',
+        name: f.name,
+        label: f.label,
+        dataType: f.dataType,
+        width: f.width,
+        required: !!f.required,
+        isDefault: !!f.isDefault,
+        enabled: !!f.enabled,
+        locked: !!f.locked,
+        lockReason: f.lockReason,
+        deletable: !f.locked,
+        refSource: f.refSource,
+      } as unknown as StandardFieldRow)
+    }
+  }
+  return rows
+})
 
 function openSettings() {
   settingsVisible.value = true
   extractMode.value = false
   advancedMode.value = false
-  settingsGroup.value = 'base'
-  draft.value = cloneFields(fieldsByCard.value[activeCard.value])
-  draftRules.value = {}
-  draftPrompt.value = promptByCard.value[activeCard.value]
+  settingsGroup.value = subView.value
+  advancedSub.value = subView.value
+  settingsDrafts.value = {
+    active: cloneFields(fieldsByState.value[`${activeCard.value}:active`]),
+    archived: cloneFields(fieldsByState.value[`${activeCard.value}:archived`]),
+  }
+  settingsRules.value = {
+    active: { ...rulesByState.value[`${activeCard.value}:active`] },
+    archived: { ...rulesByState.value[`${activeCard.value}:archived`] },
+  }
+  settingsPrompts.value = {
+    active: promptByState.value[`${activeCard.value}:active`],
+    archived: promptByState.value[`${activeCard.value}:archived`],
+  }
   dragKey.value = ''
   delName.value = ''
 }
 
+function pickSettingsGroup(key: string) {
+  if (key === 'advanced') {
+    if (settingsGroup.value !== 'advanced') advancedSub.value = settingsGroup.value as SubKey
+    settingsGroup.value = 'advanced'
+    return
+  }
+  settingsGroup.value = key
+}
+
+/** 打开高级模式：末尾追加「高级」并**自动把焦点切过去**，同时按当前子分类重算 Prompt。 */
 watch(advancedMode, (on) => {
-  if (!on && settingsGroup.value === 'advanced') settingsGroup.value = 'base'
+  if (on) {
+    advancedSub.value = settingsGroup.value === 'advanced' ? advancedSub.value : (settingsGroup.value as SubKey)
+    settingsGroup.value = 'advanced'
+    settingsPrompts.value[advancedSub.value] = buildPromptFor(advancedSub.value)
+    return
+  }
+  if (settingsGroup.value === 'advanced') settingsGroup.value = advancedSub.value
 })
 
-function findDraft(name: string) { return draft.value.find((f) => f.name === name) }
+function findDraft(name: string) { return activeDraft.value.find((f) => f.name === name) }
 const onLabelChange = (row: any, v: string) => { const f = findDraft(row.name); if (f) f.label = v }
 const onTypeChange = (row: any, v: string) => { const f = findDraft(row.name); if (f) f.dataType = v }
 const onWidthChange = (row: any, v: number) => { const f = findDraft(row.name); if (f) f.width = v }
 const onRequiredChange = (row: any, v: boolean) => { const f = findDraft(row.name); if (f) f.required = v }
 const onDefaultChange = (row: any, v: boolean) => { const f = findDraft(row.name); if (f) f.isDefault = v }
 const onEnabledChange = (row: any, v: boolean) => { const f = findDraft(row.name); if (f) f.enabled = v }
-const onRuleChange = (row: any, v: string) => { draftRules.value[row.name] = v }
+const onRuleChange = (row: any, v: string) => {
+  const sub = settingsGroup.value as SubKey
+  settingsRules.value[sub] = { ...settingsRules.value[sub], [row.name]: v }
+}
 
 function onFieldMenu(row: any, value: string) {
   if (value === 'copy') { onCopyField(row); return }
-  if (value === 'delete') delName.value = row.name
+  if (value === 'delete') {
+    const f = findDraft(row.name)
+    if (!f || f.locked) return
+    delName.value = row.name
+  }
 }
 function onFieldRemove(row: any) {
   const f = findDraft(row.name)
   delName.value = ''
   if (!f || f.locked) return
-  draft.value = draft.value.filter((x) => x.name !== row.name)
+  const sub = settingsGroup.value as SubKey
+  settingsDrafts.value[sub] = activeDraft.value.filter((x) => x.name !== row.name)
 }
 function onCopyField(row: any) {
   const src = findDraft(row.name)
   if (!src) return
-  let name = `${src.name}-副本`
-  let i = 2
-  while (findDraft(name)) { name = `${src.name}-副本${i++}` }
-  draft.value.push({
-    ...src, name, label: `${src.label}副本`, width: 0, refSource: undefined,
-    locked: false, lockReason: undefined, isDefault: false,
-  })
+  const sub = settingsGroup.value as SubKey
+  const taken = activeDraft.value.map((f) => f.name)
+  const name = nextCopyFieldName(src.name, taken)
+  settingsDrafts.value[sub] = [
+    ...activeDraft.value,
+    {
+      ...src, name, label: `${src.label}副本`, width: 0, refSource: undefined,
+      locked: false, lockReason: undefined, isDefault: false,
+    },
+  ]
 }
 
-/** 拖拽重排：按当前分组的相对位置换算全局位置。 */
+/** 拖拽重排：按当前数组里的真实下标移动（分区只是视觉分段，底层是一条数组）。 */
 function onFieldDrop(target: any) {
-  const visible = draft.value.filter((f) => f.group === settingsGroup.value)
-  const fromIdx = visible.findIndex((f) => f.name === dragKey.value)
-  const toIdx = visible.findIndex((f) => f.name === target?.name)
+  const list = [...activeDraft.value]
+  const from = list.findIndex((f) => f.name === dragKey.value)
+  const to = list.findIndex((f) => f.name === target?.name)
   dragKey.value = ''
-  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return
-  const moved = visible[fromIdx]
-  const list = [...draft.value]
-  const globalFrom = list.findIndex((f) => f.name === moved.name)
-  const globalTo = list.findIndex((f) => f.name === target.name)
-  const [item] = list.splice(globalFrom, 1)
-  list.splice(globalTo, 0, item)
-  draft.value = list
+  if (from < 0 || to < 0 || from === to) return
+  const [item] = list.splice(from, 1)
+  list.splice(to, 0, item)
+  settingsDrafts.value[settingsGroup.value as SubKey] = list
 }
 
-/** 跨卡片引用候选（内存态，零请求）。 */
+/** 跨卡片引用候选（内存态，零请求）：取另一张卡片两个子分类的启用字段并去重。 */
 const refOptions = computed<DemoRefOption[]>(() => {
   const other: CardKey = activeCard.value === 'form' ? 'doc' : 'form'
-  return fieldsByCard.value[other]
-    .filter((f) => f.enabled)
-    .map((f) => ({ key: `ref:${other}:${f.name}`, label: f.label, name: f.name, card: other, dataType: f.dataType }))
+  const seen = new Set<string>()
+  const out: DemoRefOption[] = []
+  for (const sub of SUB_KEYS) {
+    for (const f of fieldsByState.value[`${other}:${sub}`] || []) {
+      if (!f.enabled) continue
+      const key = `ref:${other}:${f.name}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ key, label: f.label, name: f.name, card: other, dataType: f.dataType })
+    }
+  }
+  return out
 })
-const draftRefKeys = computed(() => draft.value.filter((f) => f.refSource).map((f) => f.name))
+const draftRefKeys = computed(() => activeDraft.value.filter((f) => f.refSource).map((f) => f.name))
 
 function onRefSelect(o: DemoRefOption) {
   if (findDraft(o.key)) return
-  draft.value.push({
-    ...mkField(o.key, o.dataType, { isDefault: false }),
-    label: o.label,
-    group: settingsGroup.value === 'advanced' ? 'ext' : settingsGroup.value,
-    refSource: { card: o.card, field: o.name },
-  })
+  const sub = settingsGroup.value as SubKey
+  settingsDrafts.value[sub] = [
+    ...activeDraft.value,
+    {
+      ...mkField(o.key, o.dataType, { isDefault: false }),
+      label: o.label,
+      group: 'ext',
+      refSource: { card: o.card, field: o.name },
+    },
+  ]
 }
 
+/** 保存：两个子分类的字段 / 可见列 / 规则 / Prompt 一次性落库。 */
 function onSettingsSaved() {
-  const next = draft.value
-  fieldsByCard.value[activeCard.value] = next
-  promptByCard.value[activeCard.value] = draftPrompt.value
-  visibleByCard.value[activeCard.value] = next.filter((f) => f.enabled && f.isDefault).map((f) => f.name)
+  const card = activeCard.value
+  for (const sub of SUB_KEYS) {
+    const key = `${card}:${sub}` as StateKey
+    const next = settingsDrafts.value[sub]
+    fieldsByState.value[key] = next
+    visibleByState.value[key] = next.filter((f) => f.enabled && f.isDefault).map((f) => f.name)
+    rulesByState.value[key] = { ...settingsRules.value[sub] }
+    promptByState.value[key] = settingsPrompts.value[sub]
+  }
 }
 
 // ---------------------------------------------------------------------------
-// 编辑抽屉（复用人事基座）
+// 编辑抽屉：表单列数自适应 + 附件网格 + iframe 源文件预览
 // ---------------------------------------------------------------------------
 const recordVisible = ref(false)
 const editingId = ref('')
@@ -747,25 +939,95 @@ const saving = ref(false)
 const previewOpen = ref(false)
 const previewIndex = ref(0)
 const sourceOpen = ref(false)
+const sourceFull = ref(false)
+const srcZoom = ref(100)
 
 const recordTitle = computed(() => (editingId.value ? '记录详情' : '新增记录'))
 const formAttachments = computed<Array<{ name: string }>>(() => (Array.isArray(formModel.value['附件'])
   ? formModel.value['附件'] : []))
 const currentAttachment = computed(() => formAttachments.value[previewIndex.value])
 
-const drawerFormFields = computed(() => fieldsByCard.value[activeCard.value]
+const drawerFormFields = computed(() => curFields.value
   .filter((f) => f.enabled)
   .map((f) => ({
     name: f.name,
     label: f.label,
     dataType: f.dataType,
     required: !!f.required,
+    group: f.group,
     refSource: f.refSource,
   })))
 
+/** 表单按字段自身的 base/ext 分组拆成两段，各自带绿竖条标题。 */
+const baseFormFields = computed(() => drawerFormFields.value.filter((f) => f.group !== 'ext'))
+const extFormFields = computed(() => drawerFormFields.value.filter((f) => f.group === 'ext'))
+
+/** 表单容器实测宽度 → 2 / 3 / 1 列（预览展开强制单列）。 */
+const formWrapEl = ref<HTMLElement | null>(null)
+const formWidth = ref(0)
+let formRo: ResizeObserver | null = null
+const formCols = computed<FormColumns>(() => formColumnsOf(formWidth.value, previewOpen.value))
+const attachCols = computed(() => attachmentColumnsOf(formCols.value))
+
+function bindFormRo() {
+  formRo?.disconnect()
+  const el = formWrapEl.value
+  if (!el) return
+  formWidth.value = el.clientWidth
+  formRo = new ResizeObserver(() => { formWidth.value = formWrapEl.value?.clientWidth || 0 })
+  formRo.observe(el)
+}
+
+watch(recordVisible, async (v) => {
+  if (!v) { formRo?.disconnect(); formRo = null; formWidth.value = 0; return }
+  await nextTick()
+  bindFormRo()
+})
+
+// 分栏切换会重建插槽内容，元素引用变了必须重绑
+watch(previewOpen, async () => {
+  if (!recordVisible.value) return
+  await nextTick()
+  bindFormRo()
+})
+
+/** 源文件预览的演示文档（iframe srcdoc，纯前端字符串，零请求）。 */
+const sourceDocHtml = computed(() => {
+  const title = escapeHtml(String(formModel.value['名称'] || '未命名源文件'))
+  const no = escapeHtml(String(formModel.value['编号'] || ''))
+  const date = escapeHtml(String(formModel.value['日期'] || ''))
+  const company = escapeHtml(String(formModel.value['所属公司'] || ''))
+  const lines = Array.from({ length: 9 }, (_, i) => `<div class="ln" style="width:${92 - i * 6}%"></div>`).join('')
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" />
+<title>${title}</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#1f2733;
+    font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}
+  .page{box-sizing:border-box;min-height:100%;padding:28px 30px;}
+  h1{margin:0 0 6px;font-size:17px;text-align:center;letter-spacing:1px;}
+  .meta{display:flex;justify-content:center;gap:18px;font-size:11px;color:#6b7684;margin-bottom:20px;}
+  .ln{height:9px;border-radius:4px;background:#eef1f5;margin:9px 0;}
+  .stamp{margin-top:26px;font-size:11px;color:#8a94a2;text-align:right;}
+</style></head>
+<body><div class="page">
+  <h1>${title}</h1>
+  <div class="meta"><span>编号 ${no}</span><span>日期 ${date}</span><span>${company}</span></div>
+  ${lines}
+  <div class="stamp">演示文档 · 由前端生成，不代表真实文件</div>
+</div></body></html>`
+})
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
+}
+
+function zoomSource(delta: number) {
+  srcZoom.value = Math.min(150, Math.max(70, srcZoom.value + delta))
+}
+
 function hydrate(row?: DemoRow) {
   const next: Record<string, any> = {}
-  for (const f of fieldsByCard.value[activeCard.value].filter((x) => x.enabled)) {
+  for (const f of curFields.value.filter((x) => x.enabled)) {
     if (f.dataType === 'attachment') {
       const src = f.refSource ? [] : (Array.isArray(row?.[f.name]) ? row![f.name] : [])
       next[f.name] = src.map((a: any) => ({ ...a }))
@@ -776,23 +1038,26 @@ function hydrate(row?: DemoRow) {
   formModel.value = next
 }
 
-function openCreate() {
-  editingId.value = ''
-  hydrate()
+function resetDrawerState() {
   formErrors.value = {}
   previewOpen.value = false
   previewIndex.value = 0
   sourceOpen.value = false
+  sourceFull.value = false
+  srcZoom.value = 100
+}
+
+function openCreate() {
+  editingId.value = ''
+  hydrate()
+  resetDrawerState()
   recordVisible.value = true
 }
 
 function openEdit(row: DemoRow) {
   editingId.value = row.id
   hydrate(row)
-  formErrors.value = {}
-  previewOpen.value = false
-  previewIndex.value = 0
-  sourceOpen.value = false
+  resetDrawerState()
   recordVisible.value = true
 }
 
@@ -813,7 +1078,7 @@ function onRecordCancel() { formErrors.value = {} }
 
 function saveRow() {
   const card = activeCard.value
-  const enabled = fieldsByCard.value[card].filter((f) => f.enabled)
+  const enabled = curFields.value.filter((f) => f.enabled)
   const errors = validateForm(
     enabled.map((f) => ({ name: f.name, dataType: f.dataType, required: !!f.required })),
     formModel.value,
@@ -842,10 +1107,9 @@ function saveRow() {
   MessagePlugin.success('已保存')
 }
 
-// 表单字段值变化（StandardDetailForm 用 v-model 直接写 form 对象，这里只需联动生日）
+// 表单字段值变化（StandardDetailForm 直接写 form 对象，这里只做生日联动）
 watch(formModel, (m) => {
   if (!m) return
-  // 身份证合法时回填出生日期（不合法则保留用户手动值，由校验标红）
   const before = m['出生日期']
   syncBirthdayFromIdCard(m)
   if (before !== m['出生日期'] && formErrors.value['出生日期']) {
@@ -870,16 +1134,13 @@ const printVisible = ref(false)
 const printRows = ref<Array<Record<string, string>>>([])
 const printHeaders = ref<string[]>([])
 const printPaperTitle = computed(() => `${cardLabel(activeCard.value)}打印`)
-const printSubtitle = computed(() => {
-  const label = subViews.value.find((v) => v.value === subView.value)?.label || ''
-  return `${cardLabel(activeCard.value)} · ${label}`
-})
+const printSubtitle = computed(() => `${cardLabel(activeCard.value)} · ${subLabelOf(subView.value)}`)
 const printFootText = computed(() => (printRows.value.length ? `共 ${printRows.value.length} 条` : ''))
 
 function openPrint() {
   const target = selectedKeys.value.length ? selectedRows.value : filteredRows.value
   if (!target.length) { MessagePlugin.warning('当前无数据可打印'); return }
-  const fields = fieldsByCard.value[activeCard.value].filter((f) => f.enabled && f.dataType !== 'attachment')
+  const fields = curFields.value.filter((f) => f.enabled && f.dataType !== 'attachment')
   printHeaders.value = fields.map((f) => f.label)
   printRows.value = target.map((r) => {
     const o: Record<string, string> = {}
@@ -902,7 +1163,12 @@ onMounted(() => {
   ro.observe(el)
 })
 
-onBeforeUnmount(() => { ro?.disconnect(); ro = null })
+onBeforeUnmount(() => {
+  ro?.disconnect()
+  ro = null
+  formRo?.disconnect()
+  formRo = null
+})
 </script>
 
 <style scoped lang="less">
@@ -925,6 +1191,8 @@ onBeforeUnmount(() => { ro?.disconnect(); ro = null })
   flex: 0 0 auto;
 }
 .demo-page :deep(.biz-foot-host td) { white-space: nowrap; }
+/* 合计单元格与数据列同向右对齐（td 本身拿不到列 align，见 tableColumns 的 foot） */
+.demo-page :deep(.demo-foot-num) { display: block; text-align: right; }
 
 /* 状态：列表与抽屉统一语义色 */
 .demo-status {
@@ -947,8 +1215,22 @@ onBeforeUnmount(() => { ro?.disconnect(); ro = null })
 
 /* ---- 设置抽屉 ---- */
 .demo-settings { display: flex; flex-direction: column; gap: 12px; }
-.demo-settings-bar { display: flex; align-items: center; gap: 24px; }
-.demo-settings-toggle { display: flex; align-items: center; gap: 8px; }
+
+/* 工具栏：胶囊在左，两个开关在同一行右侧 —— 不再单独堆一行 */
+.demo-settings-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.demo-settings-switches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.demo-settings-switches .demo-settings-label + .t-switch { margin-right: 8px; }
 .demo-settings-label { font-size: 13px; color: var(--td-text-color-secondary); }
 
 /* 胶囊条：样式来自 StandardFieldConfigList 的全局块（.demo-groups .sfcf-group-tab），
@@ -958,11 +1240,42 @@ onBeforeUnmount(() => { ro?.disconnect(); ro = null })
   --sfcf-card: #fff;
   --sfcf-brand: #00a870;
   --sfcf-bg: #f7f8fa;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.demo-advanced { display: flex; flex-direction: column; gap: 8px; }
-.demo-advanced-title { font-size: 13px; font-weight: 600; color: var(--td-text-color-primary); }
-.demo-advanced-hint { font-size: 12px; color: var(--td-text-color-placeholder); }
+/* 字段行的分区小标题：轻量、无描边，只做「基础字段 / 扩展字段」的视觉分段 */
+.demo-settings :deep(.sfcf-origin--section) {
+  padding: 2px 2px 0;
+  background: transparent;
+  border-left: 0;
+  border-radius: 0;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+
+  .sfcf-origin-title { font-weight: 600; color: var(--td-text-color-primary); }
+  .sfcf-origin-count { background: var(--td-bg-color-secondarycontainer); }
+}
+
+.demo-advanced { display: flex; flex-direction: column; gap: 8px; min-height: 320px; }
+.demo-advanced-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+.demo-advanced-scope {
+  padding: 0 6px;
+  height: 20px;
+  line-height: 20px;
+  border-radius: 4px;
+  background: var(--td-brand-color-1);
+  color: var(--td-brand-color-7);
+  font-size: 11px;
+  font-weight: 400;
+}
 
 /* 引用字段行：浅绿来源标签 + 别名输入（与劳动合同设置同构） */
 .demo-ref-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -980,28 +1293,38 @@ onBeforeUnmount(() => { ro?.disconnect(); ro = null })
 .demo-ref-alias { flex: 1 1 auto; min-width: 0; }
 
 .demo-ref-search {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   padding-top: 10px;
   border-top: 1px dashed var(--td-component-stroke);
 }
-.demo-ref-title { font-size: 12px; color: var(--td-text-color-secondary); }
 
 /* ---- 编辑抽屉 ---- */
-.demo-form-wrap { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
+.demo-form-wrap { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 
-.demo-attach { display: flex; flex-direction: column; gap: 4px; width: 100%; }
-.demo-attach-item {
+/* 3 列：仅本页覆盖，不改生产 StandardDetailForm */
+.demo-form-wrap[data-cols='3'] :deep(.sdf-grid) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 16px;
+}
+.demo-form-wrap[data-cols='1'] :deep(.sdf-grid) { column-gap: 0; }
+
+/* 附件网格：列数与表单列数联动（1 / 2 / 3 个一行） */
+.demo-attach { display: grid; gap: 8px; width: 100%; }
+.demo-attach.is-cols-1 { grid-template-columns: minmax(0, 1fr); }
+.demo-attach.is-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.demo-attach.is-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.demo-attach-card {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 8px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px 0 10px;
   border: 1px solid var(--td-component-stroke);
   border-radius: 6px;
+  background: var(--td-bg-color-container);
 }
-.demo-attach-icon { color: var(--td-text-color-secondary); flex: 0 0 auto; }
+.demo-attach-icon { flex: 0 0 auto; color: var(--td-text-color-secondary); }
 .demo-attach-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -1010,9 +1333,11 @@ onBeforeUnmount(() => { ro?.disconnect(); ro = null })
   white-space: nowrap;
   font-size: 12px;
 }
-.demo-attach-empty { font-size: 12px; color: var(--td-text-color-placeholder); }
+.demo-attach-ops { display: flex; align-items: center; gap: 0; flex: 0 0 auto; }
+.demo-icon-btn { color: var(--td-text-color-secondary); }
+.demo-attach-empty { font-size: 12px; color: var(--td-text-color-placeholder); grid-column: 1 / -1; }
 
-.demo-source { border-top: 1px dashed var(--td-component-stroke); padding-top: 8px; }
+.demo-source { border-top: 1px dashed var(--td-component-stroke); padding-top: 10px; }
 .demo-source-toggle {
   display: inline-flex;
   align-items: center;
@@ -1024,9 +1349,59 @@ onBeforeUnmount(() => { ro?.disconnect(); ro = null })
   color: var(--td-text-color-secondary);
   cursor: pointer;
 }
-.demo-source-stage { margin-top: 8px; }
 
-/* 左栏附件预览：撑满抽屉高度，画布居中 */
+/* ---- 源文件预览：对齐原项目知识库文档详情抽屉的框架结构 ---- */
+.demo-src-frame {
+  margin-top: 10px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--td-bg-color-secondarycontainer);
+}
+.demo-src-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 6px 12px;
+  background: var(--td-bg-color-container);
+  border-bottom: 1px solid var(--td-component-stroke);
+}
+.demo-src-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+}
+.demo-src-tools { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.demo-src-zoom {
+  min-width: 40px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--td-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.demo-src-stage {
+  display: flex;
+  justify-content: center;
+  height: 460px;
+  padding: 10px;
+  overflow: auto;
+  &.is-full { height: 640px; }
+}
+.demo-src-iframe {
+  flex: 0 0 auto;
+  min-width: 60%;
+  border: 0;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: var(--td-shadow-1);
+}
+
+/* ---- 附件预览（左栏） ---- */
 .demo-preview {
   display: flex;
   flex-direction: column;
@@ -1087,4 +1462,47 @@ onBeforeUnmount(() => { ro?.disconnect(); ro = null })
 <style>
 /* 共享列表样式（@import 必须是本块第一条语句） */
 @import './styles/business-list-shared.css';
+
+/**
+ * 全站统一的二次确认气泡（第 91 轮，Demo 沙盒口径）。
+ *
+ * 通过 `popupProps.overlayClassName = 'demo-popconfirm'` 挂到浮层根节点上，
+ * 因此样式必须写在**非 scoped** 块里（浮层被 teleport 到 body，父级作用域管不到）。
+ *
+ * 解决的问题：默认气泡内距只有 8/12，两枚按钮贴在一起、描述与图标顶部不对齐，
+ * 在抽屉边缘还容易被裁。这里给定统一的内距、行高与按钮间距。
+ */
+.demo-popconfirm .t-popconfirm__content {
+  padding: 14px 16px 12px;
+  min-width: 220px;
+  max-width: 320px;
+}
+.demo-popconfirm .t-popconfirm__body {
+  align-items: flex-start;
+  gap: 8px;
+}
+.demo-popconfirm .t-popconfirm__icon--warning,
+.demo-popconfirm .t-popconfirm__icon--danger {
+  margin-top: 2px;
+}
+.demo-popconfirm .t-popconfirm__inner {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--td-text-color-primary);
+}
+.demo-popconfirm .t-popconfirm__buttons {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* TDesign 给「确认」按钮自带 margin-left: 8px，叠加 gap 会变成 16px —— 抹掉它，统一 8px */
+.demo-popconfirm .t-popconfirm__buttons .t-button + .t-button {
+  margin-left: 0;
+}
+.demo-popconfirm .t-popconfirm__content .t-button {
+  min-width: 60px;
+  height: 30px;
+  border-radius: 6px;
+}
 </style>

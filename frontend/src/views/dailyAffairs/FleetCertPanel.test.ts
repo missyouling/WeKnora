@@ -167,20 +167,20 @@ test('内置字段：发票 3 个；车队档案「证照状态/提取状态」�
   assert.equal(isBuiltinFieldOf('invoice', 'invoiceNo'), false)
   assert.equal(isBuiltinFieldOf('vehicle', 'invoiceType'), false)
   // 第 44 轮：锁定判定扩到 isLockedStatus（状态字段即使没有 builtin 标记也锁身份）
-  // 第 54 轮：锁标记改成 tooltip 提示（⋮ 菜单始终可用，内置字段可复制不可删）
-  // 第 85 轮：字段行统一由 StandardFieldConfigList 渲染 —— 父组件把 locked / deletable
-  // 判定传下去，锁标与 ⋮ 在中台组件内同一单元格（.sfcf-op）。
+  // 第 85 轮：字段行统一由 StandardFieldConfigList 渲染 —— 父组件把 locked / deletable 传下去。
+  // 第 91 轮：锁图标整体退场。内置字段只留「输入框/类型灰显 + 菜单删除项置灰」，
+  // 菜单固定两项（复制可用 / 删除按需禁用），不再出现 🔒 这种需要解释的符号。
   const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
   assert.match(panel, /deletable: !builtin && !locked && !used/)
-  assert.match(panel, /系统内置字段，不可删除（可复制）/)
-  assert.match(sfcl, /v-if="row\.locked \|\| !row\.deletable"[\s\S]{0,160}lock-on/)
   assert.match(panel, /const deletable = !isBuiltinField\(fd\) && !isLockedStatus\(fd\)/)
-  // 底部引用分类块内不再有自由输入框（自定义字段走「操作 → 复制」）
-  // 第 85 轮：自由新增由中台组件的 showAdd 控制，引用选择器在 #add-extra 插槽。
-  const refBlock = panel.slice(panel.indexOf('<template #add-extra>'),
+  assert.doesNotMatch(sfcl, /lock-on/, '操作列不得再渲染锁图标')
+  assert.match(sfcl, /disabled: !deletable/, '不可删字段的删除项必须置灰而不是隐藏')
+  // 底部不再有「新增字段名 + 添加」行（第 91 轮全站删除，新增统一走 操作 → 复制）
+  const refBlock = panel.slice(panel.indexOf('<StandardFieldConfigList'),
     panel.indexOf('</StandardFieldConfigList>'))
   assert.ok(refBlock.length > 0)
   assert.doesNotMatch(refBlock, /新增字段名/)
+  assert.doesNotMatch(refBlock, /:show-add=/)
   // 2026-10-18 终轮：明细子项全部放开（含标准子项）——锁定逻辑已整体移除
   assert.doesNotMatch(panel, /系统内置子项，不可删除/)
   assert.match(panel, /class="field-config-row sub-row"/)
