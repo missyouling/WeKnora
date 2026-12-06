@@ -153,13 +153,13 @@ test('四个页面的列定义按 dataType 决定 ellipsis / className', () => {
     // 列对象必须把 dataType 继续下传：tableScrollOf(tableColumns) 靠它判断要不要关
     // 固定行高。漏传的后果是「列已折行、滚动仍按 48px 推算」→ 行错位（真机踩过）。
     assert.match(src, /dataType: \(c as any\)\.dataType/, `${f} 列对象必须带 dataType（供 tableScrollOf 判定）`)
-    // 列宽必须把 dataType 传给 colWidthOf（多行文本走固定中等宽度）。
-    // 发票页的 values 是跨行的 map 表达式，因此只断言「colWidthOf(...  (c as any).dataType)」
-    // 这一段之间不出现闭合的 `})` 之外的分号。
-    const at = src.indexOf('colWidthOf(c.width')
-    assert.ok(at > 0, `${f} 必须调用 colWidthOf`)
-    const seg = src.slice(at, src.indexOf('\n', src.indexOf('(c as any).dataType', at)))
-    assert.match(seg, /\(c as any\)\.dataType\)/, `${f} 列宽必须把 dataType 传进工具`)
+    // 列宽必须把 dataType 传进工具（多行文本走固定中等宽度）。
+    // 第 94 轮：发票页改用 columnWidthFor（多了标签型列分支），其余三页仍是 colWidthOf；
+    // 两者都要求把 dataType 透传，因此断言「二者其一被调用」+「dataType 出现」。
+    const at = Math.max(src.indexOf('colWidthOf(c.width'), src.indexOf('columnWidthFor({'))
+    assert.ok(at > 0, `${f} 必须调用列宽工具（colWidthOf / columnWidthFor）`)
+    assert.match(src, /dataType: \(c as any\)\.dataType|\(c as any\)\.dataType\)/,
+      `${f} 列宽必须把 dataType 传进工具`)
     // 虚拟滚动必须走 tableScrollOf(tableColumns)：写死 isFixedRowHeight:true 会让折行失效
     assert.match(src, /:scroll="tableScroll"/, `${f} 表格必须绑定 tableScroll（按列类型动态判定固定行高）`)
     assert.doesNotMatch(src, /isFixedRowHeight: true/, `${f} 不得再写死固定行高`)

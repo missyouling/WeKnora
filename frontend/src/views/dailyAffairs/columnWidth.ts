@@ -140,6 +140,61 @@ export const LONG_TEXT_CAP = 220
 /** 任何列的自然宽下限。 */
 export const MIN_NATURAL_WIDTH = 60
 
+// ---------------------------------------------------------------------------
+// 第 94 轮：胶囊 / 标签型列的额外宽（`<t-tag>` 自带的内距与图标，纯文本估算看不见）
+//
+// 真机现象：发票列表「提取状态」列显示 `提取成功` 时右侧边框贴到单元格边沿，
+// 切到 `提取中` / `提取失败`（带 loading / close 图标）就被裁掉一截。
+//
+// 原因：`naturalWidthOf` 只按**文本**估宽（中文 13.5/字 + 单元格内距 18 + 缓冲 6），
+// 而 `<t-tag>` 自己还有左右内距 8+8、1px 边框 ×2，以及状态图标（12px + 4px 间距）。
+// 这些都不在文本宽度里，于是标签比单元格宽 4~20px。
+//
+// 图标按「恒定预留」而不是逐行判断：状态行会在 提取中 ↔ 提取成功 之间切换，
+// 逐行算会让列宽随轮询抖动，视觉上像表格在抽搐。
+// ---------------------------------------------------------------------------
+/** 标签左右内距（`.biz-page .row-status-tag { padding: 0 8px }`）。 */
+export const TAG_H_PADDING = 16
+/** 标签上下/左右 1px 边框合计。 */
+export const TAG_BORDER = 2
+/** 状态图标位：12px 图标 + 4px 与文字的间距。 */
+export const TAG_ICON = 16
+/** 标签列相对纯文本列需要多留的宽度。 */
+export const TAG_CHROME = TAG_H_PADDING + TAG_BORDER + TAG_ICON
+
+/**
+ * 标签列的内容宽：文本宽 + 标签自身 chrome + 单元格内距 + 缓冲。
+ *
+ * 与 `contentWidthOf` 同口径，只是额外加上 `TAG_CHROME`。
+ */
+function tagContentWidthOf(values: ReadonlyArray<string | number | null | undefined>): number {
+  let maxW = 0
+  for (const v of values) {
+    if (v === null || v === undefined) continue
+    const s = String(v).trim()
+    if (!s) continue
+    const w = textRenderWidth(s)
+    if (w > maxW) maxW = w
+  }
+  if (maxW === 0) return 0
+  return Math.ceil(maxW + TAG_CHROME + CELL_H_PADDING + CONTENT_BUFFER)
+}
+
+/**
+ * 标签列的自适应自然宽 = max(表头下限, 标签内容宽, 64)。
+ *
+ * 表头（`提取状态`）本身就是纯文本，仍走 `headerMinWidthOf`；
+ * 内容侧换成标签口径，保证 `<t-tag>` 左右边框 100% 完整、0px 裁切。
+ */
+export function tagNaturalWidthOf(
+  label: string,
+  values: ReadonlyArray<string | number | null | undefined>,
+): number {
+  const header = headerMinWidthOf(label)
+  const content = Math.min(tagContentWidthOf(values), LONG_TEXT_CAP)
+  return Math.max(header, content, MIN_NATURAL_WIDTH)
+}
+
 /** @deprecated 第 81 轮起不再对数字列单独封顶，保留导出仅为兼容旧引用。 */
 export const NUMERIC_COL_MIN = MIN_NATURAL_WIDTH
 /** @deprecated 同上：84px 封顶已废除（它截断 5 字表头）。 */
@@ -260,6 +315,30 @@ export function computeAutoColumnWidth(args: AutoColumnWidthArgs): number {
     return Math.min(Math.max(configured, MIN_COL_WIDTH), MAX_COL_WIDTH)
   }
   return naturalWidthOf(args.label, args.values)
+}
+
+/**
+ * 带「内容形态」的列宽计算（第 94 轮）。
+ *
+ * 三条分支，与 `colWidthOf` 保持同一套口径（只是多了标签型）：
+ *   · `kind === 'tag'`      → 内容侧按标签口径加宽（`<t-tag>` 的内距/边框/图标）
+ *   · `dataType=textarea`   → 多行文本固定中等宽（内容自适应对整段文本无意义）
+ *   · 其余                  → `computeAutoColumnWidth`（第 84 轮紧凑口径，不变）
+ *
+ * 用户显式配了 width 时三种分支都**严格听用户的**（第 84 轮口径），
+ * 否则「字段设置里填 120 保存后变成 154」会成为新的口径漂移。
+ */
+export function columnWidthFor(
+  args: AutoColumnWidthArgs & { kind?: 'text' | 'tag'; dataType?: string },
+): number {
+  const configured = Number(args.width) || 0
+  if (args.kind === 'tag') {
+    if (configured > 0) return Math.min(Math.max(configured, MIN_COL_WIDTH), MAX_COL_WIDTH)
+    return tagNaturalWidthOf(args.label, args.values)
+  }
+  // 多行文本：与 colWidthOf 同口径（配置了 px 仍优先）
+  if (args.dataType === 'textarea' && configured <= 0) return TEXTAREA_COL_WIDTH
+  return computeAutoColumnWidth(args)
 }
 
 /**

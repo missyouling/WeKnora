@@ -117,7 +117,7 @@
           <div class="sfcf-op">
             <!-- 第 93 轮：删除确认改用全站唯一的 CompactConfirm（= 原项目 Popconfirm
                  原生形态：橙色 ! + 取消在左 / 删除在右），不再单独维护一套气泡样式。 -->
-            <CompactConfirm :visible="delName === row.name" placement="left"
+            <CompactConfirm manual :visible="delName === row.name" placement="left"
               :content="`确定删除字段「${row.label || row.name}」？该字段将不可恢复。`"
               @confirm="$emit('remove', row)" @cancel="$emit('del-visible', '')"
               @update:visible="(v: boolean) => { if (!v) $emit('del-visible', '') }">

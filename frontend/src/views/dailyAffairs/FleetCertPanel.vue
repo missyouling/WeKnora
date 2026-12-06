@@ -54,7 +54,7 @@
             <span class="meter-row-actions" @click.stop>
               <!-- 第 93 轮：修复模板泄露（同历史抽屉）—— 属性尾巴 `{ if (!v) ... }">`
                    被当成文本节点渲染，且丢失了 `:visible` 受控绑定。 -->
-              <CompactConfirm :content="`确定删除分类「${item.name}」？字段与提取规则一并清除`"
+              <CompactConfirm manual :content="`确定删除分类「${item.name}」？字段与提取规则一并清除`"
                 :visible="delItemPop?.id === item.id" placement="left"
                 @confirm="onItemPopRemove" @cancel="delItemPop = null"
                 @update:visible="(v: boolean) => { if (!v) delItemPop = null }">

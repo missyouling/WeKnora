@@ -343,7 +343,7 @@ import { PDFDocument } from 'pdf-lib'
 import { generateCatalogPdf, type CatalogColumn } from './useCatalogPdf'
 import { useTableFlatState, flatClassOf } from './useTableFlatState'
 
-import { colWidthOf, ellipsisOf, cellClassOf, tableScrollOf, withSpacerColumn } from './columnWidth'
+import { columnWidthFor, ellipsisOf, cellClassOf, tableScrollOf, withSpacerColumn } from './columnWidth'
 import { formatCellDateTime } from './formatDateTime'
 import { buildFootRow, footSpanOf, summaryScopeRows, type SummaryColumn } from './listSummary'
 // 第 66 轮：合计行搬出纵向滚动容器（滚动条不再贯穿合计栏）
@@ -716,14 +716,33 @@ const tableColumns = computed(() => {
     // 列宽：字段配置 width>0 固定（clamp 60~400）；0/未配置按内容自适应（封顶 150）。
     // 自适应估算必须与单元格实际渲染文本一致：状态列渲染 statusOf 中文标签（非原始英文值），
     // 否则空/英文状态值会把列宽压到表头宽度导致中文 tag 截断。
+    // 第 94 轮：状态 / 标签列是胶囊型，文本估算看不见 <t-tag> 的左右内距、边框与图标，
+    // 走 columnWidthFor({ kind: 'tag' }) 把这些 chrome 一并算进列宽（真机「提取成功」贴边被裁）。
     const rp = c.remarkPart
-    const w = colWidthOf(c.width, c.label, rows.map(r => {
-      if (rp) return remarkPartOf(r.remark || '', rp)
-      if (c.key === 'items') return itemsTextOf(r)
-      if (c.key === 'taxRate') return rateTextOf(r)
-      if (c.key === 'extractStatus') { const s = statusOf(r).label; return s === '--' ? '' : s }
-      return invoiceColValue(r, c.key)
-    }), (c as any).dataType)
+    // 只有真正渲染 <t-tag> 的列才吃标签 chrome；发票号列平时是纯文本（占位徽标是少数），
+    // 给它加 34px 会让每一行都白白变宽。
+    const tagKind = c.key === 'extractStatus' || c.key === 'tags'
+    const w = columnWidthFor({
+      width: c.width,
+      label: c.label,
+      kind: tagKind ? 'tag' : 'text',
+      // dataType 必须下传：多行文本（备注/说明）走固定中等宽，漏传会让整段文本被按
+      // 最长单行估宽（要么荒谬宽、要么 220 夹住后折行难看）
+      dataType: (c as any).dataType,
+      values: rows.map(r => {
+        if (rp) return remarkPartOf(r.remark || '', rp)
+        if (c.key === 'items') return itemsTextOf(r)
+        if (c.key === 'taxRate') return rateTextOf(r)
+        if (c.key === 'extractStatus') { const s = statusOf(r).label; return s === '--' ? '' : s }
+        // 标签列渲染的是「首个标签名 + 溢出计数」，估宽必须按渲染文本而不是原始数组
+        if (c.key === 'tags') {
+          const list = rowTags(r)
+          if (!list.length) return '+ 标签'
+          return list.length > 1 ? `${list[0].name} +${list.length - 1}` : list[0].name
+        }
+        return invoiceColValue(r, c.key)
+      }),
+    })
     // 多行文本列（data_type=textarea，如备注/说明）关闭 ellipsis 并换行完整展示；
     // 其余列保持单行截断 + 悬浮全文，避免长文本把行高撑乱。
     // dataType 随列下传：tableScrollOf 据此判断是否要关掉固定行高（多行文本必须逐行测高）。

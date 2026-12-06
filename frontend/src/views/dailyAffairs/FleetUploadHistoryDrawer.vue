@@ -90,7 +90,7 @@
                      的属性尾巴留在了文本节点里（页面上直接渲染出 `{ if (!v) ... }">`），
                      同时丢掉了 `:visible` 绑定（菜单点「删除」后气泡根本不打开）。
                      这里按原始语义恢复为受控气泡。 -->
-                <CompactConfirm :content="'确定从知识库删除该文件？已解析记录一并清除'"
+                <CompactConfirm manual :content="'确定从知识库删除该文件？已解析记录一并清除'"
                   :visible="delPopRow?.id === row.id" placement="left"
                   @confirm="onPopRemove" @cancel="delPopRow = null"
                   @update:visible="(v: boolean) => { if (!v) delPopRow = null }">
