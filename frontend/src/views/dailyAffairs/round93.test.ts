@@ -220,7 +220,7 @@ test('Demo PDF 预览：删自造缩放/全屏，iframe 用 #view=FitH 适应宽
     '顶栏自造按钮组必须删除')
   assert.doesNotMatch(DEMO, /srcZoom|sourceFull|zoomSource/, '相关状态与函数必须清干净')
   assert.match(DEMO, /#view=FitH/, '必须带适应宽度参数')
-  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfSrc"/)
+  assert.match(DEMO, /<iframe :key="sourceFileSrc" class="demo-src-iframe" :src="sourceFileSrc"/)
   // 舞台不能再 auto 滚（否则 iframe 边框会把横向滚动条撑出来）
   assert.match(DEMO, /\.demo-src-stage \{[\s\S]{0,160}overflow: hidden;/)
 })

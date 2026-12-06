@@ -30,28 +30,42 @@
     </div>
 
     <div class="biz-list-view">
-      <div class="demo-subview-bar" data-demo-subview-bar>
+      <div v-if="hasSubViews" class="demo-subview-bar" data-demo-subview-bar>
         <t-radio-group v-model="subView" size="small" @change="onSubViewChange">
           <t-radio-button v-for="t in subViews" :key="t.value" :value="t.value">{{ t.label }}</t-radio-button>
         </t-radio-group>
       </div>
 
-      <BusinessFilterBar v-model="filterState" :fields="filterFields" search-placeholder="搜索名称、编号、负责人或身份证"
+      <BusinessFilterBar v-model="filterState" :fields="filterFields"
+        :search-placeholder="activeCard === 'history' ? '搜索文件名或归属分类' : '搜索名称、编号、负责人或身份证'"
         :columns="columnDefs" :visible-keys="visibleKeys" :selected-count="selectedKeys.length"
-        :show-refresh="false" settings-text="设置" :primary-action="{ text: '新增', icon: 'add' }"
+        :show-refresh="false" :settings-text="settingsText" :primary-action="primaryAction"
         @columns-change="onColumnsChange" @reset-columns="resetColumns" @select-all-columns="selectAllColumns"
-        @filter-change="applyFilter" @settings="openSettings" @primary="openCreate"
+        @filter-change="applyFilter" @settings="openSettings" @primary="onPrimary"
         @clear-selection="selectedKeys = []">
         <template #after-settings>
-          <t-button theme="default" variant="outline" size="small" data-demo-import @click="importVisible = true">
+          <t-button v-if="canImport" theme="default" variant="outline" size="small" data-demo-import
+            @click="importVisible = true">
             <template #icon><t-icon name="cloud-upload" size="14px" /></template>
             导入
           </t-button>
         </template>
         <template #batch-actions>
-          <t-button theme="default" variant="outline" size="small" data-demo-batch-print @click="openPrint">
-            打印列表
-          </t-button>
+          <template v-if="activeCard === 'receipt'">
+            <t-button theme="default" variant="outline" size="small" data-demo-batch-print
+              @click="openPrint">打印清单</t-button>
+            <t-button theme="default" variant="outline" size="small" data-demo-batch-print-file
+              @click="mockAction('打印文件')">打印文件</t-button>
+            <t-button theme="default" variant="outline" size="small" data-demo-batch-reparse
+              @click="mockAction('重新解析')">重新解析</t-button>
+            <t-button theme="default" variant="outline" size="small" data-demo-batch-reextract
+              @click="mockAction('重新提取')">重新提取</t-button>
+          </template>
+          <template v-else>
+            <t-button theme="default" variant="outline" size="small" data-demo-batch-print @click="openPrint">
+              打印列表
+            </t-button>
+          </template>
           <t-button theme="default" variant="outline" size="small" data-demo-batch-export @click="exportRows">导出</t-button>
           <template v-if="activeCard === 'doc'">
             <t-button theme="default" variant="outline" size="small" data-demo-batch-print-file
@@ -71,10 +85,26 @@
             :max-height="'100%'" :foot-data="footData" :rowspan-and-colspan-in-footer="footSpan"
             :selected-row-keys="selectedKeys" :scroll="tableScroll" sticky-header class="doc-table demo-table"
             :row-class-name="({ row }: any) => (selectedKeys.includes(row.id) ? 'is-selected' : '')"
-            @row-click="({ row }: any) => openEdit(row)" @select-change="onSelectChange">
-            <template #status="{ row }: any">
-              <span v-if="row['状态']" class="demo-status" :class="`is-${statusToneOf(row['状态'])}`">{{ row['状态'] }}</span>
+            @row-click="onRowClick" @select-change="onSelectChange">
+            <template #page="{ row }: any">
+              <span v-if="row.pageLabel" class="demo-page-tag" data-demo-page-tag>{{ row.pageLabel }}</span>
               <span v-else></span>
+            </template>
+            <template #ops="{ row }: any">
+              <!-- 第 95 轮：⋮ 菜单包裹的 CompactConfirm 必须带 `manual`，
+                   否则左键点 ⋮ 会同时弹出确认气泡（第 94 轮的受控契约）。 -->
+              <CompactConfirm manual :content="'确定删除该任务记录？'" placement="left"
+                :visible="histDelId === row.id"
+                @confirm="deleteHistoryTask(row)" @cancel="histDelId = ''"
+                @update:visible="(v: boolean) => { if (!v) histDelId = '' }">
+                <t-dropdown :options="histMenuOptions(row)" placement="bottom-right" min-column-width="120px"
+                  @click="(ctx: any) => onHistMenu(row, ctx.value)">
+                  <t-button variant="text" size="small" shape="square" class="row-more-btn"
+                    data-demo-history-more>
+                    <template #icon><t-icon name="more" size="16px" /></template>
+                  </t-button>
+                </t-dropdown>
+              </CompactConfirm>
             </template>
             <template #attach="{ row }: any">
               <button v-if="attachmentCount(row) > 0" type="button" class="demo-attach-cell"
@@ -252,24 +282,29 @@
         <StandardDetailForm v-if="extFormFields.length" :fields="extFormFields" :form="formModel"
           :errors="formErrors" section-title="扩展信息" :two-column="formCols > 1" data-demo-form-ext />
 
-        <!-- 源文件预览：单栏模式下折叠在表单下方，默认收起；展开后是原项目同款 iframe 框架 -->
-        <div v-if="!previewOpen && activeCard === 'doc'" class="demo-source" data-demo-source>
+        <!-- 单据档案：主表 + 明细子表钩稽（数量 × 单价 → 小计 → 主表金额） -->
+        <DemoDetailLines v-if="activeCard === 'doc' && !previewOpen" v-model="detailLines"
+          @total="onDetailTotal" />
+
+        <!-- 源文件预览：单据档案（整本）+ 票据分页（定位到当前页）都折叠在表单下方 -->
+        <div v-if="!previewOpen && (activeCard === 'doc' || activeCard === 'receipt')"
+          class="demo-source" data-demo-source>
           <button type="button" class="demo-source-toggle" data-demo-source-toggle @click="sourceOpen = !sourceOpen">
             <t-icon :name="sourceOpen ? 'chevron-up' : 'chevron-down'" size="14px" />
             {{ sourceOpen ? '收起源文件预览' : '展开源文件预览' }}
           </button>
           <div v-if="sourceOpen" class="demo-src-frame" data-demo-source-panel>
             <div class="demo-src-bar">
-              <span class="demo-src-name" :title="formModel['名称']">{{ formModel['名称'] || '未命名源文件' }}</span>
+              <span class="demo-src-name" :title="sourceFileName">{{ sourceFileName }}</span>
             </div>
             <div class="demo-src-stage">
               <!-- 真实两页 PDF（frontend/public/demo-sample.pdf），与原项目知识库预览同样
                    用 <iframe> 直接交给浏览器内置阅读器 —— 页码 / 缩放 / 旋转 / 下载 / 打印
                    全部来自浏览器原生工具栏（第 93 轮删掉自造的 100% / ± 缩放 / 全屏按钮组）。
-                   `#view=FitH` 让页面按容器宽度自适应，最窄抽屉下也不会出现横向滚动条。
+                   票据分页用 `#page=N` 定位到对应页；`view=FitH` 让最窄抽屉也没有横向滚动条。
                    不写 sandbox：PDF 阅读器是插件，沙箱会把它挡掉（原项目同样不加）。 -->
-              <iframe class="demo-src-iframe" :src="samplePdfSrc" data-demo-source-iframe
-                :title="`${formModel['名称'] || '源文件'}预览`" />
+              <iframe :key="sourceFileSrc" class="demo-src-iframe" :src="sourceFileSrc" data-demo-source-iframe
+                :title="`${sourceFileName}预览`" />
             </div>
           </div>
         </div>
@@ -278,6 +313,9 @@
 
     <StandardImportDialog v-model:visible="importVisible" title="导入" module-label="记录" :show-template="true"
       :on-download="downloadTemplate" @imported="onImported" />
+
+    <DemoUploadDialog v-model:visible="uploadVisible" :title="uploadTitle" :category-label="uploadCategoryLabel"
+      :categories="uploadCategories" :samples="uploadSamples" @done="onUploadDone" />
 
     <DemoListPrint v-model:visible="printVisible" title="打印预览" :paper-title="printPaperTitle"
       :subtitle="printSubtitle" :headers="printHeaders" :rows="printRows" :foot-text="printFootText" />
@@ -309,35 +347,49 @@ import {
 } from './demo/demoSettings'
 import { sortRowsForList, DEFAULT_SORT_KEY } from './demo/demoList'
 import { formColumnsOf, attachmentColumnsOf, type FormColumns } from './demo/demoLayout'
+import { splitReceiptPages, receiptPageLabel, pdfSrcOf, type ReceiptPage } from './demo/demoReceipt'
 import DemoListPrint from './demo/DemoListPrint.vue'
 import DemoRefPicker, { type DemoRefOption } from './demo/DemoRefPicker.vue'
+import DemoUploadDialog, { type UploadSample } from './demo/DemoUploadDialog.vue'
+import DemoDetailLines, { type DetailLine } from './demo/DemoDetailLines.vue'
 import type { FilterFieldSpec } from './businessFilter'
 
 // ---------------------------------------------------------------------------
 // 卡片 / 子分类 / 字段模型
 //
-// 关键变化（第 91 轮）：字段配置的粒度从「卡片」下沉到「卡片 + 子分类」。
-//   表单台账：在用记录 | 归档记录     单据档案：有效单据 | 历史单据
-// 每个子分类各自一套字段、可见列、Prompt 与字段级规则，互不覆盖。
+// 第 95 轮把 Demo 扩到 4 张卡，覆盖二开的三大数据处理模式：
+//   表单台账（模式二 手动录入 + 模式三 表格导入）→ 在用记录 | 归档记录
+//   单据档案（模式一 B：单文件整本，合同/证照/维保）→ 有效单据 | 历史单据
+//   票据分页（模式一 A：单文件多页 / 多文件自动拆单）→ 增值税发票 | 行程单据
+//   历史记录（统一文件解析与提取任务台账）→ 无子分类
+// 字段配置粒度仍是「卡片 + 子分类」，一张卡内两套字段互不覆盖。
 // ---------------------------------------------------------------------------
-type CardKey = 'form' | 'doc'
-type SubKey = 'active' | 'archived'
+type CardKey = 'form' | 'doc' | 'receipt' | 'history'
+type SubKey = 'active' | 'archived' | 'vat' | 'trip'
 type StateKey = `${CardKey}:${SubKey}`
-
-const SUB_KEYS: SubKey[] = ['active', 'archived']
 
 const CARDS: Array<{ key: CardKey; label: string; unit: string; icon: string }> = [
   { key: 'form', label: '表单台账', unit: '条', icon: 'file' },
   { key: 'doc', label: '单据档案', unit: '份', icon: 'folder' },
+  { key: 'receipt', label: '票据分页', unit: '张', icon: 'file-paste' },
+  { key: 'history', label: '历史记录', unit: '项', icon: 'time' },
 ]
 const cardLabel = (k: CardKey) => CARDS.find((c) => c.key === k)?.label || ''
 
-/** 子分类文案（与列表上的子标签完全一致，避免两处各叫一套名字）。 */
-const SUB_LABEL: Record<CardKey, Record<SubKey, string>> = {
-  form: { active: '在用记录', archived: '归档记录' },
-  doc: { active: '有效单据', archived: '历史单据' },
+/**
+ * 子分类定义（文案与列表上的子标签完全一致，避免两处各叫一套名字）。
+ *
+ * `history` 没有子分类：它是「已上传文件」的台账，不按状态再切一刀。
+ * 内部仍保留一个 `active` 槽位承载字段状态，避免大量 `undefined` 判断。
+ */
+const SUB_DEFS: Record<CardKey, Array<{ key: SubKey; label: string }>> = {
+  form: [{ key: 'active', label: '在用记录' }, { key: 'archived', label: '归档记录' }],
+  doc: [{ key: 'active', label: '有效单据' }, { key: 'archived', label: '历史单据' }],
+  receipt: [{ key: 'vat', label: '增值税发票' }, { key: 'trip', label: '行程单据' }],
+  history: [],
 }
-const subLabelOf = (sub: SubKey, card: CardKey = activeCard.value) => SUB_LABEL[card][sub]
+const subDefsOf = (card: CardKey) => SUB_DEFS[card]
+const subLabelOf = (sub: SubKey, card: CardKey = activeCard.value) => SUB_DEFS[card].find((s) => s.key === sub)?.label || '历史记录'
 
 /** Demo 自有字段模型（不复用行模型的可选字段，避免 name/label 变可选）。 */
 interface DemoField {
@@ -392,9 +444,33 @@ const FIELDS: Record<CardKey, DemoField[]> = {
     mkField('所属公司', 'text', { group: 'ext', isDefault: false }),
     mkField('备注', 'textarea', { group: 'ext', isDefault: false }),
   ],
+  receipt: [
+    mkField('名称', 'text', { required: true }),
+    mkField('编号', 'text'),
+    mkField('金额', 'amount'),
+    mkField('日期', 'date'),
+    mkField('分页', 'text'),
+    mkField('状态', 'status', { locked: true, lockReason: '系统状态字段：由业务流转维护，不可删除' }),
+    mkField('附件', 'attachment'),
+    mkField('所属公司', 'text', { group: 'ext', isDefault: false }),
+    mkField('备注', 'textarea', { group: 'ext', isDefault: false }),
+  ],
+  history: [
+    mkField('文件名', 'text', { required: true }),
+    mkField('归属分类', 'text'),
+    mkField('页数', 'number'),
+    mkField('解析状态', 'status', { locked: true, lockReason: '任务状态字段：由解析链路维护，不可删除' }),
+    mkField('提取状态', 'status', { locked: true, lockReason: '任务状态字段：由提取链路维护，不可删除' }),
+    mkField('上传时间', 'datetime'),
+  ],
 }
 
-const ALL_KEYS: StateKey[] = CARDS.flatMap((c) => SUB_KEYS.map((s) => `${c.key}:${s}` as StateKey))
+/** 所有「卡片:子分类」状态槽（历史记录没有子分类，用 active 兜一个）。 */
+const ALL_KEYS: StateKey[] = CARDS.flatMap((c) => {
+  const defs = SUB_DEFS[c.key]
+  const subs: SubKey[] = defs.length ? defs.map((s) => s.key) : ['active']
+  return subs.map((s) => `${c.key}:${s}` as StateKey)
+})
 
 const cloneFields = (list: DemoField[]): DemoField[] => list.map((f) => ({
   ...f,
@@ -404,7 +480,10 @@ const cloneFields = (list: DemoField[]): DemoField[] => list.map((f) => ({
 /** 每个子分类一份**独立副本**：改归档记录的字段不会动到在用记录。 */
 function buildFieldState(): Record<StateKey, DemoField[]> {
   const out = {} as Record<StateKey, DemoField[]>
-  for (const c of CARDS) for (const s of SUB_KEYS) out[`${c.key}:${s}`] = cloneFields(FIELDS[c.key])
+  for (const k of ALL_KEYS) {
+    const [card] = k.split(':') as [CardKey, SubKey]
+    out[k] = cloneFields(FIELDS[card])
+  }
   return out
 }
 function buildVisibleState(fields: Record<StateKey, DemoField[]>): Record<StateKey, string[]> {
@@ -423,7 +502,7 @@ const rulesByState = ref(Object.fromEntries(ALL_KEYS.map((k) => [k, { ...DEFAULT
 const promptByState = ref(Object.fromEntries(ALL_KEYS.map((k) => {
   const [card, sub] = k.split(':') as [CardKey, SubKey]
   return [k, buildExtractPrompt({
-    scopeLabel: SUB_LABEL[card][sub],
+    scopeLabel: subLabelOf(sub, card),
     fields: fieldsByState.value[k],
     rules: rulesByState.value[k],
   })]
@@ -448,6 +527,21 @@ interface DemoRow {
   出生日期?: string
   创建时间?: string
   备注?: string
+  /** 票据分页：子分类（vat 增值税发票 / trip 行程单据） */
+  sub?: 'vat' | 'trip'
+  /** 票据分页：来源文件页序号 / 总页数 / 分页标（多页才非空） */
+  pageNo?: number
+  pageCount?: number
+  pageLabel?: string
+  /** 单据档案：明细子表（数量 × 单价 → 主表金额） */
+  details?: Array<{ name: string; qty: number; price: number }>
+  /** 历史记录台账列 */
+  文件名?: string
+  归属分类?: string
+  页数?: number
+  解析状态?: string
+  提取状态?: string
+  上传时间?: string
   [k: string]: any
 }
 
@@ -464,19 +558,22 @@ const rows = ref<DemoRow[]>([
   { id: 'f10', card: 'form', archived: false, 名称: '何静', 编号: 'YG-2026-010', 金额: 10200, 日期: '2026-11-18', 状态: '正常', 附件: [], 负责人: '孙丽', 所属公司: '重庆星达铜业有限公司', 身份证号: '500104199304270107', 出生日期: '1993-04-27', 备注: '' },
   { id: 'f11', card: 'form', archived: false, 名称: '马超', 编号: 'YG-2026-011', 金额: 21000, 日期: '2026-11-20', 状态: '正常', 附件: [{ name: '劳动合同-马超.pdf' }, { name: '社保缴费证明.pdf' }], 负责人: '王敏', 所属公司: '重庆星达铜业有限公司', 身份证号: '500101198011110114', 出生日期: '1980-11-11', 备注: '' },
   { id: 'f12', card: 'form', archived: false, 名称: '冯雪', 编号: 'YG-2026-012', 金额: 6800.4, 日期: '2026-11-22', 状态: '空置', 附件: [], 负责人: '王敏', 所属公司: '重庆星达铜业有限公司', 身份证号: '500112199709030128', 出生日期: '1997-09-03', 备注: '公租房空置' },
-  { id: 'f13', card: 'form', archived: true, 名称: '许峰', 编号: 'YG-2026-013', 金额: 14500, 日期: '2026-10-08', 状态: '停用', 附件: [{ name: '离职证明.pdf' }], 负责人: '刘洋', 所属公司: '重庆星达铜业有限公司', 身份证号: '500113197806240132', 出生日期: '1978-06-24', 备注: '已归档' },
-  { id: 'f14', card: 'form', archived: true, 名称: '邓丽', 编号: 'YG-2026-014', 金额: 9900, 日期: '2026-10-15', 状态: '停用', 附件: [], 负责人: '刘洋', 所属公司: '重庆均和汽车运输有限公司', 身份证号: '500101199502170140', 出生日期: '1995-02-17', 备注: '已归档' },
-  { id: 'f15', card: 'form', archived: true, 名称: '曹阳', 编号: 'YG-2026-015', 金额: 17100.8, 日期: '2026-10-28', 状态: '停用', 附件: [{ name: '离职证明.pdf' }, { name: '交接清单.pdf' }], 负责人: '赵磊', 所属公司: '重庆星达铜业有限公司', 身份证号: '500103199812250157', 出生日期: '1998-12-25', 备注: '已归档' },
+  { id: 'f13', card: 'form', archived: false, 名称: '赵敏', 编号: 'YG-2026-013', 金额: 11800, 日期: '2026-11-24', 状态: '正常', 附件: [], 负责人: '孙丽', 所属公司: '重庆星达铜业有限公司', 身份证号: '500101199009120163', 出生日期: '1990-09-12', 备注: '' },
+  { id: 'f14', card: 'form', archived: false, 名称: '孙浩', 编号: 'YG-2026-014', 金额: 15600, 日期: '2026-11-25', 状态: '预警', 附件: [{ name: '培训记录.pdf' }], 负责人: '王敏', 所属公司: '重庆均和汽车运输有限公司', 身份证号: '500112198712030174', 出生日期: '1987-12-03', 备注: '证书 60 天内到期' },
+  { id: 'f15', card: 'form', archived: false, 名称: '周雪', 编号: 'YG-2026-015', 金额: 8900, 日期: '2026-11-26', 状态: '正常', 附件: [], 负责人: '赵磊', 所属公司: '重庆星达铜业有限公司', 身份证号: '500104199805210186', 出生日期: '1998-05-21', 备注: '' },
+  { id: 'f16', card: 'form', archived: true, 名称: '许峰', 编号: 'YG-2026-016', 金额: 14500, 日期: '2026-10-08', 状态: '停用', 附件: [{ name: '离职证明.pdf' }], 负责人: '刘洋', 所属公司: '重庆星达铜业有限公司', 身份证号: '500113197806240132', 出生日期: '1978-06-24', 备注: '已归档' },
+  { id: 'f17', card: 'form', archived: true, 名称: '邓丽', 编号: 'YG-2026-017', 金额: 9900, 日期: '2026-10-15', 状态: '停用', 附件: [], 负责人: '刘洋', 所属公司: '重庆均和汽车运输有限公司', 身份证号: '500101199502170140', 出生日期: '1995-02-17', 备注: '已归档' },
+  { id: 'f18', card: 'form', archived: true, 名称: '曹阳', 编号: 'YG-2026-018', 金额: 17100.8, 日期: '2026-10-28', 状态: '停用', 附件: [{ name: '离职证明.pdf' }, { name: '交接清单.pdf' }], 负责人: '赵磊', 所属公司: '重庆星达铜业有限公司', 身份证号: '500103199812250157', 出生日期: '1998-12-25', 备注: '已归档' },
 
   { id: 'd1', card: 'doc', archived: false, 名称: '道路运输经营许可证', 编号: 'YS-2026-001', 金额: 0, 日期: '2026-11-01', 状态: '正常', 附件: [{ name: '道路运输经营许可证.pdf' }], 所属公司: '重庆均和汽车运输有限公司', 备注: '有效期至 2027-10-31' },
   { id: 'd2', card: 'doc', archived: false, 名称: '车辆行驶证', 编号: 'XS-2026-002', 金额: 0, 日期: '2026-11-04', 状态: '正常', 附件: [{ name: '行驶证正页.jpg' }, { name: '行驶证副页.jpg' }], 所属公司: '重庆均和汽车运输有限公司', 备注: '' },
   { id: 'd3', card: 'doc', archived: false, 名称: '保险单（交强险）', 编号: 'BX-2026-003', 金额: 1860, 日期: '2026-11-07', 状态: '预警', 附件: [{ name: '交强险保单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '30 天内到期' },
-  { id: 'd4', card: 'doc', archived: false, 名称: '二级维护竣工合格证', 编号: 'WX-2026-004', 金额: 2460, 日期: '2026-11-11', 状态: '正常', 附件: [{ name: '维护记录.pdf' }, { name: '竣工合格证.pdf' }, { name: '结算单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '' },
+  { id: 'd4', card: 'doc', archived: false, 名称: '二级维护竣工合格证', 编号: 'WX-2026-004', 金额: 2460, 日期: '2026-11-11', 状态: '正常', 附件: [{ name: '维护记录.pdf' }, { name: '竣工合格证.pdf' }, { name: '结算单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '', details: [{ name: '更换机油机滤', qty: 1, price: 980 }, { name: '四轮保养', qty: 1, price: 680 }, { name: '工时费', qty: 2, price: 400 }] },
   { id: 'd5', card: 'doc', archived: false, 名称: '市电账单 2026-11', 编号: 'DL-2026-005', 金额: 126800.55, 日期: '2026-11-16', 状态: '正常', 附件: [{ name: '市电账单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '' },
   { id: 'd6', card: 'doc', archived: false, 名称: '道路运输证', 编号: 'YS-2026-006', 金额: 0, 日期: '2026-11-19', 状态: '停用', 附件: [], 所属公司: '重庆均和汽车运输有限公司', 备注: '已注销' },
   { id: 'd7', card: 'doc', archived: true, 名称: '发票（通行费）', 编号: 'FP-2026-007', 金额: 3260.8, 日期: '2026-10-12', 状态: '正常', 附件: [{ name: '通行费发票.pdf' }, { name: '行程单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '已归档' },
   { id: 'd8', card: 'doc', archived: true, 名称: '光伏账单 2026-10', 编号: 'GF-2026-008', 金额: 86400.2, 日期: '2026-10-25', 状态: '正常', 附件: [{ name: '光伏结算单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '已归档' },
-  // 第 92 轮：15 个附件的演示记录 —— 用来验证附件区在限定高度内滚动，而不是把抽屉撑爆
+  // 第 92/95 轮：15 个附件的演示记录 —— 用来验证附件区在限定高度内滚动，而不是把抽屉撑爆
   { id: 'd9', card: 'doc', archived: false, 名称: '车辆综合档案（多附件）', 编号: 'ZH-2026-009', 金额: 0, 日期: '2026-11-20', 状态: '正常', 附件: [
     { name: '行驶证正页.jpg' }, { name: '行驶证副页.jpg' }, { name: '道路运输证.pdf' },
     { name: '交强险保单.pdf' }, { name: '商业险保单.pdf' }, { name: '车船税完税证明.pdf' },
@@ -484,6 +581,23 @@ const rows = ref<DemoRow[]>([
     { name: 'GPS 安装证明.pdf' }, { name: '驾驶员从业资格证.jpg' }, { name: '车辆登记证书.pdf' },
     { name: '购车发票.pdf' }, { name: '车辆照片-正面.jpg' }, { name: '车辆照片-侧面.jpg' },
   ], 所属公司: '重庆均和汽车运输有限公司', 备注: '15 个附件，用于验证内部滚动' },
+  { id: 'd10', card: 'doc', archived: false, 名称: '车辆技术档案（年审）', 编号: 'JS-2026-010', 金额: 480, 日期: '2026-11-22', 状态: '正常', 附件: [{ name: '年审合格证明.pdf' }], 所属公司: '重庆均和汽车运输有限公司', 备注: '' },
+  { id: 'd11', card: 'doc', archived: true, 名称: '保险单（商业险）2025', 编号: 'BX-2026-011', 金额: 4280, 日期: '2026-09-30', 状态: '正常', 附件: [{ name: '商业险保单.pdf' }], 所属公司: '重庆星达铜业有限公司', 备注: '已归档' },
+
+  // 票据分页（模式一 A）：同源两页的 P1/P2 两条 + 单页票据（严禁 P1）
+  { id: 'r1', card: 'receipt', archived: false, sub: 'vat', 名称: '增值税专用发票', 编号: '26507000000358964599', 金额: 30075.63, 日期: '2026-11-05', 状态: '正常', 附件: [{ name: '增值税发票-26507000000358964599.pdf' }], pageNo: 1, pageCount: 2, pageLabel: 'P1', 所属公司: '重庆星达铜业有限公司', 备注: '' },
+  { id: 'r2', card: 'receipt', archived: false, sub: 'vat', 名称: '增值税专用发票（明细）', 编号: '26507000000358964599', 金额: 0, 日期: '2026-11-05', 状态: '正常', 附件: [{ name: '增值税发票-26507000000358964599.pdf' }], pageNo: 2, pageCount: 2, pageLabel: 'P2', 所属公司: '重庆星达铜业有限公司', 备注: '同一来源文件第 2 页' },
+  { id: 'r3', card: 'receipt', archived: false, sub: 'vat', 名称: '增值税普通发票', 编号: '26507000000166728130', 金额: 1497.3, 日期: '2026-11-12', 状态: '正常', 附件: [{ name: '普通发票.pdf' }], pageNo: 1, pageCount: 1, pageLabel: '', 所属公司: '重庆星达铜业有限公司', 备注: '' },
+  { id: 'r4', card: 'receipt', archived: false, sub: 'trip', 名称: '滴滴出行行程单', 编号: '行程单-20261118-01', 金额: 186.5, 日期: '2026-11-18', 状态: '正常', 附件: [{ name: '滴滴行程单.pdf' }], pageNo: 1, pageCount: 1, pageLabel: '', 所属公司: '重庆均和汽车运输有限公司', 备注: '' },
+  { id: 'r5', card: 'receipt', archived: false, sub: 'trip', 名称: '高速公路通行费票据', 编号: '通行费-20261120-07', 金额: 1186, 日期: '2026-11-20', 状态: '正常', 附件: [{ name: '通行费票据.pdf' }], pageNo: 1, pageCount: 1, pageLabel: '', 所属公司: '重庆均和汽车运输有限公司', 备注: 'ETC 汇总' },
+  { id: 'r6', card: 'receipt', archived: false, sub: 'vat', 名称: '增值税专用发票', 编号: '26507000000113577687', 金额: 1135, 日期: '2026-11-21', 状态: '预警', 附件: [{ name: '专票-1135.pdf' }], pageNo: 1, pageCount: 1, pageLabel: '', 所属公司: '重庆星达铜业有限公司', 备注: '税号待核对' },
+
+  // 历史记录：统一文件解析与提取任务台账（含 1 条失败样例，用于演示「重试」）
+  { id: 'h1', card: 'history', archived: false, 名称: '', 编号: '', 金额: 0, 日期: '', 状态: '', 附件: [], 文件名: '增值税发票-26507000000358964599.pdf', 归属分类: '票据分页', 页数: 2, 解析状态: '已完成', 提取状态: '提取成功', 上传时间: '2026-11-28 09:12' },
+  { id: 'h2', card: 'history', archived: false, 名称: '', 编号: '', 金额: 0, 日期: '', 状态: '', 附件: [], 文件名: '二级维护竣工记录.pdf', 归属分类: '单据档案', 页数: 3, 解析状态: '已完成', 提取状态: '提取成功', 上传时间: '2026-11-27 16:40' },
+  { id: 'h3', card: 'history', archived: false, 名称: '', 编号: '', 金额: 0, 日期: '', 状态: '', 附件: [], 文件名: '滴滴行程单-20261118.pdf', 归属分类: '票据分页', 页数: 1, 解析状态: '已完成', 提取状态: '提取成功', 上传时间: '2026-11-26 11:05' },
+  { id: 'h4', card: 'history', archived: false, 名称: '', 编号: '', 金额: 0, 日期: '', 状态: '', 附件: [], 文件名: '服务合同-2026.pdf', 归属分类: '单据档案', 页数: 2, 解析状态: '已完成', 提取状态: '提取失败', 上传时间: '2026-11-25 15:22' },
+  { id: 'h5', card: 'history', archived: false, 名称: '', 编号: '', 金额: 0, 日期: '', 状态: '', 附件: [], 文件名: '发票扫描件-模糊.pdf', 归属分类: '票据分页', 页数: 1, 解析状态: '解析失败', 提取状态: '待提取', 上传时间: '2026-11-25 10:03' },
 ])
 
 // ---------------------------------------------------------------------------
@@ -492,11 +606,14 @@ const rows = ref<DemoRow[]>([
 const activeCard = ref<CardKey>('form')
 const subView = ref<SubKey>('active')
 const curKey = computed<StateKey>(() => `${activeCard.value}:${subView.value}` as StateKey)
-const curFields = computed(() => fieldsByState.value[curKey.value])
+const curFields = computed(() => fieldsByState.value[curKey.value] || [])
 const visibleKeys = computed(() => visibleByState.value[curKey.value] || [])
 
-const subViews = computed(() => SUB_KEYS.map((s) => ({ value: s, label: SUB_LABEL[activeCard.value][s] })))
+const subViews = computed(() => SUB_DEFS[activeCard.value].map((s) => ({ value: s.key, label: s.label })))
+/** 历史记录没有子标签：整条子标签栏隐藏，避免留一个空胶囊。 */
+const hasSubViews = computed(() => subViews.value.length > 0)
 
+/** 4 张卡各自的行数（历史记录是任务台账，也按行数计）。 */
 const kpiCards = computed<KpiCard[]>(() => CARDS.map((c) => ({
   key: c.key, label: c.label, icon: c.icon,
   value: String(rows.value.filter((r) => r.card === c.key).length),
@@ -506,8 +623,10 @@ const kpiCards = computed<KpiCard[]>(() => CARDS.map((c) => ({
 function onCardClick(card: KpiCard) {
   if (card.action !== 'type' || !card.typeValue) return
   activeCard.value = card.typeValue as CardKey
-  subView.value = 'active'
+  // 子分类回落到该卡的首个胶囊（历史记录没有胶囊 → active 兜底）
+  subView.value = SUB_DEFS[activeCard.value][0]?.key || 'active'
   selectedKeys.value = []
+  filterState.value = { ...filterState.value, keyword: '', dateRange: [], status: '__all__' }
 }
 function onSubViewChange() { selectedKeys.value = [] }
 
@@ -528,21 +647,42 @@ const columnDefs = computed(() => curFields.value
 // 筛选 + 默认升序
 // ---------------------------------------------------------------------------
 const filterState = ref<Record<string, any>>({ keyword: '', dateRange: [], status: '__all__' })
-const filterFields: FilterFieldSpec[] = [
-  { key: 'keyword', type: 'keyword', placeholder: '搜索名称、编号、负责人或身份证' },
-  { key: 'dateRange', type: 'date-range', placeholders: ['开始日期', '结束日期'] },
-  {
-    key: 'status', type: 'select', placeholder: '全部状态', clearable: false,
-    options: [
-      { label: '全部状态', value: '__all__' },
-      { label: '正常', value: '正常' }, { label: '预警', value: '预警' },
-      { label: '停用', value: '停用' }, { label: '空置', value: '空置' },
-    ],
-  },
-]
+/** 筛选器随卡片变化：历史台账只有关键词（没有业务状态与日期区间）。 */
+const filterFields = computed<FilterFieldSpec[]>(() => {
+  if (activeCard.value === 'history') {
+    return [{ key: 'keyword', type: 'keyword', placeholder: '搜索文件名或归属分类' }]
+  }
+  return [
+    { key: 'keyword', type: 'keyword', placeholder: '搜索名称、编号、负责人或身份证' },
+    { key: 'dateRange', type: 'date-range', placeholders: ['开始日期', '结束日期'] },
+    {
+      key: 'status', type: 'select', placeholder: '全部状态', clearable: false,
+      options: [
+        { label: '全部状态', value: '__all__' },
+        { label: '正常', value: '正常' }, { label: '预警', value: '预警' },
+        { label: '停用', value: '停用' }, { label: '空置', value: '空置' },
+      ],
+    },
+  ]
+})
 /** 主排序键：日期升序（第 91 轮）。筛选、切卡片、重置都不改变这个默认口径。 */
 const sortKey = ref(DEFAULT_SORT_KEY)
 const sortOrder = ref<'asc' | 'desc'>('asc')
+
+/**
+ * 子分类是否命中当前行（第 95 轮起是**真实数据过滤**，不再是纯字段维度）：
+ *   · 表单台账 / 单据档案 → 在用 / 归档按 `archived` 切；
+ *   · 票据分页            → 增值税发票 / 行程单据按 `sub` 切；
+ *   · 历史记录            → 没有子分类，恒命中。
+ */
+function matchSub(r: DemoRow): boolean {
+  const card = activeCard.value
+  if (card === 'form' || card === 'doc') {
+    return subView.value === 'archived' ? r.archived : !r.archived
+  }
+  if (card === 'receipt') return (r.sub || 'vat') === subView.value
+  return true
+}
 
 const filteredRows = computed(() => {
   const st = filterState.value
@@ -551,16 +691,14 @@ const filteredRows = computed(() => {
   const range = Array.isArray(st.dateRange) ? st.dateRange : []
   const hit = rows.value.filter((r) => {
     if (r.card !== activeCard.value) return false
-    // 「归档」子标签只显示已归档；「在用」保持全量（第 88 轮起 Demo 首屏固定 15 条，
-    // 子分类的职责是**字段配置维度**，不做数据裁剪，避免演示数据随标签切换丢失）
-    if (subView.value === 'archived' && !r.archived) return false
+    if (!matchSub(r)) return false
     if (status !== '__all__' && r['状态'] !== status) return false
     if (range.length === 2 && range[0] && range[1]) {
       if (r['日期'] < range[0] || r['日期'] > range[1]) return false
     }
     if (kw) {
       const hay = Object.entries(r)
-        .filter(([k]) => k !== 'id' && k !== 'card' && k !== '附件' && k !== 'archived')
+        .filter(([k]) => k !== 'id' && k !== 'card' && k !== '附件' && k !== 'archived' && k !== 'details')
         .map(([, v]) => String(v ?? '').toLowerCase()).join(' ')
       if (!hay.includes(kw)) return false
     }
@@ -599,9 +737,9 @@ function cellText(row: DemoRow, f: DemoField): string {
 }
 
 function statusToneOf(v: string): 'ok' | 'warn' | 'danger' | 'idle' {
-  if (v === '正常') return 'ok'
-  if (v === '预警') return 'warn'
-  if (v === '停用') return 'danger'
+  if (v === '正常' || v === '已完成' || v === '提取成功') return 'ok'
+  if (v === '预警' || v === '提取中' || v === '解析中' || v === '上传中') return 'warn'
+  if (v === '停用' || v === '提取失败' || v === '解析失败') return 'danger'
   return 'idle'
 }
 
@@ -652,11 +790,27 @@ const tableColumns = computed(() => {
       ? (h: any) => h('div', { class: 'demo-foot-num' }, footTextOf(f))
       : undefined
     if (!f.refSource && f.dataType === 'status') {
-      cols.push({ colKey: 'status', title: f.label, width, ellipsis, foot })
+      // 状态列可能出现多列（历史记录有「解析状态 / 提取状态」），
+      // 所以 colKey 必须用字段名，渲染时按字段取值，不能写死 row['状态']。
+      cols.push({
+        colKey: f.name,
+        title: f.label,
+        width,
+        ellipsis,
+        foot,
+        cell: (h: any, p: any) => {
+          const v = String(valueOf(p?.row || ({} as DemoRow), f) || '')
+          return v ? h('span', { class: `demo-status is-${statusToneOf(v)}` }, v) : h('span')
+        },
+      })
       continue
     }
     if (!f.refSource && f.dataType === 'attachment') {
       cols.push({ colKey: 'attach', title: f.label, width, ellipsis, foot })
+      continue
+    }
+    if (!f.refSource && f.name === '分页') {
+      cols.push({ colKey: 'page', title: f.label, width, ellipsis, foot })
       continue
     }
     cols.push({
@@ -668,6 +822,10 @@ const tableColumns = computed(() => {
       foot,
       cell: (_h: any, p: any) => cellText(p?.row || ({} as DemoRow), f),
     })
+  }
+  // 历史台账的操作列（⋮ 菜单 + 受控确认气泡，manual 形态）
+  if (activeCard.value === 'history') {
+    cols.push({ colKey: 'ops', title: '操作', width: 64, align: 'center' })
   }
   return withSpacerColumn(cols)
 })
@@ -711,6 +869,146 @@ function deleteSelected() {
 }
 function mockAction(label: string) { MessagePlugin.info(`${label}：演示交互，不产生真实文件`) }
 
+// ---------------------------------------------------------------------------
+// 工具栏主按钮（表单台账=新增 / 单据档案、票据分页=上传 / 历史记录=无）
+// ---------------------------------------------------------------------------
+const primaryAction = computed<{ text: string; icon?: string } | undefined>(() => {
+  if (activeCard.value === 'form') return { text: '新增', icon: 'add' }
+  if (activeCard.value === 'doc' || activeCard.value === 'receipt') return { text: '上传', icon: 'upload' }
+  return undefined
+})
+const settingsText = computed(() => (activeCard.value === 'history' ? '' : '设置'))
+const canImport = computed(() => activeCard.value === 'form')
+
+function onPrimary() {
+  if (activeCard.value === 'form') { openCreate(); return }
+  if (activeCard.value === 'doc' || activeCard.value === 'receipt') {
+    uploadCard.value = activeCard.value
+    uploadVisible.value = true
+  }
+}
+
+/** 历史记录是任务台账，点行不打开编辑抽屉。 */
+function onRowClick({ row }: any) {
+  if (activeCard.value === 'history') return
+  openEdit(row as DemoRow)
+}
+
+// ---------------------------------------------------------------------------
+// 模拟上传（模式一 A / B）：上传 → 解析 → 提取 → 入列，同时写历史台账
+// ---------------------------------------------------------------------------
+type UploadCard = 'doc' | 'receipt'
+const uploadVisible = ref(false)
+const uploadCard = ref<UploadCard>('doc')
+
+const UPLOAD_CATEGORIES: Record<UploadCard, string[]> = {
+  doc: ['维保记录', '合同文件', '证照文件'],
+  receipt: ['增值税专用发票', '增值税普通发票', '行程单据'],
+}
+const UPLOAD_SAMPLES: Record<UploadCard, UploadSample[]> = {
+  doc: [
+    { key: 'wx', label: '二级维护竣工记录（3 页）', fileName: '二级维护竣工记录.pdf', pages: 3 },
+    { key: 'ht', label: '服务合同（2 页）', fileName: '服务合同-2026.pdf', pages: 2 },
+  ],
+  receipt: [
+    { key: 'multi', label: '单份多页发票（2 页）', fileName: '增值税发票-多页.pdf', pages: 2 },
+    { key: 'single', label: '单页票据（1 页）', fileName: '单页票据.pdf', pages: 1 },
+  ],
+}
+const uploadCategories = computed(() => UPLOAD_CATEGORIES[uploadCard.value])
+const uploadSamples = computed(() => UPLOAD_SAMPLES[uploadCard.value])
+const uploadTitle = computed(() => (uploadCard.value === 'receipt' ? '上传票据' : '上传单据'))
+const uploadCategoryLabel = computed(() => (uploadCard.value === 'receipt' ? '票据类型' : '单据分类'))
+
+let uploadSeq = 0
+const todayStr = () => new Date().toISOString().slice(0, 10)
+const nowText = () => new Date().toISOString().slice(0, 16).replace('T', ' ')
+const nextSerial = (prefix: string, card: CardKey) =>
+  `${prefix}-2026-${String(rows.value.filter((r) => r.card === card).length + 1).padStart(3, '0')}`
+
+function pushHistory(fileName: string, category: string, pages: number) {
+  rows.value.unshift({
+    id: `h-up-${++uploadSeq}`,
+    card: 'history', archived: false, 名称: '', 编号: '', 金额: 0, 日期: '', 状态: '', 附件: [],
+    文件名: fileName, 归属分类: category, 页数: pages,
+    解析状态: '已完成', 提取状态: '提取成功', 上传时间: nowText(),
+  })
+}
+
+function onUploadDone(payload: { category: string; sample: UploadSample }) {
+  const { category, sample } = payload
+  if (uploadCard.value === 'doc') {
+    rows.value.unshift({
+      id: `d-up-${++uploadSeq}`,
+      card: 'doc', archived: false,
+      名称: sample.fileName.replace(/\.[^.]+$/, ''),
+      编号: nextSerial('DOC', 'doc'),
+      金额: 0, 日期: todayStr(), 状态: '正常',
+      附件: [{ name: sample.fileName }],
+      所属公司: '重庆星达铜业有限公司',
+      备注: `模拟上传 · ${category} · ${sample.pages} 页（整本单条，不分页）`,
+    })
+    subView.value = 'active'
+    pushHistory(sample.fileName, cardLabel('doc'), sample.pages)
+    MessagePlugin.success(`已上传并提取「${sample.fileName}」`)
+    return
+  }
+
+  // 票据分页：多页来源自动拆单，单页来源只有一条（且不挂 P1）
+  const pages: ReceiptPage[] = splitReceiptPages(sample.pages)
+  pages.forEach((p) => {
+    rows.value.unshift({
+      id: `r-up-${++uploadSeq}`,
+      card: 'receipt', archived: false,
+      sub: category.includes('行程') ? 'trip' : 'vat',
+      名称: pages.length > 1 ? `${sample.fileName.replace(/\.[^.]+$/, '')}（第 ${p.pageNo} 页）` : sample.fileName.replace(/\.[^.]+$/, ''),
+      编号: nextSerial('FP', 'receipt'),
+      金额: 0, 日期: todayStr(), 状态: '正常',
+      附件: [{ name: sample.fileName }],
+      pageNo: p.pageNo, pageCount: p.pageCount,
+      pageLabel: receiptPageLabel(p.pageNo, p.pageCount),
+      所属公司: '重庆星达铜业有限公司',
+      备注: pages.length > 1 ? `同源文件第 ${p.pageNo} / ${p.pageCount} 页` : '单页票据',
+    })
+  })
+  subView.value = category.includes('行程') ? 'trip' : 'vat'
+  pushHistory(sample.fileName, cardLabel('receipt'), sample.pages)
+  MessagePlugin.success(pages.length > 1
+    ? `已拆分为 ${pages.length} 条票据记录`
+    : '已上传 1 条票据记录')
+}
+
+// ---------------------------------------------------------------------------
+// 历史记录：重试 / 删除（⋮ 菜单必须走 `manual` 受控形态）
+// ---------------------------------------------------------------------------
+const histDelId = ref('')
+function histMenuOptions(row: DemoRow) {
+  const done = row['解析状态'] === '已完成' && row['提取状态'] === '提取成功'
+  return [
+    { content: '重试', value: 'retry', disabled: done },
+    { content: '删除', value: 'delete', theme: 'error' },
+  ]
+}
+function onHistMenu(row: DemoRow, value: string) {
+  if (value === 'retry') { retryHistoryTask(row); return }
+  if (value === 'delete') histDelId.value = row.id
+}
+function retryHistoryTask(row: DemoRow) {
+  if (row['解析状态'] === '已完成' && row['提取状态'] === '提取成功') return
+  row['解析状态'] = '解析中'
+  row['提取状态'] = '提取中'
+  window.setTimeout(() => {
+    row['解析状态'] = '已完成'
+    row['提取状态'] = '提取成功'
+    MessagePlugin.success('重新提取完成')
+  }, 900)
+}
+function deleteHistoryTask(row: DemoRow) {
+  rows.value = rows.value.filter((r) => r.id !== row.id)
+  histDelId.value = ''
+  MessagePlugin.success('已删除任务记录')
+}
+
 function exportHeaders(): string[] {
   return curFields.value
     .filter((f) => f.enabled && f.dataType !== 'attachment')
@@ -731,21 +1029,21 @@ const settingsGroup = ref<string>('active')
 const advancedSub = ref<SubKey>('active')
 const extractMode = ref(false)
 const advancedMode = ref(false)
-const settingsDrafts = ref<Record<SubKey, DemoField[]>>({ active: [], archived: [] })
-const settingsRules = ref<Record<SubKey, Record<string, string>>>({ active: {}, archived: {} })
-const settingsPrompts = ref<Record<SubKey, string>>({ active: '', archived: '' })
+const settingsDrafts = ref<Record<string, DemoField[]>>({ active: [], archived: [] })
+const settingsRules = ref<Record<string, Record<string, string>>>({ active: {}, archived: {} })
+const settingsPrompts = ref<Record<string, string>>({ active: '', archived: '' })
 const dragKey = ref('')
 const delName = ref('')
 
 /** 当前分组一定是某个子分类（高级分组不渲染字段列表）。 */
-const activeDraft = computed<DemoField[]>(() => settingsDrafts.value[settingsGroup.value as SubKey] || [])
-const draftRules = computed<Record<string, string>>(() => settingsRules.value[settingsGroup.value as SubKey] || {})
+const activeDraft = computed<DemoField[]>(() => settingsDrafts.value[settingsGroup.value] || [])
+const draftRules = computed<Record<string, string>>(() => settingsRules.value[settingsGroup.value] || {})
 
 const settingsTabs = computed(() => {
-  const tabs = SUB_KEYS.map((s) => ({
-    key: s as string,
-    label: SUB_LABEL[activeCard.value][s],
-    count: (settingsDrafts.value[s] || []).length,
+  const tabs = subDefsOf(activeCard.value).map((s) => ({
+    key: s.key as string,
+    label: s.label,
+    count: (settingsDrafts.value[s.key] || []).length,
   }))
   if (advancedMode.value) tabs.push({ key: 'advanced', label: '高级', count: 1 })
   return tabs
@@ -805,7 +1103,7 @@ function resetPromptTemplate() {
 /** 当前子分类的自动 Prompt（真实字段 / 类型 / 正则，不是写死的句子）。 */
 function buildPromptFor(sub: SubKey): string {
   return buildExtractPrompt({
-    scopeLabel: SUB_LABEL[activeCard.value][sub],
+    scopeLabel: subLabelOf(sub),
     fields: settingsDrafts.value[sub] || [],
     rules: settingsRules.value[sub] || {},
   })
@@ -845,23 +1143,22 @@ const draftFieldRows = computed<StandardFieldRow[]>(() => {
 })
 
 function openSettings() {
+  if (activeCard.value === 'history') return
   settingsVisible.value = true
   extractMode.value = false
   advancedMode.value = false
   settingsGroup.value = subView.value
   advancedSub.value = subView.value
-  settingsDrafts.value = {
-    active: cloneFields(fieldsByState.value[`${activeCard.value}:active`]),
-    archived: cloneFields(fieldsByState.value[`${activeCard.value}:archived`]),
-  }
-  settingsRules.value = {
-    active: { ...rulesByState.value[`${activeCard.value}:active`] },
-    archived: { ...rulesByState.value[`${activeCard.value}:archived`] },
-  }
-  settingsPrompts.value = {
-    active: promptByState.value[`${activeCard.value}:active`],
-    archived: promptByState.value[`${activeCard.value}:archived`],
-  }
+  const defs = subDefsOf(activeCard.value)
+  settingsDrafts.value = Object.fromEntries(defs.map((s) => [
+    s.key, cloneFields(fieldsByState.value[`${activeCard.value}:${s.key}`] || []),
+  ]))
+  settingsRules.value = Object.fromEntries(defs.map((s) => [
+    s.key, { ...(rulesByState.value[`${activeCard.value}:${s.key}`] || {}) },
+  ]))
+  settingsPrompts.value = Object.fromEntries(defs.map((s) => [
+    s.key, promptByState.value[`${activeCard.value}:${s.key}`] || '',
+  ]))
   dragKey.value = ''
   delName.value = ''
 }
@@ -942,11 +1239,12 @@ function onFieldDrop(target: any) {
 
 /** 跨卡片引用候选（内存态，零请求）：取另一张卡片两个子分类的启用字段并去重。 */
 const refOptions = computed<DemoRefOption[]>(() => {
-  const other: CardKey = activeCard.value === 'form' ? 'doc' : 'form'
+  // 引用候选只在「表单台账 ↔ 单据档案」之间互通（票据/台账没有可引用的主数据字段）
+  const other: 'form' | 'doc' = activeCard.value === 'form' ? 'doc' : 'form'
   const seen = new Set<string>()
   const out: DemoRefOption[] = []
-  for (const sub of SUB_KEYS) {
-    for (const f of fieldsByState.value[`${other}:${sub}`] || []) {
+  for (const def of SUB_DEFS[other]) {
+    for (const f of fieldsByState.value[`${other}:${def.key}`] || []) {
       if (!f.enabled) continue
       const key = `ref:${other}:${f.name}`
       if (seen.has(key)) continue
@@ -975,13 +1273,13 @@ function onRefSelect(o: DemoRefOption) {
 /** 保存：两个子分类的字段 / 可见列 / 规则 / Prompt 一次性落库。 */
 function onSettingsSaved() {
   const card = activeCard.value
-  for (const sub of SUB_KEYS) {
-    const key = `${card}:${sub}` as StateKey
-    const next = settingsDrafts.value[sub]
+  for (const def of subDefsOf(card)) {
+    const key = `${card}:${def.key}` as StateKey
+    const next = settingsDrafts.value[def.key] || []
     fieldsByState.value[key] = next
     visibleByState.value[key] = next.filter((f) => f.enabled && f.isDefault).map((f) => f.name)
-    rulesByState.value[key] = { ...settingsRules.value[sub] }
-    promptByState.value[key] = settingsPrompts.value[sub]
+    rulesByState.value[key] = { ...settingsRules.value[def.key] }
+    promptByState.value[key] = settingsPrompts.value[def.key]
   }
 }
 
@@ -1078,8 +1376,20 @@ watch(requiredCss, applyRequiredCss, { immediate: true })
 
 /** 真实示例 PDF（随前端静态资源发布，零后端请求）。 */
 const samplePdfUrl = `${import.meta.env.BASE_URL}demo-sample.pdf`
-/** 追加浏览器原生阅读器的「适应宽度」参数：抽屉最窄 680px 下也不出现横向滚动条。 */
-const samplePdfSrc = `${samplePdfUrl}#view=FitH&navpanes=0`
+/** 单据档案：整本按宽度自适应（`#view=FitH`，最窄抽屉也不出现横向滚动条）。 */
+const samplePdfSrc = pdfSrcOf(samplePdfUrl)
+/** 票据分页：当前记录的来源页码（单页记录也是第 1 页）。 */
+const currentPageNo = ref(1)
+const receiptPdfSrc = computed(() => pdfSrcOf(samplePdfUrl, currentPageNo.value))
+/** 编辑抽屉底部「源文件预览」的实际地址（单据档案整本 / 票据分页对应页）。 */
+const sourceFileSrc = computed(() => (activeCard.value === 'receipt' ? receiptPdfSrc.value : samplePdfSrc))
+const sourceFileName = computed(() => {
+  const base = String(formModel.value['名称'] || '未命名源文件')
+  return activeCard.value === 'receipt' ? `${base} · 第 ${currentPageNo.value} 页` : base
+})
+
+/** 单据档案的明细子表（数量 × 单价 → 主表金额）。 */
+const detailLines = ref<DetailLine[]>([])
 
 function hydrate(row?: DemoRow) {
   const next: Record<string, any> = {}
@@ -1092,6 +1402,20 @@ function hydrate(row?: DemoRow) {
     }
   }
   formModel.value = next
+  detailLines.value = (row?.details || []).map((l) => ({ ...l }))
+  currentPageNo.value = Number(row?.pageNo || 1)
+}
+
+/** 明细合计回填主表金额（无明细时保持主表原值，不把单金额单据清零）。 */
+function onDetailTotal(total: number) {
+  if (activeCard.value !== 'doc' || !recordVisible.value) return
+  if (!detailLines.value.length) return
+  formModel.value['金额'] = total
+  if (formErrors.value['金额']) {
+    const next = { ...formErrors.value }
+    delete next['金额']
+    formErrors.value = next
+  }
 }
 
 function resetDrawerState() {
@@ -1141,6 +1465,7 @@ function saveRow() {
   if (!isValid(errors)) { MessagePlugin.warning('请检查标红字段'); return }
 
   saving.value = true
+  const editing = rows.value.find((r) => r.id === editingId.value)
   const payload: DemoRow = {
     ...(formModel.value as any),
     id: editingId.value || `new-${Date.now()}`,
@@ -1152,6 +1477,14 @@ function saveRow() {
     日期: String(formModel.value['日期'] || ''),
     状态: String(formModel.value['状态'] || ''),
     附件: Array.isArray(formModel.value['附件']) ? formModel.value['附件'] : [],
+  }
+  // 明细子表（单据档案）与分页锚点（票据分页）都是卡片私有结构，随行保存
+  if (card === 'doc') payload.details = detailLines.value.map((l) => ({ ...l }))
+  if (card === 'receipt') {
+    payload.sub = editing?.sub || (subView.value === 'trip' ? 'trip' : 'vat')
+    payload.pageNo = editing?.pageNo || 1
+    payload.pageCount = editing?.pageCount || 1
+    payload.pageLabel = editing?.pageLabel || ''
   }
   const idx = rows.value.findIndex((r) => r.id === payload.id)
   if (idx >= 0) rows.value.splice(idx, 1, payload)
@@ -1267,6 +1600,21 @@ onBeforeUnmount(() => {
   font-size: 12px;
   cursor: pointer;
 }
+
+/* 票据分页标（P1 / P2）：中性胶囊，与状态彩字区分开 */
+.demo-page-tag {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 3px;
+  background: var(--td-bg-color-container-hover);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+/* 历史台账操作列：⋮ 紧凑居中 */
+.demo-page :deep(.row-more-btn) { vertical-align: middle; }
 
 /* ---- 设置抽屉 ---- */
 .demo-settings { display: flex; flex-direction: column; gap: 12px; }

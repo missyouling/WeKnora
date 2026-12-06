@@ -181,8 +181,8 @@ test('真实 PDF：public 下存在合法的 2 页 PDF，iframe 直接加载它'
   assert.ok(text.trimEnd().endsWith('%%EOF'), '必须以 %%EOF 结束')
 
   // Demo 侧：iframe 用 src 加载真实 PDF（不再 srcdoc 拼 HTML）
-  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfSrc"/)
+  assert.match(DEMO, /<iframe :key="sourceFileSrc" class="demo-src-iframe" :src="sourceFileSrc"/)
   assert.match(DEMO, /const samplePdfUrl = `\$\{import\.meta\.env\.BASE_URL\}demo-sample\.pdf`/)
-  assert.match(DEMO, /const samplePdfSrc = `\$\{samplePdfUrl\}#view=FitH&navpanes=0`/)
+  assert.match(DEMO, /const samplePdfSrc = pdfSrcOf\(samplePdfUrl\)/)
   assert.doesNotMatch(DEMO, /srcdoc/, '不得再走 srcdoc')
 })

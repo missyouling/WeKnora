@@ -75,15 +75,16 @@ test('开关三列：定宽壳居中，开关本体不参与拉伸，规则列�
 // ③ Demo 设置抽屉：胶囊来自子分类 + 纵向基础/扩展分区
 // ---------------------------------------------------------------------------
 test('设置抽屉：胶囊是卡片的子分类标签，不再是「基础字段 / 扩展字段」', () => {
-  assert.match(DEMO, /const SUB_LABEL: Record<CardKey, Record<SubKey, string>> = \{/, '子分类文案必须集中定义')
-  assert.match(DEMO, /form: \{ active: '在用记录', archived: '归档记录' \}/)
-  assert.match(DEMO, /doc: \{ active: '有效单据', archived: '历史单据' \}/)
+  // 第 95 轮：子分类定义扩为 SUB_DEFS（表单/单据/票据各自一套，历史记录无胶囊）
+  assert.match(DEMO, /const SUB_DEFS: Record<CardKey, Array<\{ key: SubKey; label: string \}>> = \{/, '子分类文案必须集中定义')
+  assert.match(DEMO, /form: \[\{ key: 'active', label: '在用记录' \}, \{ key: 'archived', label: '归档记录' \}\]/)
+  assert.match(DEMO, /doc: \[\{ key: 'active', label: '有效单据' \}, \{ key: 'archived', label: '历史单据' \}\]/)
   // 胶囊渲染自 settingsTabs（子分类 + 可选高级），不再有 base/ext 胶囊
   assert.match(DEMO, /v-for="g in settingsTabs"/)
   assert.doesNotMatch(DEMO, /label: '基础字段', count:/, '基础/扩展不得再作为顶层胶囊')
   // 每个子分类一套独立字段与草稿
-  assert.match(DEMO, /const settingsDrafts = ref<Record<SubKey, DemoField\[\]>>/)
-  assert.match(DEMO, /for \(const c of CARDS\) for \(const s of SUB_KEYS\) out\[`\$\{c\.key\}:\$\{s\}`\] = cloneFields/)
+  assert.match(DEMO, /const settingsDrafts = ref<Record<string, DemoField\[\]>>/)
+  assert.match(DEMO, /for \(const k of ALL_KEYS\) \{/, '字段副本按「卡片:子分类」状态槽构建')
 })
 
 test('设置抽屉：基础字段与扩展字段改为纵向分区小标题', () => {
@@ -282,9 +283,10 @@ test('编辑抽屉：ResizeObserver 实测宽度并在分栏切换后重绑', ()
 test('源文件预览：iframe 加载真实 PDF，缩放交给浏览器原生工具栏', () => {
   // 第 92 轮：演示文档换成真实两页 PDF（public/demo-sample.pdf），不再用 srcdoc 拼 HTML
   // 第 93 轮：删掉自造的 100% / ± / 全屏按钮组，改用浏览器原生 PDF 工具栏 + #view=FitH
-  assert.match(DEMO, /<iframe class="demo-src-iframe" :src="samplePdfSrc"/)
+  // 第 95 轮：iframe 地址按卡片区分（单据整本 / 票据定位到当前页），统一由 sourceFileSrc 生成
+  assert.match(DEMO, /<iframe :key="sourceFileSrc" class="demo-src-iframe" :src="sourceFileSrc"/)
   assert.match(DEMO, /const samplePdfUrl = `\$\{import\.meta\.env\.BASE_URL\}demo-sample\.pdf`/)
-  assert.match(DEMO, /const samplePdfSrc = `\$\{samplePdfUrl\}#view=FitH&navpanes=0`/)
+  assert.match(DEMO, /const samplePdfSrc = pdfSrcOf\(samplePdfUrl\)/)
   assert.doesNotMatch(DEMO, /data-demo-src-zoom|data-demo-src-full/, '自造缩放/全屏按钮必须删除')
   assert.doesNotMatch(DEMO, /https?:\/\//, '演示侧不得引用外链资源')
 })
@@ -292,7 +294,8 @@ test('源文件预览：iframe 加载真实 PDF，缩放交给浏览器原生工
 test('气泡：Demo 全部走 CompactConfirm（第 92 轮全站统一实现）', () => {
   assert.match(DEMO, /<CompactConfirm/, '删除类气泡必须用统一组件')
   assert.doesNotMatch(DEMO, /demo-popconfirm|CONFIRM_POPUP/, '自造气泡样式必须删除')
-  assert.equal((DEMO.match(/<CompactConfirm/g) || []).length, 2, '批量删除与附件删除各一处')
+  // 第 95 轮：批量删除、附件删除、历史任务 ⋮ 删除共 3 处
+  assert.ok((DEMO.match(/<CompactConfirm/g) || []).length >= 3, '批量删除 / 附件删除 / 历史任务删除')
 })
 
 test('引用搜索：生产侧浮层未被裁剪，Demo 侧同样 teleport', () => {

@@ -94,12 +94,12 @@ test('Demo 子标签：实心绿方块（t-radio-group），无下划线 Tab', (
   assert.doesNotMatch(DEMO, /<t-tabs/, '不得使用下划线 Tab')
 })
 
-test('Demo 数据：表单 15 条 / 单据 9 条（第 92 轮 +1 条 15 附件记录），8 种类型全覆盖', () => {
+test('Demo 数据：表单 18 条（15 在用 + 3 归档）/ 单据 11 条（8 有效 + 3 历史），8 种类型全覆盖', () => {
   const formRows = (DEMO.match(/id: 'f\d+'/g) || []).length
   const docRows = (DEMO.match(/id: 'd\d+'/g) || []).length
-  assert.equal(formRows, 15, `表单台账应为 15 条（实际 ${formRows}）`)
-  // 第 92 轮新增 d9（15 个附件），用于验证附件区内部滚动
-  assert.equal(docRows, 9, `单据档案应为 9 条（实际 ${docRows}）`)
+  assert.equal(formRows, 18, `表单台账应为 18 条（15 在用 + 3 归档，实际 ${formRows}）`)
+  // 第 95 轮：单据扩为 8 有效 + 3 历史（d9 仍是 15 附件的滚动验证记录）
+  assert.equal(docRows, 11, `单据档案应为 11 条（8 有效 + 3 历史，实际 ${docRows}）`)
   // 第 89 轮：字段用 mkField(name, dataType) 声明，类型清单以 dataTypeOptions 为准
   for (const t of ['text', 'amount', 'date', 'datetime', 'month', 'status', 'attachment', 'textarea']) {
     assert.ok(DEMO.includes(`value: '${t}'`), `数据类型下拉缺少 ${t}`)

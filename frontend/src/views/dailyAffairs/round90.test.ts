@@ -136,7 +136,7 @@ test('Demo 附件预览：宽屏分栏（1180px）+ 左侧画布 + 关闭恢复'
   assert.match(DEMO, /:two-column="formCols > 1"/, '两列表单由列数计算驱动')
   assert.match(DEMO, /formColumnsOf\(formWidth\.value, previewOpen\.value\)/, '列数必须由实测宽度 + 预览态决定')
   // 源文件预览仅在单栏模式出现，且默认折叠
-  assert.match(DEMO, /v-if="!previewOpen && activeCard === 'doc'"/)
+  assert.match(DEMO, /v-if="!previewOpen && \(activeCard === 'doc' \|\| activeCard === 'receipt'\)"/)
   assert.match(DEMO, /const sourceOpen = ref\(false\)/)
   assert.match(DEMO, /展开源文件预览/)
 })

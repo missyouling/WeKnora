@@ -3,48 +3,128 @@
 > 本文件是日常事务二开的**唯一 UI 事实源**。任何新页面 / 重构只能组合下表组件，
 > 除业务配置变量（字段、列、筛选、文案）外，**严禁改写公共布局、抽屉壳与交互动效**。
 > 违反者由 `frontend/src/views/dailyAffairs/__tests__/architectureGuard.test.ts` 在 CI 拦截。
+>
+> 第 95 轮定版：活体样板 `/_standard-demo` 已扩充为 4 张卡（表单台账 / 单据档案 /
+> 票据分页 / 历史记录），覆盖二开项目全部**三大数据处理模式**。本文件同步固化
+> 全部组件与交互契约，并在末尾登记「全站迁移收口清单（待用户拍板启动）」。
 
 ## 1. 标准组件表
 
 | # | 组件 | 唯一路径 | 用途 | 默认尺寸 / 关键基准 | 禁止私造 |
 |---|---|---|---|---|---|
 | 1 | `StandardPageHeader` | `frontend/src/components/business/StandardPageHeader.vue` | 顶层页头（主标题 + 副标题） | 主标题 20px/600、副标题 13px 次级色；`data-page-header` 锚点 | 页面自写 `.header/.title-row` 大标题块 |
-| 2 | `DashboardKpiGroup` | `frontend/src/components/business/DashboardKpiGroup.vue` | 顶部 KPI 卡片组（分类卡 / 历史卡） | 卡片高度 76px、间距 12px、`--td-brand-color` 选中态 | 自绘统计卡、自算卡片计数 |
+| 2 | `DashboardKpiGroup` | `frontend/src/components/business/DashboardKpiGroup.vue` | 顶部 KPI 卡片组（分类卡 / 历史卡） | 卡片高度 76px、间距 12px、`--td-brand-color` 选中态；4 卡时自动出左右滚动箭头 | 自绘统计卡、自算卡片计数 |
 | 3 | `BusinessFilterBar` | `frontend/src/views/dailyAffairs/BusinessFilterBar.vue` | 筛选工具栏（声明式 `FilterFieldSpec[]`） | 控件高 32px、右对齐主按钮；内部封装 `BusinessListToolbar` | 页面直接引用 `BusinessListToolbar`；自写筛选行 |
-| 4 | `columnWidth.ts` | `frontend/src/views/dailyAffairs/columnWidth.ts` | 零膨胀紧凑列宽引擎 + 隐形尾列 | `computeColumnWidths` / `distributeSurplus`（恒 0 膨胀）/ `withSpacerColumn`（唯一富余吸收者） | `colWidthOf(..., [])` 空采样；数据末列私写 `minWidth` 吸富余 |
+| 4 | `columnWidth.ts` | `frontend/src/views/dailyAffairs/columnWidth.ts` | 零膨胀紧凑列宽引擎 + 隐形尾列 | `computeColumnWidths` / `distributeSurplus`（恒 0 膨胀）/ `withSpacerColumn`（唯一富余吸收者）/ `columnWidthFor({ kind: 'tag' })`（胶囊测宽） | `colWidthOf(..., [])` 空采样；数据末列私写 `minWidth` 吸富余 |
 | 5 | `StandardFieldConfigList` | `frontend/src/components/business/StandardFieldConfigList.vue` | 唯一字段行配置组件 | 浅灰容器 `#f7f8fa`/10px、白色卡片行 `#fff`/8px/`#ebeef5`、行高 40px；`showExtractRule` 增加正则列 | 自写 `.field-config-row` / `.field-colhead` / 字段配置行样式 |
 | 6 | `StandardSettingDrawer` | `frontend/src/components/business/StandardSettingDrawer.vue` | 唯一设置抽屉（一卡一设） | 760px（含规则列 1000px）/ 最小 680px；固定底栏；保存即清列缓存免重置 | 页面自行拼装设置抽屉；自写「重置」按钮 |
 | 7 | `StandardDetailDrawer` | `frontend/src/components/business/StandardDetailDrawer.vue` | 唯一新增 / 编辑 / 详情抽屉 | `mode=form` 760px/最小 680px；`mode=split` 1100px/最小 960px；切换动效 240ms；手柄 = `PanelResizeHandle` | 业务页面任何 `<t-drawer>`；自绘拖拽条；自写底部保存栏 |
 | 8 | 通用功能弹窗 | `StandardImportDialog.vue` / `FilePreviewDialog.vue` / `PrintPreviewDialog.vue`（`components/business/`） | 导入、文件预览、打印预览 | 继承 TDesign Dialog 默认；打印一律走 `visibleColDefs` | 自写导入/预览弹窗、截断列清单 |
+| 9 | `CompactConfirm` | `frontend/src/components/business/CompactConfirm.vue` | 危险操作确认气泡（唯一实现） | 橙色 `!` + 取消（浅灰）/ 删除（实心红）；`⋮` 菜单包裹必须 `manual` | 自造 Popconfirm / 二次封装确认框 |
 
-## 2. 抽屉（Detail / Setting）公共契约
+## 2. 页面骨架契约（定版）
 
-| 项 | 基准值 | 说明 |
+| 项 | 基准 | 说明 |
 |---|---|---|
-| 拖拽手柄 | `PanelResizeHandle`（`components/PanelResizeHandle.vue`） | 由 `SettingDrawer` 统一挂载；禁止二开自绘 `.xx-resize-handle` |
-| 底栏 | 通栏固定 Footer：顶 1px 分隔线 + `padding: 10px 18px` + 右对齐 | 左：删除/重提等次要动作；右：白底描边「取消」+ 唯一 `#00a870` 实心「保存」 |
-| 标题 | 16px / 600 / 单行省略 | 业务传 4 字级短标题（「合同详情」「新增记录」） |
-| 分组标题 | `.sdd-section-title`：3×14px 绿竖条 + 14px/600 | 禁止自写标题条与图标 |
-| 表单栅格 | 双列 `minmax(0,1fr)`，间距 12×16px | `textarea` / `attachment` 跨整行 |
-| 校验 | 仅控件变色（`status="error"`） | 禁止红字提示条、禁止 toast 报错替代字段态 |
-| 动效 | 240ms `cubic-bezier(.38,0,.24,1)` | 由基座 CSS 变量统一，业务不得覆写 |
+| 页面留白 | 上 24px / 左右 32px（`.biz-page`） | 与人事、发票一致；禁止页面级 `padding` 覆写 |
+| 卡片圆角 | `.doc-list-scroll` 圆角 + 1px 边框 + 内部滚动 | 表格外框是**唯一**滚动容器，页面不滚 |
+| KPI 卡片 | 76px 高，`DashboardKpiGroup` 自动均分 | 2 / 4 张卡均可，禁止页面算宽度 |
+| 子标签 | `.demo-subview-bar`（`data-*-subview-bar`）高度与人事一致 | 无子分类的卡片整条隐藏，不留空胶囊 |
+| 合计栏 | 单行、与数据列同向右对齐、距视口底 ≥ 12px | 金额合计必须走 `footTextOf` 唯一出口 |
+| 排序 | 默认按编号升序（`demoList.ts`） | 数字感知（`YG-2026-2` < `YG-2026-10`），日期做二级键 |
+| 刷新按钮 | 列表页**不提供**左栏刷新按钮 | 数据变更后由保存/上传回流触发重算 |
+| 方块标签 | 一律 TDesign 默认 `outline` 单选组 | 选中态品牌绿铺满，禁用 `default-filled`（灰底滑块） |
 
-## 3. 列表页硬性口径
+## 3. 原生遮罩区贴边拖拽锚点
 
-- 表格：无冻结列、无序号列、空值 `""`（禁止 `—`）、末列必须是 `withSpacerColumn` 的隐形尾列。
-- 文案：按钮 ≤ 4 字、优先 2 字；禁止「您可以 / 为您 / 请点击下方按钮」等 AI 口吻。
-- 保存：设置抽屉保存后必须 `clearColumnCache` 并重建列（免点重置）。
+抽屉宽度调节由 `PanelResizeHandle` 统一挂载，手柄**贴在遮罩区边缘**（不是抽屉内容边缘）：
 
-## 4. 活体样板
+- `mode=form`：右手柄锚定视口右侧，最宽 1400px、最小 680px；
+- `mode=split`：分栏后左右各一只手柄，左侧预览最小 360px，右侧表单最小 560px；
+- 拖拽宽度按 `storage-key` 持久化（Demo：`weknora-demo-record-width` / `...-split-width`）；
+- 拖动过程中表单列数、附件网格列数、明细子表列宽**同步重算**（`ResizeObserver` 实测内宽）。
 
-`frontend/src/views/dailyAffairs/StandardMidplatformDemo.vue`，路由 `/platform/daily-affairs/_standard-demo`
-（不进侧边导航，纯前端静态数据、零后端请求）。新增页面请先对照它，再动手。
+## 4. 预算自适应列宽（第 84 / 94 轮口径）
 
-## 5. 标准 Demo 沙盒隔离铁律（第 88 轮起，永久生效）
+1. **零膨胀**：普通文本列按「表头宽 / 内容宽」取大者，富余宽度只由末列 `__spacer__` 吸收；
+2. **胶囊测宽**：`kind: 'tag'` 的列必须把 `<t-tag>` 自身 chrome 算进去 ——
+   `TAG_CHROME = 左右内距 16 + 边框 2 + 状态图标 16 = 34px`；图标按**恒定预留**
+   （状态会在「提取中 ↔ 提取成功」间切换，逐行判断会让列宽随轮询抖动）；
+3. **用户显式配了 width 就严格听用户的**（不擅自加宽，避免口径漂移）；
+4. **实时预览 / 取消回滚**：设置抽屉打开时列宽按**草稿**计算，背景列表立即跟随；
+   关闭抽屉（取消或直接关）后草稿失效，列表自动回到已保存值 —— 不需要额外快照。
+
+## 5. 字段设置抽屉契约
+
+- 结构：顶部「子分类胶囊 + 提取规则开关 + 高级模式开关」**同一行**；字段列表按
+  「基础字段 / 扩展字段」纵向分区（`kind: 'header'` 行），**没有底部新增行**；
+- 行操作：内置字段**不显示锁图标**，`操作` 列为图标化 `⋮` click 菜单；内置项的
+  「删除」为禁用态，hover / focus / active 三态锁定为禁用灰（全局 `dropdown-menu.less`）；
+- 开关归位：`提取规则 / 高级模式` **每次打开抽屉都归位关闭**，不记忆上次状态；
+- 高级 Prompt：变量插槽固定 `{{fields_schema}}` + `{{document_text}}` 双占位；缺任一
+  立即出现提醒；「恢复默认模板」按当前子分类启用字段 / 类型 / 正则重新生成；
+- 跨卡引用：Popover 搜索其它卡片字段，插入后 `name` 取来源字段、`label` 可改别名，
+  单元格只读渲染（浅绿来源标签 + 别名输入框）。
+
+## 6. 编辑抽屉契约
+
+| 项 | 基准 | 说明 |
+|---|---|---|
+| 表单列数 | 2 列常规 / 3 列宽屏（≥1020px）/ 1 列（预览展开或 <560px） | `demoLayout.ts` 实测宽度，与附件网格严格联动 |
+| 必填 | 标签前红 `*`，控件变色校验 | 不改共享表单：Demo 用样式注入，迁移时改为组件原生 `required` |
+| 状态字段 | 纯语义彩色文字，无 input / 无下拉 | 列表与抽屉同一 `statusToneOf` 出口 |
+| 附件 | 等宽滚动网格 + 纯图标操作 + 左扩宽屏连续预览 | 附件数只显示「N 个附件」，不展开文件名 |
+| 源文件预览 | 底部默认折叠、真实中文 PDF `iframe` `#view=FitH&navpanes=0` | 票据分页追加 `#page=N` 定位；不写 sandbox |
+| 明细子表 | 主表 + 明细行（数量 × 单价 → 小计 → **自动回填主表金额**） | 删除明细行统一 `CompactConfirm`；无明细时不得把主表金额清零 |
+
+## 7. 三大数据处理模式对照表（定版）
+
+| 模式 | 场景 | Demo 卡片 | 上传形态 | 入列规则 | 预览 | 扩展动作 |
+|---|---|---|---|---|---|---|
+| **模式一 A** | 发票类：单文件多页 / 多文件自动拆单 | `票据分页`（增值税发票 / 行程单据） | 一次上传多张或单份多页 PDF | 逐页拆为独立票据记录；**多页挂 `P1/P2`，单页严禁 P1** | 抽屉底部 `#page=N` 定位对应页 | 打印清单 / 打印文件 / 重新解析 / 重新提取 / 导出 / 删除 |
+| **模式一 B** | 合同 / 证照 / 维保类：单文件整本不分页 | `单据档案`（有效单据 / 历史单据） | 单文件上传，分类必填 | **整本归并为 1 条记录，绝不出现 `P1`**；主表 + 明细子表钩稽 | 抽屉底部整本 `#view=FitH` | 打印列表 / 打印文件 / 重新提取 / 导出 / 删除 |
+| **模式二** | 纯手动录入台账 | `表单台账`（在用记录 / 归档记录） | 无上传，`新增` 打开编辑抽屉 | 一条一记录；字段配置 / 校验 / 引用别名全量生效 | 无源文件 | 打印列表 / 导出 / 删除 |
+| **模式三** | 表格批量导入 | `表单台账` | `导入` 弹窗（CSV / Excel + 动态 `.xlsx` 模板） | 按模板列映射入列，导入后立即参与筛选与合计 | 无源文件 | 同上 |
+| **统一台账** | 文件解析 / 提取任务 | `历史记录`（无子分类） | 由模式一 A / B 的上传自动写入 | 文件名 / 归属分类 / 页数 / 解析状态 / 提取状态 / 上传时间 | — | 重试（失败转绿）/ 删除 |
+
+> 所有卡片均为**纯前端模拟，零业务后端请求**；上传状态按
+> `上传中 → 解析中 → 提取中 → 提取成功` 逐段推进，历史台账同步落一条任务。
+
+## 8. `CompactConfirm` 与浮动栏动作清单
+
+### 8.1 CompactConfirm 三种形态（第 94 轮受控契约）
+
+| 形态 | 判定 | 行为 | 典型调用点 |
+|---|---|---|---|
+| 非受控 / 直接点击 | **不传** `visible` | 点一下弹一次；取消 / 删除 / 点外部 / Esc 都可靠关闭 | 附件垃圾桶、浮动栏批量删除、明细行删除 |
+| 受控 + `manual` | 传 `visible` + `manual` | 左键点 `⋮` **绝不弹气泡**；外部置 `visible=true`（点了菜单「删除」）才弹 | 字段设置、分类删除、历史抽屉、历史台账 |
+| 受控（无 `manual`） | 传 `visible` | 保留 click 触发，点击先 `emit update:visible(true)` 交父级校验 | 分组标题 `×` 等直接点击型 |
+
+**形态判定必须看 `'visible' in vnode.props`**，不能用 `props.visible` 的真值：
+Vue 3 会把声明过的 boolean prop 缺省规范成 `false`，两种形态无法区分。
+
+### 8.2 浮动工具栏默认 / 扩展动作
+
+| 卡片 | 默认动作 | 扩展动作 |
+|---|---|---|
+| 表单台账 | 打印列表 / 导出 / 删除 | — |
+| 单据档案 | 打印列表 / 导出 / 删除 | 打印文件 / 重新提取 |
+| 票据分页 | 导出 / 删除 | 打印清单 / 打印文件 / 重新解析 / 重新提取 |
+| 历史记录 | 删除 | 行内 `⋮`：重试 / 删除 |
+
+> 敏感操作（删除、重新解析、重新提取）一律复用 `CompactConfirm`，禁止 `window.confirm`。
+
+## 9. 活体样板
+
+`frontend/src/views/dailyAffairs/StandardMidplatformDemo.vue`，路由
+`/platform/daily-affairs/_standard-demo`（不进侧边导航，纯前端静态数据、零后端请求）。
+新增页面请先对照它，再动手。
+
+## 10. 标准 Demo 沙盒隔离铁律（第 88 轮起，永久生效）
 
 > 与本地 `AGENTS.md §12` 同源；本节为入库版本，供 CI 与协作方共同遵守。
 
-### 5.1 红线
+### 10.1 红线
 
 在用户明确验收「`/_standard-demo` 已定版」之前，**打磨 Demo 不得改动任何现有业务模块**
 （人事 / 能耗 / 车队 / 发票 / 合同 / 制度 / 公告 / 账单 / 表计）及其引用的共享资源：
@@ -55,12 +135,12 @@
 
 **判定口径**：改动文件被任一现有业务模块引用（`@import` / `import` / 全局选择器）即越线。
 
-### 5.2 允许的隔离做法
+### 10.2 允许的隔离做法
 
 - Demo 自有规则写在 `StandardMidplatformDemo.vue` 的 `<style scoped>`（根选择器 `.demo-page` / `.demo-*`）；
 - 需要新形态时新建独立文件（Demo 目录下 `demo/`），不挂共享组件与共享 CSS。
 
-### 5.3 门禁（每轮 Demo 改动必跑）
+### 10.3 门禁（每轮 Demo 改动必跑）
 
 1. `1920×1080` 实测 `/hr` 与 `/_standard-demo`：页头 / KPI / 子标签 / 工具栏 / 表格外框的
    `top`、`left`、`right`、`height`、`borderRadius` 误差 ≤ 2px；表头整行底色（含 `__spacer__`）
@@ -69,11 +149,25 @@
 3. Demo 路由下业务接口（`fleet` / `dorm` / `utilit` / `energy` / `invoice` / `regulation` / `contract` /
    `award` / `daily`）请求数为 0。
 
-### 5.4 已知反例
+### 10.4 已知反例
 
 - 第 86–87 轮：为让 Demo 更接近人事页而改共享样式与页面骨架 → 人事页四周留白、圆角卡片、
-  表头底色集体退化（违反 5.1）。
+  表头底色集体退化（违反 10.1）。
 - 第 88 轮根因：`HrManagement.vue` 非 scoped 样式块把 `@import './styles/business-list-shared.css'`
   放在 24 行规则之后 —— CSS 规范要求 `@import` 先于一切规则，Vite 遂**整条丢弃**该导入，
   共享样式整体失效（`.biz-page` padding 实测 `0px`、`.doc-list-scroll` 圆角实测 `0px`）。
   **结论：任何样式块的 `@import` 必须是块内第一条语句（注释允许，规则不允许）。**
+
+---
+
+## 11. 定版后全站迁移收口清单（待用户拍板启动）
+
+> 以下三项**尚未执行**，需用户明确批准后按模块逐个迁移；每项都必须先补单测再动代码。
+
+1. **清理冻结的 34 处 `td-token-fallback`**：第 88 轮为兼容旧主题冻结的降级色值，
+   清理后同步下调 `styleGuard` 基线（逐条对照，禁止一次性全删）。
+2. **共享 `StandardDetailForm` 原生补齐 `required` 红 `*` 能力**：替换 Demo 当前的
+   临时样式注入（`demo-required-asterisk`），迁移完成后删除该注入与相关单测断言。
+3. **逐模块按封版标准统一迁移对齐**：人事、能耗、车队、发票、合同、制度、公告 ——
+   统一到第 95 轮定版的页面骨架 / 列宽 / 设置抽屉 / 编辑抽屉 / 三大模式与动作清单；
+   每个模块迁移后必须复跑该模块既有 E2E 与全站 `d88/d93/d94/d95` 回归。
