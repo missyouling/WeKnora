@@ -17,7 +17,7 @@
       <div class="demo-upload-drop" data-demo-upload-drop @click="pickFirstSample">
         <t-icon name="cloud-upload" size="28px" />
         <div class="demo-upload-drop-title">拖拽文件到此处</div>
-        <div class="demo-upload-drop-hint">支持 PDF / JPG / PNG，演示环境请点击下方示例文件</div>
+        <div class="demo-upload-drop-hint">支持 PDF / JPG / PNG，演示环境请使用下方示例文件</div>
       </div>
 
       <div class="demo-upload-label">示例文件</div>
