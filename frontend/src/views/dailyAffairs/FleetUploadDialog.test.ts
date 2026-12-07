@@ -26,8 +26,10 @@ test('上传弹窗必填以红色星号表达，不再渲染冗长解释文案�
   assert.doesNotMatch(dialog, /关闭弹窗后任务在后台继续执行/, '底部冗余提示必须删除')
 })
 
-test('未选择证照类型时禁止添加文件并提示', () => {
-  assert.match(dialog, /if \(!selectedType\.value\)/)
+test('未选择证照类型时禁止添加文件并提示（锁定模式下由上下文给定，不再拦截）', () => {
+  // 第 97 轮：发票上传锁定分类（lockType），分类由当前子标签决定；
+  // 非锁定模式（车队/合同等）仍必须拦截未选类型。
+  assert.match(dialog, /if \(!selectedType\.value && !props\.lockType\)/)
   assert.match(dialog, /MessagePlugin\.warning\(`请先选择\$\{typeFieldLabel\.value\}`\)/)
   assert.equal(`请先选择${getScope('vehicle')?.uploadTypeLabel}`, '请先选择证照类型')
   assert.ok(dialog.indexOf('!selectedType.value') < dialog.indexOf('const allowed'), '类型校验先于文件类型校验')

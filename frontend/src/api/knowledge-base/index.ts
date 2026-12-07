@@ -993,6 +993,11 @@ export function listInvoiceRecords(kbId: string, params: {
   date_from?: string;
   date_to?: string;
   /**
+   * 第 97 轮：`1` = 不要注入默认区间（默认是"当月开票日期"）。
+   * 用户清空日期框时前端显式传它，后端才返回全部历史。
+   */
+  date_range_all?: number;
+  /**
    * 分类专属字段筛选（第 26 轮 O-3）：`key:value;key:value`，如 `plate_no:渝A75R1C`。
    * 后端按「票级 fields → 明细行 extra」做包含匹配，多条件 AND。
    * 与 `q` 的区别：只匹配指定字段，不会误命中备注里的同串。

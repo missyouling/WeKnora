@@ -42,8 +42,12 @@
         </div>
 
         <!-- 日期区间 -->
+        <!-- placeholders 是数组形式（起/止两个输入框各自的占位符）。
+             单字符串会被 TDesign 当成两端的同一文案，渲染成
+             「开票日期 - 开票日期」，读起来像重复渲染。 -->
         <t-date-range-picker v-else-if="f.type === 'date-range'" :value="state[f.key]"
-          :placeholder="f.placeholder || '日期区间'" :clearable="f.clearable !== false" allow-input
+          :placeholder="f.placeholders?.length === 2 ? f.placeholders : (f.placeholder || '日期区间')"
+          :clearable="f.clearable !== false" allow-input
           class="bfs-date-range" @change="(v: any) => patch(f, v)">
           <template #prefixIcon><t-icon :name="f.icon || DEFAULT_FILTER_ICONS['date-range']" size="16px" /></template>
         </t-date-range-picker>

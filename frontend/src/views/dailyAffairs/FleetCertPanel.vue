@@ -397,7 +397,7 @@ import StandardFieldConfigList, { type StandardFieldRow } from '@/components/bus
 import ExtractTestPanel from './ExtractTestPanel.vue'
 
 const props = withDefaults(defineProps<{
-  scope?: 'vehicle' | 'driver' | 'maintain' | 'invoice' | 'contract' | 'regulation' | 'award_punish' | 'energy' | 'tire' | 'inspection' | 'fleet-cost' | 'hr-roster' | 'hr-resign' | 'hr-contract' | 'hr-social' | 'hr-fund' | 'hr-dorm' | ''
+  scope?: 'vehicle' | 'driver' | 'maintain' | 'invoice' | 'invoice-history' | 'contract' | 'regulation' | 'award_punish' | 'energy' | 'tire' | 'inspection' | 'fleet-cost' | 'hr-roster' | 'hr-resign' | 'hr-contract' | 'hr-social' | 'hr-fund' | 'hr-dorm' | ''
   kbId?: string
   initialCategory?: string
   /** 第 61 轮：打开时优先选中的胶囊分组（宿舍五标签与设置抽屉六同步用）。 */
@@ -536,6 +536,9 @@ const GROUPS: Record<string, { key: string; label: string; scope: string; groupI
   'hr-fund': [{ key: 'hr-fund', label: '公积金台账字段', scope: 'hr-fund', groupId: '' }],
   // 第 61 轮：宿舍管理五胶囊（宿舍档案 / 公租房档案 / 住宿记录 / 资产档案 / 费用信息）
   'hr-dorm': [{ key: 'hr-dorm', label: '宿舍管理字段', scope: 'hr-dorm', groupId: '' }],
+  // 第 97 轮：发票「历史记录」列表的字段配置（单一分类，非发票分类）。
+  // 漏注册会回退 GROUPS.vehicle —— 抽屉里会显示「许可证号 / 业户名称」等车辆证照字段。
+  'invoice-history': [{ key: 'invoice-history', label: '历史记录字段', scope: 'invoice-history', groupId: '' }],
 }
 
 // 分类名称列文案：统一走 BusinessScopeRegistry（新增业务只改 registry/<scope>.ts）
@@ -549,6 +552,7 @@ const HR_SCOPE_CATEGORY_LABEL: Record<string, string> = {
   'hr-social': '社保账期字段',
   'hr-fund': '公积金台账字段',
   'hr-dorm': '宿舍管理字段',
+  'invoice-history': '历史记录字段',
 }
 // HR scope 未注册进 registry，四个 helper 全部局部兜底，
 // 彻底避免设置抽屉里 fallback 出「证照名称 / 证照类型 / 暂无证照类型」等字样。

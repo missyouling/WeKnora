@@ -1,0 +1,457 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
+)
+
+// 第 97 轮：发票管理第一阶段 —— 「能耗 / 其它票据」四子标签 + 存量数据精准迁移。
+//
+// 设计要点（与 docs/plans/2026-12-07-invoice-refactor-r97.md 一致）：
+//   - 子分类就是 fleet_categories 里的真实分类（scope=invoice），不新增表/列：
+//     字段配置、筛选、表头、抽屉、模板、顺序的「六同步」已全部以分类为权威源。
+//   - 每条发票记录的四个分类键（invoice_category / fleet_cert_type /
+//     invoices[].invoice_type / invoices[].category）必须同时改写成子分类名，
+//     与 LockInvoiceCategory 在提取链路上的写法保持一致，避免「列显示 A、桶在 B」。
+//   - 迁移**幂等**：已经落在 8 个子分类里的记录直接跳过，重复启动不会二次改写。
+const (
+	// 能耗发票四子标签
+	InvoiceSubElectricity = "电费发票"
+	InvoiceSubWater       = "水费发票"
+	InvoiceSubGas         = "气费发票"
+	InvoiceSubOil         = "油费发票"
+	// 其它票据四子标签
+	InvoiceSubOffice    = "办公费"
+	InvoiceSubExpress   = "快递费"
+	InvoiceSubReceipt   = "收据类"
+	InvoiceSubOtherInvoice = "其它发票"
+	// 无子标签的卡片
+	InvoiceCatToll     = "通行费发票"
+	InvoiceCatEnergy   = "能耗发票"
+	InvoiceCatMisc     = "其它票据"
+	InvoiceCatLegacyVAT     = "专用发票"
+	InvoiceCatLegacyGeneral = "普通发票"
+)
+
+// InvoiceEnergySubTabs / InvoiceMiscSubTabs 是四子标签的唯一顺序来源（与前端
+// invoiceSubTabs.ts 的 INVOICE_CARDS 严格一致，单测交叉校验）。
+var InvoiceEnergySubTabs = []string{
+	InvoiceSubElectricity, InvoiceSubWater, InvoiceSubGas, InvoiceSubOil,
+}
+
+var InvoiceMiscSubTabs = []string{
+	InvoiceSubOffice, InvoiceSubExpress, InvoiceSubReceipt, InvoiceSubOtherInvoice,
+}
+
+// InvoiceLegacyCategories 是被本轮废弃的旧分类名（记录先归并、再清理定义）。
+var InvoiceLegacyCategories = []string{InvoiceCatLegacyGeneral, InvoiceCatLegacyVAT, InvoiceCatMisc}
+
+// invoiceSubTabSet 判断名字是否为本轮新增的子分类（用于幂等跳过）。
+func invoiceSubTabSet() map[string]struct{} {
+	out := make(map[string]struct{}, 8)
+	for _, n := range append(append([]string{}, InvoiceEnergySubTabs...), InvoiceMiscSubTabs...) {
+		out[n] = struct{}{}
+	}
+	return out
+}
+
+// invoiceClassifyInput 是分类判定用的文本池。
+//
+// 为什么分层而不是拼成一个大字符串：命中优先级必须是
+// 「明细名称 > 标签 > 类型 > 销方 > 备注 > 文件名」。
+// 反例：中国石油天然气股份有限公司销售的 0 号柴油，销方名里同时出现「石油」和「天然气」，
+// 只有先看明细（柴油）才不会误判成气费。
+type invoiceClassifyInput struct {
+	FileName  string
+	Types     []string
+	Tags      []string
+	Sellers   []string
+	ItemNames []string
+	Remarks   []string
+}
+
+func (in invoiceClassifyInput) buckets() []string {
+	return []string{
+		strings.Join(in.ItemNames, " "),
+		strings.Join(in.Tags, " "),
+		strings.Join(in.Types, " "),
+		strings.Join(in.Sellers, " "),
+		strings.Join(in.Remarks, " "),
+		in.FileName,
+	}
+}
+
+func containsAnyKeyword(text string, kws ...string) bool {
+	if text == "" {
+		return false
+	}
+	for _, k := range kws {
+		if k != "" && strings.Contains(text, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchInBuckets 按「明细 → 标签 → 类型 → 销方 → 备注 → 文件名」优先级命中关键词。
+func matchInBuckets(in invoiceClassifyInput, kws ...string) bool {
+	for _, b := range in.buckets() {
+		if containsAnyKeyword(b, kws...) {
+			return true
+		}
+	}
+	return false
+}
+
+// energyRule 是能耗四分类的判定规则，**顺序即优先级**（油 → 电 → 水 → 气）。
+//
+// 为什么油在最前：柴油/汽油发票的销方常是「中国石油天然气股份有限公司」，
+// 若先判「气」，整批油费会被错归气费。
+//
+// 为什么不用裸「油」字：其它票据里的「发动机油底壳放油螺栓」「润滑油」会被误吞，
+// 只有明确的油品词（汽油/柴油/加油/燃油/车用尿素）才算油费。
+var energyRules = []struct {
+	target   string
+	keywords []string
+}{
+	{InvoiceSubOil, []string{"汽油", "柴油", "加油", "燃油", "车用尿素", "加油站"}},
+	{InvoiceSubElectricity, []string{"电费", "供电", "电力", "用电", "售电"}},
+	{InvoiceSubWater, []string{"水费", "自来水", "用水", "水资源", "污水处理", "供水"}},
+	{InvoiceSubGas, []string{"天然气", "燃气", "气费", "煤气"}},
+}
+
+// ClassifyEnergyInvoice 把一张能耗发票判到电/水/气/油之一。
+// 全部未命中返回 其它发票? 不 —— 返回空串，由调用方兜底（并计入日志统计）。
+func ClassifyEnergyInvoice(in invoiceClassifyInput) string {
+	for _, r := range energyRules {
+		if matchInBuckets(in, r.keywords...) {
+			return r.target
+		}
+	}
+	return ""
+}
+
+// miscRules 是其它票据四分类的判定规则，顺序即优先级（快递 → 收据 → 办公）。
+// 未命中一律兜底「其它发票」，保证 0 条记录丢失。
+var miscRules = []struct {
+	target   string
+	keywords []string
+}{
+	{InvoiceSubExpress, []string{"快递", "邮寄", "顺丰", "中通", "圆通", "申通", "韵达", "邮政", "EMS", "邮费", "运单"}},
+	{InvoiceSubReceipt, []string{"收据"}},
+	{InvoiceSubOffice, []string{
+		"办公", "文具", "耗材", "打印", "复印", "硒鼓", "墨盒", "纸张",
+		"办公用品", "计算机配套", "电脑", "显示器", "键鼠",
+	}},
+}
+
+// ClassifyMiscInvoice 把一张「其它票据」判到办公费/快递费/收据类/其它发票。
+func ClassifyMiscInvoice(in invoiceClassifyInput) string {
+	for _, r := range miscRules {
+		if matchInBuckets(in, r.keywords...) {
+			return r.target
+		}
+	}
+	return InvoiceSubOtherInvoice
+}
+
+// InvoiceSubTabMigrationStats 迁移统计（同时用于日志与单测断言 0 丢失）。
+type InvoiceSubTabMigrationStats struct {
+	Total          int // 扫描到的、带有效发票数组的文件数
+	EnergyMigrated int // 从「能耗发票」改判到四子标签的文件数
+	MiscMigrated   int // 从「其它票据 / 未分类 / 旧分类」改判到四子标签的文件数
+	AlreadyDone    int // 已经是子分类，跳过
+	TollKept       int // 通行费发票保持原样
+	EnergyFallback int // 能耗侧全部关键词未命中、兜底为电费的文件数
+	CategoriesFixed int // 被软删的旧分类定义数
+}
+
+// invoiceMetaForMigration 只解析迁移关心的键，避免把整份 metadata 结构体化。
+type invoiceMetaForMigration struct {
+	InvoiceCategory string           `json:"invoice_category"`
+	FleetCertType   string           `json:"fleet_cert_type"`
+	Invoices        []map[string]any `json:"invoices"`
+}
+
+// classifyInputOf 从 metadata 组装判定文本池。
+func classifyInputOf(fileName string, meta invoiceMetaForMigration) invoiceClassifyInput {
+	in := invoiceClassifyInput{
+		FileName: fileName,
+		Types:    []string{meta.InvoiceCategory, meta.FleetCertType},
+	}
+	for _, inv := range meta.Invoices {
+		if v, ok := inv["invoice_type"].(string); ok {
+			in.Types = append(in.Types, v)
+		}
+		if v, ok := inv["category"].(string); ok {
+			in.Types = append(in.Types, v)
+		}
+		if v, ok := inv["seller_name"].(string); ok && v != "" {
+			in.Sellers = append(in.Sellers, v)
+		}
+		if v, ok := inv["remark"].(string); ok && v != "" {
+			in.Remarks = append(in.Remarks, v)
+		}
+		if tags, ok := inv["tags"].([]any); ok {
+			for _, t := range tags {
+				switch tv := t.(type) {
+				case string:
+					in.Tags = append(in.Tags, tv)
+				case map[string]any:
+					if n, ok := tv["name"].(string); ok {
+						in.Tags = append(in.Tags, n)
+					}
+				}
+			}
+		}
+		if items, ok := inv["items"].([]any); ok {
+			for _, it := range items {
+				if m, ok := it.(map[string]any); ok {
+					if n, ok := m["name"].(string); ok && n != "" {
+						in.ItemNames = append(in.ItemNames, n)
+					}
+				}
+			}
+		}
+	}
+	return in
+}
+
+// currentInvoiceCategory 取记录的现行分类（与列表 resolveInvoiceCategory 同序：
+// invoice_category → fleet_cert_type → invoices[0].invoice_type → invoices[0].category）。
+func currentInvoiceCategory(meta invoiceMetaForMigration) string {
+	for _, v := range []string{meta.InvoiceCategory, meta.FleetCertType} {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	if len(meta.Invoices) > 0 {
+		for _, k := range []string{"invoice_type", "category"} {
+			if s, ok := meta.Invoices[0][k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return ""
+}
+
+// rewriteCategory 把四个分类键一起改写为 target（其余键原样保留）。
+func rewriteCategory(meta map[string]any, target string) {
+	meta["invoice_category"] = target
+	meta["fleet_cert_type"] = target
+	if invs, ok := meta["invoices"].([]any); ok {
+		for _, it := range invs {
+			if m, ok := it.(map[string]any); ok {
+				m["invoice_type"] = target
+				m["category"] = target
+			}
+		}
+	}
+}
+
+// DaMigrateInvoiceSubTabs97 幂等迁移存量发票到「能耗 4 子标签 / 其它 4 子标签」。
+//
+// 作用范围：名字含「发票」的知识库（发票专用库），避免全表扫 custom_metadata。
+// 用户拥有的分类键在这里**就是要被改写的对象**（与提取链路不同）——本轮语义就是
+// 「把历史粗分类细化到子分类」。
+func (h *FleetHandler) DaMigrateInvoiceSubTabs97(ctx context.Context) (InvoiceSubTabMigrationStats, error) {
+	var stats InvoiceSubTabMigrationStats
+	if h.db == nil {
+		return stats, nil
+	}
+	var kbIDs []string
+	if err := h.db.WithContext(ctx).Model(&types.KnowledgeBase{}).
+		Where("deleted_at IS NULL AND name LIKE ?", "%发票%").
+		Pluck("id", &kbIDs).Error; err != nil {
+		return stats, err
+	}
+	if len(kbIDs) == 0 {
+		return stats, nil
+	}
+	var rows []types.Knowledge
+	if err := h.db.WithContext(ctx).
+		Select("id", "file_name", "custom_metadata").
+		Where("knowledge_base_id IN ? AND deleted_at IS NULL", kbIDs).
+		Find(&rows).Error; err != nil {
+		return stats, err
+	}
+
+	subs := invoiceSubTabSet()
+	for i := range rows {
+		if len(rows[i].CustomMetadata) == 0 {
+			continue
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rows[i].CustomMetadata, &raw); err != nil || raw == nil {
+			continue
+		}
+		// 兼容历史双层结构 {"custom_metadata": {...}}
+		if inner, ok := raw["custom_metadata"].(map[string]any); ok && len(raw) == 1 {
+			raw = inner
+		}
+		buf, err := json.Marshal(raw)
+		if err != nil {
+			continue
+		}
+		var meta invoiceMetaForMigration
+		if err := json.Unmarshal(buf, &meta); err != nil || len(meta.Invoices) == 0 {
+			continue
+		}
+		stats.Total++
+
+		cur := currentInvoiceCategory(meta)
+		if _, ok := subs[cur]; ok {
+			stats.AlreadyDone++
+			continue
+		}
+		if cur == InvoiceCatToll {
+			stats.TollKept++
+			continue
+		}
+
+		in := classifyInputOf(rows[i].FileName, meta)
+		var target string
+		if cur == InvoiceCatEnergy {
+			target = ClassifyEnergyInvoice(in)
+			if target == "" {
+				// 兜底：能耗侧关键词全未命中（多见于只提取出金额、没有明细的老票）。
+				// 兜底到电费发票而不是留空 —— 留空会让记录从四个标签里全部消失（丢失）。
+				target = InvoiceSubElectricity
+				stats.EnergyFallback++
+			}
+			stats.EnergyMigrated++
+		} else {
+			// 其它票据 / 未分类 / 旧分类（普通发票、专用发票、三联收据、话费发票…）
+			target = ClassifyMiscInvoice(in)
+			stats.MiscMigrated++
+		}
+		if target == cur {
+			continue
+		}
+		rewriteCategory(raw, target)
+		next, err := json.Marshal(raw)
+		if err != nil {
+			continue
+		}
+		if err := h.db.WithContext(ctx).Model(&types.Knowledge{}).
+			Where("id = ?", rows[i].ID).
+			Update("custom_metadata", types.JSON(next)).Error; err != nil {
+			logger.Warnf(ctx, "invoice sub-tab migrate %s failed: %v", rows[i].ID, err)
+		}
+	}
+
+	// 历史记录字段配置补齐：老库在 invoiceHistorySubs 加 Label 之前就建过分类，
+	// seed 只在 count==0 时创建，不会自动补 Label。这里幂等回填中文标签。
+	h.backfillInvoiceHistoryLabels(ctx)
+
+	// 记录已经全部改归子分类，才清理旧分类定义（软删：保留审计痕迹与关联排查能力）。
+	for _, name := range InvoiceLegacyCategories {
+		res := h.db.WithContext(ctx).Model(&types.FleetCategory{}).
+			Where("tenant_id = 0 AND scope = ? AND name = ? AND deleted_at IS NULL", "invoice", name).
+			Updates(map[string]any{"deleted_at": timeNowUTC(), "enabled": false})
+		if res.Error != nil {
+			logger.Warnf(ctx, "retire legacy invoice category %s failed: %v", name, res.Error)
+			continue
+		}
+		stats.CategoriesFixed += int(res.RowsAffected)
+	}
+
+	if stats.Total > 0 {
+		logger.Infof(ctx,
+			"invoice sub-tabs migrate97: total=%d energy=%d misc=%d done=%d toll=%d fallback=%d retired=%d",
+			stats.Total, stats.EnergyMigrated, stats.MiscMigrated, stats.AlreadyDone,
+			stats.TollKept, stats.EnergyFallback, stats.CategoriesFixed)
+		if stats.EnergyFallback > 0 {
+			logger.Warnf(ctx, "invoice sub-tabs migrate97: %d 张能耗发票无匹配关键词，已兜底归入 %s",
+				stats.EnergyFallback, InvoiceSubElectricity)
+		}
+	}
+	return stats, nil
+}
+
+// invoiceStandardSubs 是发票类分类的标准字段集。
+//
+// 第 97 轮起被 8 个子分类 + 通行费共用（此前「普通发票 / 专用发票 / 其它票据」
+// 各抄一份完全相同的清单，三处漂移风险高）。其它发票在标准集基础上把 items
+// 打开为默认列 —— 票据里杂项最多，项目明细是核对的主要依据。
+func invoiceStandardSubs(itemsDefault bool) []types.FleetCategorySub {
+	return []types.FleetCategorySub{
+		{Name: "invoiceNo", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "invoiceDate", Enabled: true, IsDefault: true, DataType: "date"},
+		{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "amount", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "taxRate", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "tax", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "totalAmount", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "buyerName", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "buyerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "sellerName", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "sellerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "issuer", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "remark", Enabled: true, IsDefault: false, DataType: "textarea"},
+		{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "tags", Enabled: true, IsDefault: true, DataType: "array"},
+		{Name: "items", Enabled: true, IsDefault: itemsDefault, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
+		{Name: "fileName", Enabled: true, IsDefault: false, DataType: "text"},
+	}
+}
+
+// invoiceHistorySubs 是「历史记录」列表的字段配置（scope=invoice-history）。
+//
+// 历史记录不是发票分类，而是已上传文件台账：它的列必须覆盖
+// 文件 / 归属分类 / 解析状态 / 提取状态 / 上传时间 五列。
+// 放进分类体系后，字段配置抽屉（StandardSettingDrawer）与实时列宽预览
+// 可以直接复用，无需为历史记录单写一套设置面板。
+func invoiceHistorySubs() []types.FleetCategorySub {
+	// Label 必须显式给中文：字段配置抽屉、列表表头、导出/打印表头全部读 Label，
+	// 留空会回落到 Name（英文键），表头直接显示 fileName / parseStatus。
+	return []types.FleetCategorySub{
+		{Name: "fileName", Label: "文件", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "docType", Label: "归属分类", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "parseStatus", Label: "解析状态", Enabled: true, IsDefault: true, DataType: "status"},
+		{Name: "extractStatus", Label: "提取状态", Enabled: true, IsDefault: true, DataType: "status"},
+		{Name: "createdAt", Label: "上传时间", Enabled: true, IsDefault: true, DataType: "datetime"},
+	}
+}
+
+// backfillInvoiceHistoryLabels 幂等回填「历史记录」字段配置的中文标签。
+//
+// 为什么单独做：seedBusinessCategories 只在分类不存在时创建，老库早已有该分类，
+// 因此新增的 Label 不会自动落库 —— 表头会一直显示 fileName / parseStatus 这类英文键。
+func (h *FleetHandler) backfillInvoiceHistoryLabels(ctx context.Context) {
+	var cat types.FleetCategory
+	err := h.db.WithContext(ctx).
+		Where("tenant_id = 0 AND scope = ? AND deleted_at IS NULL", "invoice-history").
+		First(&cat).Error
+	if err != nil {
+		return
+	}
+	want := map[string]string{}
+	for _, s := range invoiceHistorySubs() {
+		want[s.Name] = s.Label
+	}
+	changed := false
+	subs := cat.Subs
+	for i := range subs {
+		if lbl, ok := want[subs[i].Name]; ok && strings.TrimSpace(subs[i].Label) == "" {
+			subs[i].Label = lbl
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	raw, err := json.Marshal(subs)
+	if err != nil {
+		return
+	}
+	if err := h.db.WithContext(ctx).Model(&types.FleetCategory{}).Where("id = ?", cat.ID).
+		Update("subs", gorm.Expr("?::jsonb", string(raw))).Error; err != nil {
+		logger.Warnf(ctx, "backfill invoice-history labels failed: %v", err)
+	}
+}

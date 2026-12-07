@@ -96,7 +96,14 @@ import { listFleetCategories, createFleetCategory } from '@/api/fleet'
 const props = withDefaults(defineProps<{
   visible: boolean
   kbId?: string
-  scope?: '' | 'vehicle' | 'invoice' | 'driver' | 'maintain' | 'contract' | 'regulation' | 'award_punish' | 'energy' | 'tire' | 'inspection' | 'fleet-cost' | 'hr-roster' | 'hr-resign' | 'hr-contract' | 'hr-social' | 'hr-fund' | 'hr-dorm'
+  /**
+   * 字段配置的作用域。
+   *
+   * `invoice-history`（第 97 轮）：发票「历史记录」列表的字段配置 —— 它不是发票分类，
+   * 而是已上传文件台账（文件 / 归属分类 / 解析状态 / 提取状态 / 上传时间），
+   * 单独一个 scope 才能既复用本抽屉的六同步与实时列宽预览，又不污染发票分类选择。
+   */
+  scope?: '' | 'vehicle' | 'invoice' | 'invoice-history' | 'driver' | 'maintain' | 'contract' | 'regulation' | 'award_punish' | 'energy' | 'tire' | 'inspection' | 'fleet-cost' | 'hr-roster' | 'hr-resign' | 'hr-contract' | 'hr-social' | 'hr-fund' | 'hr-dorm'
   /** 打开时自动展开的分类名（能耗：当前卡片对应的分类）。 */
   initialCategory?: string
   /** 第 61 轮：透传给 FleetCertPanel 的默认胶囊分组。 */

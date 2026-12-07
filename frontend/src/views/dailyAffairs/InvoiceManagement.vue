@@ -18,11 +18,24 @@
     <div v-else class="invoice-main biz-main">
       <!-- 概览紧凑卡（中台 DashboardKpiGroup 组件，type-card 范式） -->
       <div class="overview-group">
-        <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="filterInvoiceType" @card-click="onOverviewCardClick" />
+        <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
+          @card-click="onOverviewCardClick" />
       </div>
 
       <!-- 发票列表 -->
       <div class="invoice-list-view biz-list-view">
+      <!-- 子标签（能耗 4 / 其它 4）：与人事管理 .hr-subview-bar 同款 outline 方块标签 -->
+      <div v-if="subTabOptions.length" class="invoice-subview-bar" data-invoice-subview-bar>
+        <t-radio-group v-model="activeSubTab" size="small" @change="onSubTabChange">
+          <t-radio-button v-for="t in subTabOptions" :key="t" :value="t" :data-invoice-subtab="t">{{ t }}</t-radio-button>
+        </t-radio-group>
+      </div>
+
+      <!-- 历史记录：改为页面内标准列表（不再弹右侧抽屉） -->
+      <InvoiceHistoryPanel v-if="activeCard === HISTORY_CARD_KEY" ref="historyPanelRef" :kb-id="kbId || ''"
+        :visible="activeCard === HISTORY_CARD_KEY" @changed="onUploadHistoryChanged" />
+
+      <template v-else>
       <!-- 筛选工具栏（对齐车队标准中台组件） -->
           <!-- 筛选工具栏走中台 BusinessFilterBar：4 个筛选器改为 FilterFieldSpec 声明 -->
           <BusinessFilterBar v-model="filterState" :fields="filterFields" search-placeholder="搜索全部字段"
@@ -212,23 +225,22 @@
       </t-table>
     </div>
     </div>
+      </template>
 
     </div>
     </div>
     <!-- 创建知识库向导 -->
     <BusinessKbWizard v-model:visible="wizardVisible" kb-name="日常事务-发票" kb-desc="发票管理固定使用专用知识库，名称不可修改" description-placeholder="用于存放并解析电子发票，自动提取发票字段" default-description="用于存放并解析电子发票，自动提取发票字段" model-tip="提取模型将复用下方「对话模型」，用于解析发票字段。若列表为空，请先在系统设置中添加模型。" @created="onKbCreated" />
 
-    <!-- 已上传文件（复用车队：全部上传文件的解析/提取状态；待复核卡点击打开） -->
-    <FleetUploadHistoryDrawer v-model:visible="uploadHistoryVisible" :kb-id="kbId || ''" scope="invoice"
-      @changed="onUploadHistoryChanged" />
-
     <!-- 设置抽屉（字段定义 + 提取规则双 Tab） -->
-    <StandardSettingDrawer v-model:visible="invoiceSettingsVisible" :kb-id="kbId || ''" @saved="() => reloadColumns(true)" />
+    <StandardSettingDrawer v-model:visible="invoiceSettingsVisible" :kb-id="kbId || ''"
+      :initial-category="filterInvoiceType" @saved="() => reloadColumns(true)" />
 
     <!-- 上传弹窗（对齐车队：分类选择 + 拖拽/选择/粘贴 + 进度） -->
+    <!-- 上传发票：分类由当前所在卡片/子标签决定，弹窗内不再给分类下拉（第 97 轮） -->
     <FleetUploadDialog v-model:visible="uploadVisible" :kb-id="kbId || ''" scope="invoice"
-      :type-options="uploadTypeOptions" :default-type="filterInvoiceType || ''" @done="onUploadDone"
-      @progress="onUploadProgress" />
+      :type-options="uploadTypeOptions" :default-type="uploadTypeValue" lock-type
+      :locked-type-name="uploadTargetLabel" @done="onUploadDone" @progress="onUploadProgress" />
 
     <!-- 发票详情抽屉：中台 BusinessSplitDetailDrawer（左预览 / 右表单 + 质量溯源） -->
     <BusinessSplitDetailDrawer v-model:visible="detailVisible" :title="detailTitle" :row="currentRow"
@@ -352,7 +364,6 @@ import { installListFootHoistAll } from './listFootHoist'
 import './styles/list-summary-footer.css'
 import {
   listKnowledgeBases,
-  listKnowledgeFiles,
   getKnowledgeDetails,
   batchDeleteKnowledge,
   updateBusinessMetadata,
@@ -388,7 +399,11 @@ import type { FilterFieldSpec, FilterState } from './businessFilter'
 import TagEditDialog from '@/views/knowledge/components/TagEditDialog.vue'
 import KbTagManageDrawer from '@/views/knowledge/components/KbTagManageDrawer.vue'
 import BusinessKbWizard from './BusinessKbWizard.vue'
-import FleetUploadHistoryDrawer from './FleetUploadHistoryDrawer.vue'
+import InvoiceHistoryPanel from './InvoiceHistoryPanel.vue'
+import {
+  INVOICE_CARDS, HISTORY_CARD_KEY, DEFAULT_CARD_KEY,
+  cardOf, cardCountOf, cardKeyOfCategory, defaultCategoryOf, defaultMonthRange, subTabsOf,
+} from './invoiceSubTabs'
 import DashboardKpiGroup from '@/components/business/DashboardKpiGroup.vue'
 import BusinessParseStatusBar from '@/components/business/BusinessParseStatusBar.vue'
 import StandardSettingDrawer from '@/components/business/StandardSettingDrawer.vue'
@@ -404,8 +419,8 @@ const { headerFixStyle, measureTableHeaderFix } = useTableHeaderFix()
 const KB_NAME = '日常事务-发票'
 const PAGE_SIZE = 20
 
-// 发票类型枚举（编辑/筛选推荐值，allow-create 兼容提取值）
-const INVOICE_TYPES = ['专用发票', '普通发票', '医疗收据', '财政收据', '其它票据']
+// 发票类型兜底枚举（仅当分类接口不可用时使用；第 97 轮起与子标签同名）
+const INVOICE_TYPES = ['电费发票', '水费发票', '气费发票', '油费发票', '通行费发票', '办公费', '快递费', '收据类', '其它发票']
 
 // 字段定义（列显隐设置）
 import { useBusinessList, type ColumnDef } from '@/composables/useBusinessList'
@@ -559,7 +574,8 @@ const loadingMore = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 const keyword = ref('')
-const filterInvoiceType = ref('')
+// 当前分类（对外唯一轴）：能耗/其它卡片下是子标签，通行费卡片是卡名
+const filterInvoiceType = ref<string>(defaultCategoryOf(DEFAULT_CARD_KEY))
 
 // ---- 台账概览看板（对标车辆档案：档案质量 / 当月看板 / 类型分布） ----
 const overviewStats = ref<any>(null)
@@ -584,70 +600,94 @@ const loadInvoiceOverview = async () => {
     overviewLoaded.value = true
   }
 }
+// ---- 卡片 / 子标签状态（第 97 轮） ----
+// activeCard 是四张固定卡之一（能耗 / 通行费 / 其它 / 历史记录），
+// activeSubTab 是卡片下的分类（能耗=电/水/气/油，其它=办公/快递/收据/其它发票）。
+// filterInvoiceType 仍是对外的"当前分类"，与 activeSubTab 恒等（无子标签的卡=卡名），
+// 这样列表接口 / 字段配置 / 上传落库 / 抽屉全部走同一根轴，不需要第二套概念。
+const activeCard = ref<string>(DEFAULT_CARD_KEY)
+const activeSubTab = ref<string>(defaultCategoryOf(DEFAULT_CARD_KEY))
+const subTabOptions = computed<string[]>(() => subTabsOf(activeCard.value))
+const historyPanelRef = ref<any>(null)
+
 const overviewCards = computed(() => {
   const st = overviewStats.value || {}
-  const m = st.current_month || {}
-  const total = Number(st.total || 0)
-  const parseFailed = Number(st.parse_failed || 0)
-  const extractFailed = Number(st.extract_failed || 0)
-  // 文件级提取失败数：批量上传触发限流（429/1302）时，失败文件一张票都提不出来，
-  // 按「发票记录」计数恒为 0 —— 必须用文件级口径才能提示用户去「历史记录」处理。
-  const extractFailedFiles = Number(st.extract_failed_files || 0)
-  const failed = extractFailedFiles + parseFailed + extractFailed
-  const fileCount = Number(st.file_count || 0)
-  // 分类统计：后端按 category 精确聚合（category 为空归「未分类」）
   const catCount: Record<string, number> = {}
   for (const c of (st.by_category || [])) catCount[String(c.category)] = Number(c.count) || 0
-  // 分类卡：以分类列表（categories[scope=invoice]）为权威源动态生成，
-  // 顺序 = 分类数组顺序；隐藏（enabled=false）的分类不出卡片（六同步：同时不出筛选下拉/上传选项）
-  const enabledCats = (invoiceCats.value || []).filter((c: any) => c.enabled !== false)
-  const cards: Array<{ key: string; label: string; icon: string; value: string; unit: string; sub: string; cls: string; action: string; typeValue?: string; numCls?: string }> = [
-    { key: 'total', label: '已收录发票', icon: 'file', value: `${total}`, unit: '张', sub: `本月新增 ${Number(m.count || 0)} 张`, cls: '', action: 'all' },
-  ]
-  let catSum = 0
-  for (const c of enabledCats) {
-    // 「其它票据」为系统内置兜底分类（seed invoice-misc，SortOrder=99 沉底）：
-    // 其统计口径是「排除式桶」（total - 各启用分类之和），不是独立计数卡。
-    // 因此跳过该分类卡且不计入 catSum，避免与下方排除式「其它票据」卡重复/口径错乱。
-    if (c.name === '其它票据') continue
-    const cnt = catCount[String(c.name)] || 0
-    catSum += cnt
-    const typeIcon = c.name === '专用发票' ? 'file-copy' : c.name === '普通发票' ? 'file-1' : 'file'
-    cards.push({ key: `type-${c.name}`, label: c.name, icon: typeIcon, value: `${cnt}`, unit: '张', sub: '', cls: 'is-type', action: 'type', typeValue: c.name })
-  }
-  // 「其它票据」为排除式统计桶：不在任何启用分类中的记录（含未分类/已停用分类存量），
-  // 无条件渲染该卡（计数 0 兜底，overview 数据到达后自动回填），保证五张卡片
-  // 一次性渲染，不再出现「先 4 张再追加其它票据」的二次跳变；点击筛选未分类记录
-  const otherCount = Math.max(0, total - catSum)
-  cards.push({ key: 'type-其它票据', label: '其它票据', icon: 'file-unknown', value: `${otherCount}`, unit: '张', sub: '', cls: 'is-type', action: 'type', typeValue: '其它票据' })
-  // 历史记录卡：显示已上传文件数（含解析失败文件）；点击打开已上传文件抽屉。
-  // 副标题按失败类型细分：提取失败优先（用户可直接在历史记录里重提），
-  // 其次解析失败，全健康时才显示「无异常文件」。
+  const fileCount = Number(st.file_count || 0)
+  // 文件级失败口径：批量上传撞限流时一个文件可能一张票都提不出来，
+  // 按「发票记录」计数恒为 0，必须用文件级数才能提示用户去历史记录处理。
+  const extractFailedFiles = Number(st.extract_failed_files || 0)
+  const parseFailed = Number(st.parse_failed || 0)
+  const failed = extractFailedFiles + parseFailed
   const historySub = extractFailedFiles > 0
     ? `${extractFailedFiles} 份提取失败`
     : parseFailed > 0
       ? `${parseFailed} 份解析失败`
       : '无异常文件'
-  cards.push({ key: 'history', label: '历史记录', icon: 'history', value: `${fileCount}`, unit: '份', sub: historySub, cls: failed > 0 ? 'is-warn' : '', action: 'history' })
-  return cards
+  return INVOICE_CARDS.map((c) => {
+    if (c.system) {
+      // 历史记录卡：计数是已上传文件数（含解析失败），点击切到页面内文件台账
+      return {
+        key: c.key, label: c.label, icon: c.icon, value: `${fileCount}`, unit: '份',
+        sub: historySub, cls: failed > 0 ? 'is-warn' : '', action: 'type', typeValue: c.key,
+      }
+    }
+    return {
+      key: c.key,
+      label: c.label,
+      icon: c.icon,
+      value: `${cardCountOf(c.key, (n) => catCount[n] || 0)}`,
+      unit: '张',
+      sub: '',
+      cls: 'is-type',
+      action: 'type',
+      typeValue: c.key,
+    }
+  })
 })
-const onOverviewCardClick = (card: any) => {
-  // 「已收录发票」卡：清空类型筛选显示全部记录（与其它票据排除态一样为显式卡片动作）
-  if (card.action === 'all') {
-    filterInvoiceType.value = ''
-  } else if (card.action === 'type' && card.typeValue) {
-    // 类型卡点击：联动列表类型筛选（watch(filterInvoiceType) 自动刷新）
-    filterInvoiceType.value = card.typeValue
-  } else if (card.action === 'history') {
-    // 待复核卡：打开已上传文件抽屉（全部文件，含解析/提取失败与非发票保留件）
-    uploadHistoryVisible.value = true
+
+/** 切卡片：重置子标签、日期回到当月、清空多选。 */
+function switchCard(key: string) {
+  const next = cardOf(key) ? key : DEFAULT_CARD_KEY
+  if (next === activeCard.value) return
+  activeCard.value = next
+  clearSelectionSafe()
+  if (next === HISTORY_CARD_KEY) {
+    // 历史记录没有分类维度：不动 filterInvoiceType，避免无谓的列重建。
+    loadInvoiceOverview()
+    return
   }
+  activeSubTab.value = defaultCategoryOf(next)
+  filterInvoiceType.value = activeSubTab.value
+  // 切卡片默认回到"当月"——这是本轮的性能与可读性主诉求（历史月份可手动改/清空）
+  dateRange.value = defaultMonthRange()
+}
+
+const onOverviewCardClick = (card: any) => {
+  switchCard(String(card?.typeValue || card?.key || ''))
+}
+
+/**
+ * 切子标签：列表按该子分类过滤，**保留当前日期区间**。
+ *
+ * 为什么不像切卡片那样重置当月：同一张卡片内的四个标签是"同一批数据的四个分区"，
+ * 用户往往清空日期后逐个标签对账（本月/历史都要看）。每切一次就把日期打回当月，
+ * 会让"清空后切标签"变成永远只看到当月，与"可查看历史月份"的诉求直接冲突。
+ */
+function onSubTabChange(v: any) {
+  const next = String(v || '')
+  const tabs = subTabOptions.value
+  activeSubTab.value = tabs.includes(next) ? next : (tabs[0] || '')
+  filterInvoiceType.value = activeSubTab.value
+  clearSelectionSafe()
 }
 
 // 工具栏「更多操作」：字段配置 / 提取规则设置 / 删除历史
 const taxRateFilter = ref<number | string>('')
 const taxRateOptions = ref<Array<{ value: string | number; label: string }>>([])
-const dateRange = ref<Array<string>>([])
+// 第 97 轮：全发票卡片默认「当月开票日期」。清空后看全部历史（接口带 date_range_all）
+const dateRange = ref<Array<string>>(defaultMonthRange())
 
 // ---- BusinessFilterBar（P1-3）：4 个筛选器改为 FilterFieldSpec 声明 ----
 // 扁平筛选态与上面四个 ref 双向桥接，组件只发不可变更新；
@@ -681,7 +721,7 @@ const filterFields = computed<FilterFieldSpec[]>(() => [
   // 顺序放在关键词之后、税率之前 —— 视觉上是「搜索｜分类字段｜税率｜日期」。
   ...buildInvoiceFieldFilterSpecs(customColumns.value),
   { key: 'taxRate', type: 'select', placeholder: '税率筛选', icon: 'percent', options: taxRateOptions.value },
-  { key: 'dateRange', type: 'date-range', placeholder: '开票日期', icon: 'time' },
+  { key: 'dateRange', type: 'date-range', placeholders: ['开票开始', '开票结束'], icon: 'time' },
 ])
 const onVisibleColKeysChange = (keys: string[]) => { visibleColKeys.value = keys }
 
@@ -893,7 +933,6 @@ const editFieldDefs = computed(() => {
 // 抽屉宽度（可拖动，localStorage 记忆）
 // 打印预览
 const printVisible = ref(false)
-const uploadHistoryVisible = ref(false)
 const invoiceSettingsVisible = ref(false)
 const printCount = ref(0)
 const printBusy = ref(false)
@@ -921,7 +960,6 @@ const loadKb = async () => {
       await loadTags()
       await loadTaxRates()
       await loadTypeOptions()
-      await cleanNonInvoiceFiles()
       await loadFiles()
       loadInvoiceOverview()
       startPolling()
@@ -939,31 +977,17 @@ const onKbCreated = async (kb: any) => {
     await loadTags()
     await loadTaxRates()
     await loadTypeOptions()
-    await cleanNonInvoiceFiles()
     await loadFiles()
     startPolling()
   }
 }
 
-// ---- 存量非发票清理：扫描知识库中已标记 not_invoice 的文件并自动删除 ----
-let cleaningNonInvoice = false
-const cleanNonInvoiceFiles = async () => {
-  if (!kbId.value || cleaningNonInvoice) return
-  cleaningNonInvoice = true
-  try {
-    const res: any = await listKnowledgeFiles(kbId.value, { page: 1, page_size: 100 })
-    const data = res?.data || res?.list || []
-    const arr = Array.isArray(data) ? data : []
-    const bad = arr.filter((it: any) =>
-      it.custom_metadata?.kind === 'not_invoice' || it.custom_metadata?.extract_status === 'not_invoice')
-    if (bad.length) {
-      await batchDeleteKnowledge(kbId.value, bad.map((b: any) => b.id))
-      MessagePlugin.warning(`已移除 ${bad.length} 个非发票文件（旧数据清理）`)
-      loadTaxRates()
-    }
-  } catch { /* 清理失败静默，下轮重试 */ }
-  finally { cleaningNonInvoice = false }
-}
+// 第 97 轮：删除「存量非发票清理」（cleanNonInvoiceFiles）。
+//
+// 它会 `listKnowledgeFiles(page_size=100)` 拉全量（发票库 255 份文档 ≈ 1.2MB），
+// 在跨区 Supabase + Vite 代理下稳定 28~31s，超过前端 30s 超时 → 整页首屏挂死，
+// 是「发票列表加载不出来」的唯一根因。而且后端已经把 not_invoice 文件渲染成
+// 占位行（可见、可重提、可删），前端再偷偷批量删除用户文件既慢又危险。
 
 // ---- 税率下拉：加载该知识库下所有发票出现过的去重税率 ----
 const loadTaxRates = async () => {
@@ -1082,6 +1106,9 @@ const loadFiles = async (reset = false) => {
         ? undefined : Number(taxRateFilter.value),
       date_from: dateRange.value?.[0] || undefined,
       date_to: dateRange.value?.[1] || undefined,
+      // 用户清空日期框 = 要看全部历史。后端默认当月，必须显式告知不要注入默认区间
+      // （否则「清空后还是只有本月」，被当成筛选失灵）。
+      date_range_all: !dateRange.value?.length ? 1 : undefined,
       // 分类专属字段筛选（六同步第 ② 环）：`plate_no:渝A75R1C`。
       // 与关键词的区别是它只匹配指定字段，不会误命中备注里的同串。
       field_filters: buildFieldFiltersParam(filterState.value) || undefined,
@@ -1289,22 +1316,15 @@ const pageBadgeOf = (row: InvoiceRow): string => {
 }
 
 const invoiceTypeOptions = computed(() => {
-  // 六同步：类型下拉以 categories(scope=invoice) 为权威源（设置页改名/排序/启停后自动同步），
-  // 未入库时回退识别规则配置 -> 内置枚举；「其它票据」为排除式统计桶，始终追加在末尾
+  // 六同步：类型下拉以 categories(scope=invoice) 为权威源（设置页改名/排序/启停后自动同步）。
+  // 第 97 轮起 scope=invoice 下只有 8 个子分类 + 通行费发票，不再有「其它票据」兜底桶，
+  // 因此这里不再追加任何硬编码项 —— 抽屉里改类型 = 在子标签之间移动记录。
   const catNames = invoiceCats.value
     .filter((c: any) => c.enabled !== false)
     .map((c: any) => c.name)
-    .filter((n: string) => n && n !== '其它票据')
-  const base = catNames.length
-    ? catNames
-    : kbTypes.value.length
-      ? kbTypes.value
-      : INVOICE_TYPES.filter((n) => n !== '其它票据')
-  const opts = base.map((v: string) => ({ value: v, label: v }))
-  // 「其它票据」是系统内置实体分类（seed invoice-misc）：详情抽屉改类型/新建记录时
-  // 也必须可选，否则用户无法把杂散票据归入该分类（仅靠排除式统计桶兜底）。
-  if (!opts.some((o) => o.value === '其它票据')) opts.push({ value: '其它票据', label: '其它票据' })
-  return opts
+    .filter(Boolean)
+  const base = catNames.length ? catNames : kbTypes.value.length ? kbTypes.value : INVOICE_TYPES
+  return base.map((v: string) => ({ value: v, label: v }))
 })
 
 // ---- 类型分类列表：从识别规则配置加载（支持自定义分类增删改查） ----
@@ -1334,7 +1354,8 @@ const reloadColumns = async (force = false) => {
     // 列表列按「当前选中分类」的字段配置生成（六同步：列表/筛选器/编辑抽屉同源）。
     // 自定义分类（如三联收据）显示自己配置的中文字段；未配置字段的分类回退普通发票字段。
     const curCat = cats.find((c: any) => c.name === filterInvoiceType.value && c.enabled !== false)
-    const baseCat = curCat || cats.find((c: any) => c.name === '普通发票') || cats[0]
+    // 第 97 轮：普通发票分类已退役，底稿回退到「当前分类之外第一个启用分类」
+    const baseCat = curCat || cats.find((c: any) => c.enabled !== false) || cats[0]
     if (baseCat?.subs?.length) {
       customColumns.value = baseCat.subs
         .filter((s: any) => s.enabled !== false)
@@ -1375,20 +1396,23 @@ const reloadColumns = async (force = false) => {
   }
 }
 
-// 类型筛选锁定：始终保证有一项分类被选中（禁清空）。
-// 优先保留当前合法选中项（含路由 query 回填），否则按分类顺序选中第一个启用分类。
-// 搜索（关键词）不再清空类型筛选：keyword、税率、日期与类型为 AND 复合查询。
+// 分类锁定：始终保证当前卡片下有一项分类被选中（禁清空）。
+//
+// 卡片与分类是两级结构：能耗/其它卡片有 4 个子标签，通行费卡片只有自身。
+// 选中项失效（分类被停用 / URL 带来旧分类名）时回落到当前卡片的第一个分类，
+// 并同步 activeCard —— 旧链接带 `?type=通行费发票` 也能正确高亮对应卡片。
 const ensureInvoiceType = () => {
-  const valid = new Set(invoiceTypeOptions.value.map((o) => o.value))
-  // 「其它票据」为排除式筛选态（不在分类下拉 options 中，点击其它票据卡进入），分类重载时须放行
-  if (filterInvoiceType.value && (valid.has(filterInvoiceType.value) || filterInvoiceType.value === '其它票据')) return
-  // 空值 = 「全部」态（点击已收录发票卡进入）：与搜索态一样是显式卡片动作，
-  // 放行以避免被弹回第一个分类；工具栏下拉本身禁清空，用户无法手动进入此态
-  if (filterInvoiceType.value === '') return
-  const cats = invoiceCats.value.filter((c: any) => c.enabled !== false).map((c: any) => c.name)
-  filterInvoiceType.value = (cats.length ? cats[0] : invoiceTypeOptions.value[0]?.value) || ''
+  if (activeCard.value === HISTORY_CARD_KEY) return
+  const tabs = subTabsOf(activeCard.value)
+  const valid = tabs.length ? tabs : [activeCard.value]
+  if (valid.includes(filterInvoiceType.value)) {
+    activeSubTab.value = filterInvoiceType.value
+    return
+  }
+  const next = valid[0]
+  filterInvoiceType.value = next
+  activeSubTab.value = next
 }
-
 
 // ---- 多选 ----
 const selectableRows = computed(() => filteredRows.value.filter(r => r.kind !== 'pending'))
@@ -1479,9 +1503,26 @@ const uploadTypeOptions = computed(() => {
   if (!cats.length) return [{ label: '发票', value: 'invoice__发票' }]
   return cats.map((c: any) => ({ label: c.name, value: `invoice__${c.name}` }))
 })
+// 上传落库分类 = 当前子标签（无子标签卡片 = 卡片名）。弹窗锁定这个值，
+// 用户只需拖文件，不再选分类 —— 分类错了就切标签再传。
+const uploadTypeValue = computed(() => `invoice__${filterInvoiceType.value || activeCard.value}`)
+// 弹窗顶部的轻量归属提示：上传至 能耗发票 / 电费发票
+const uploadTargetLabel = computed(() => (subTabOptions.value.length
+  ? `${activeCard.value} / ${activeSubTab.value}`
+  : activeCard.value))
 const onUploadDone = async (typeName?: string) => {
-  // 上传完成联动：携带本次上传的票据类型 → 列表切换为该细分分类（watch 触发 applyFilter）
-  if (typeName && typeName !== filterInvoiceType.value) filterInvoiceType.value = typeName
+  // 上传完成联动：本次落库的分类就是当前子标签（弹窗已锁定分类），
+  // 但仍按传入值反推卡片，兼容"在 A 卡片上传、结果落在 B 分类"的历史语义。
+  if (typeName) {
+    const card = cardKeyOfCategory(typeName)
+    if (card !== activeCard.value) {
+      activeCard.value = card
+      activeSubTab.value = subTabOptions.value.includes(typeName) ? typeName : defaultCategoryOf(card)
+    } else if (subTabOptions.value.includes(typeName)) {
+      activeSubTab.value = typeName
+    }
+    if (typeName !== filterInvoiceType.value) filterInvoiceType.value = typeName
+  }
   await loadFiles(true)
   loadInvoiceOverview()
 }
@@ -2313,9 +2354,17 @@ const onCategoriesChanged = () => {
 // ---- 生命周期 ----
 onMounted(() => {
   installListFootHoistAll()
-  // 路由 query 回填：type / failed 直达状态
-  if (typeof route.query.type === 'string' && route.query.type) filterInvoiceType.value = route.query.type
-  if (route.query.failed === '1') uploadHistoryVisible.value = true
+  // 路由 query 回填：type / failed 直达状态。
+  // type 可能是子分类（电费发票）也可能是卡片名（通行费发票），统一反查卡片。
+  if (typeof route.query.type === 'string' && route.query.type) {
+    const cat = route.query.type
+    activeCard.value = cardKeyOfCategory(cat)
+    activeSubTab.value = subTabsOf(activeCard.value).includes(cat) ? cat : defaultCategoryOf(activeCard.value)
+    filterInvoiceType.value = cat
+  }
+  // 第 97 轮：默认「当月开票日期」（清空后看全部历史）
+  dateRange.value = defaultMonthRange()
+  if (route.query.failed === '1') activeCard.value = HISTORY_CARD_KEY
   loadKb()
   reloadColumns()
   measureTableHeaderFix()
@@ -2373,6 +2422,16 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 .loading-area { gap: 0; }
 
 .invoice-main { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+
+/* 子标签栏：与人事管理 .hr-subview-bar 同款（TDesign radio-button outline 方块） */
+.invoice-subview-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 2px 0;
+  flex: 0 0 auto;
+  margin-bottom: 14px;
+}
 
 /* ---- 概览紧凑卡（由中台组件 DashboardKpiGroup 渲染，样式内置组件） ---- */
 .overview-group {

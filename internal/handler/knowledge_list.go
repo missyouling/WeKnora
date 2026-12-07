@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -79,6 +80,20 @@ func (h *BusinessExtractHandler) ListInvoiceRecords(c *gin.Context) {
 			}
 		}
 	}
+	// 第 97 轮：全发票卡片默认「当月开票日期」。
+	//
+	// 语义：
+	//   · 前后端都不传日期 = 未指定 → 后端默认取当前自然月首末日（YYYY-MM-01 ~ 月末）；
+	//   · 前端「清空日期框」显式带 date_range_all=1 → 不注入默认区间，看全部历史；
+	//   · 任一端传了日期 → 以传入为准。
+	//
+	// 放在后端而不是只放前端：任何调用方（含脚本、旧版本前端）漏传日期时，
+	// 也不会退化成「全库全量拉取」，直接消除慢查询的主因。
+	dateFrom := strings.TrimSpace(c.Query("date_from"))
+	dateTo := strings.TrimSpace(c.Query("date_to"))
+	if dateFrom == "" && dateTo == "" && c.Query("date_range_all") != "1" {
+		dateFrom, dateTo = defaultInvoiceMonthRange(time.Now())
+	}
 	filter := types.InvoiceListFilter{
 		Keyword:           c.Query("q"),
 		InvoiceType:       c.Query("invoice_type"),
@@ -88,8 +103,8 @@ func (h *BusinessExtractHandler) ListInvoiceRecords(c *gin.Context) {
 		// 分类专属字段筛选（第 26 轮 O-3）：`车牌号:渝A75R1C;车辆类型:客车`
 		FieldFilters: service.ParseInvoiceFieldFilters(c.Query("field_filters")),
 		Status:       c.Query("status"),
-		DateFrom:     c.Query("date_from"),
-		DateTo:       c.Query("date_to"),
+		DateFrom:     dateFrom,
+		DateTo:       dateTo,
 		SortBy:       sortBy,
 		SortOrder:    sortOrder,
 		Page:         page,
@@ -638,4 +653,14 @@ func (h *BusinessExtractHandler) AwardPunishOverviewStats(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": stats})
+}
+
+// defaultInvoiceMonthRange 返回 now 所在自然月的首末日（YYYY-MM-DD）。
+//
+// 纯函数，便于单测（月初/月末/闰年 2 月/12 月跨年）。用 AddDate(0,1,-1) 而不是
+// 硬编码 28/30/31：跨月天数交给 time 包，闰年 2 月自动 29 天。
+func defaultInvoiceMonthRange(now time.Time) (string, string) {
+	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	last := first.AddDate(0, 1, -1)
+	return first.Format("2006-01-02"), last.Format("2006-01-02")
 }

@@ -23,8 +23,9 @@ import type { FilterFieldSpec } from './businessFilter'
  *   - 车辆类型：客车/货车分账
  */
 export const FILTERABLE_FIELD_LABELS: Record<string, string> = {
-  plate_no: '车牌号',
-  车牌号: '车牌号',
+  // 第 97 轮：删除「车牌号」筛选下拉。
+  // 车牌号是高基数字段，下拉只能列出当前页出现过的值（永远选不到想选的车），
+  // 且左侧全字段搜索框已经能按车牌命中 —— 留着只是让工具栏多一个几乎用不上的控件。
   vehicle_type: '车辆类型',
   车辆类型: '车辆类型',
 }

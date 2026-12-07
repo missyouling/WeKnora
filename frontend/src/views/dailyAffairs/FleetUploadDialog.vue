@@ -3,10 +3,16 @@
     class="fleet-upload-dialog" @close="onClose" @update:visible="(v: boolean) => (v || onClose())">
     <div class="fu-body">
       <!-- 证照类型选择：必填靠 Label 前的红色星号表达，不再挂一整句解释文案 -->
-      <div class="fu-type-row">
+      <div v-if="!lockType" class="fu-type-row">
         <span class="fu-type-label"><em class="fu-required">*</em>{{ typeFieldLabel }}</span>
         <t-select v-model="selectedType" :options="typeOptions" :placeholder="typeFieldLabel"
           class="fu-type-select" style="width: 220px" />
+      </div>
+      <!-- 第 97 轮：发票改为「按当前所在分类自动归属」，弹窗内不再给分类下拉。
+           只留一行轻量归属提示，让用户上传前能确认自己传到了哪个标签页。 -->
+      <div v-else class="fu-target-row" data-demo-upload-target>
+        <span class="fu-target-label">上传至</span>
+        <span class="fu-target-value">{{ lockedTypeName || certTypeName || '--' }}</span>
       </div>
 
       <!-- 拖拽/点击选择区 -->
@@ -78,6 +84,16 @@ const props = defineProps<{
   scope: string
   typeOptions?: any[]
   defaultType?: string
+  /**
+   * 第 97 轮：锁定分类（发票专用）。
+   *
+   * true 时隐藏分类下拉、顶部只显示「上传至：X」，selectedType 直接取 defaultType。
+   * 分类由用户当前所在的卡片/子标签决定 —— 分类选错了只需切标签再传，
+   * 比在一个 9 项下拉里逐个找要快，也不会出现「在电费标签传进了水费」。
+   */
+  lockType?: boolean
+  /** 锁定模式下的归属展示文案（如「能耗发票 / 电费发票」）。 */
+  lockedTypeName?: string
   /** 自定义弹窗标题；未传时按 scope 自动推断（invoice→上传发票，其它→上传证照） */
   title?: string
   /**
@@ -204,7 +220,7 @@ function onDrop(e: DragEvent) {
 function addFiles(files: File[]) {
   if (!props.kbId) { MessagePlugin.warning('知识库尚未就绪'); return }
   // 必选类型：发票 scope 必须先选发票类型（防误分类），车队必须先选证照类型
-  if (!selectedType.value) {
+  if (!selectedType.value && !props.lockType) {
     MessagePlugin.warning(`请先选择${typeFieldLabel.value}`)
     return
   }
@@ -559,7 +575,7 @@ function resolveDefaultType(): string {
 
 // 打开时：车队按当前筛选证照类型默认选中（防漏选）；发票 scope 类型必须手动选择（防误分类），不自动注入
 watch(() => props.visible, (v) => {
-  if (v && !selectedType.value && props.defaultType && !isInvoice.value) {
+  if (v && !selectedType.value && props.defaultType && (!isInvoice.value || props.lockType)) {
     selectedType.value = resolveDefaultType()
   }
   // 剪贴板粘贴：弹窗打开时挂载全局 paste 监听（支持粘贴图片/文件直接入队）
@@ -568,6 +584,11 @@ watch(() => props.visible, (v) => {
   } else {
     document.removeEventListener('paste', onGlobalPaste)
   }
+})
+
+// 锁定模式下用户在页面切换子标签 → 归属跟着换（弹窗可能还开着）
+watch(() => props.defaultType, (v) => {
+  if (props.lockType && v) selectedType.value = resolveDefaultType()
 })
 
 // 剪贴板粘贴入口：从 clipboardData 提取图片/文件（截图粘贴上传）
@@ -607,6 +628,22 @@ onBeforeUnmount(() => {
     white-space: nowrap;
   }
 
+}
+
+.fu-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.fu-target-label { color: var(--td-text-color-secondary); }
+.fu-target-value {
+  padding: 2px 10px;
+  border-radius: 4px;
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+  font-weight: 500;
 }
 
 .fu-dropzone {

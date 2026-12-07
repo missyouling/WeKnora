@@ -63,6 +63,15 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 		// 列宽修正（第 44 轮）：0 是合法配置（自适应），把被历史默认值覆盖的列宽清回 0，
 		// 否则设置面板一打开满屏 160，「改成 0 保存又跳回 160」的观感无法根除。
 		h.NormalizeFleetSubWidths(ctx)
+		// 第 97 轮：存量发票精准迁移到「能耗 4 子标签 / 其它 4 子标签」，并退役
+		// 普通发票 / 专用发票 / 其它票据 三条旧分类定义。放后台批次而不是构造函数：
+		// 它要扫发票库 custom_metadata 全表 JSON，构造期同步跑会和测试写事务抢锁。
+		if st, err := h.DaMigrateInvoiceSubTabs97(ctx); err != nil {
+			logger.Warnf(ctx, "invoice sub-tabs migrate97 failed: %v", err)
+		} else if st.Total > 0 {
+			logger.Infof(ctx, "invoice sub-tabs migrate97: total=%d migrated=%d fallback=%d retired=%d",
+				st.Total, st.EnergyMigrated+st.MiscMigrated, st.EnergyFallback, st.CategoriesFixed)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()
@@ -1020,7 +1029,7 @@ func (h *FleetHandler) GetFleetSummary(c *gin.Context) {
 // isBusinessCategoryScope 判断是否为日常事务业务 scope（分类配置全局 tenant_id=0，不按 tenant 隔离）
 func isBusinessCategoryScope(scope string) bool {
 	return scope == "contract" || scope == "invoice" || scope == "regulation" ||
-		scope == "award_punish" || scope == "energy"
+		scope == "award_punish" || scope == "energy" || scope == "invoice-history"
 }
 
 // invoice 系统字段：列表/编辑抽屉/六同步依赖的列（提取状态、标签、票据类型）。
@@ -1094,6 +1103,8 @@ var fleetCategoryScopes = map[string]bool{
 	"regulation":   true,
 	"award_punish": true,
 	"energy":       true,
+	// 第 97 轮：历史记录列表的字段配置（单一分类，非发票分类）
+	"invoice-history": true,
 }
 
 // ListFleetCategories godoc
@@ -2258,68 +2269,23 @@ func (h *FleetHandler) seedBusinessCategories() {
 		SortOrder  int
 		Subs       []types.FleetCategorySub
 	}{
-		{"invoice", "普通发票", "invoice-common", 1, []types.FleetCategorySub{
-			{Name: "invoiceNo", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "invoiceDate", Enabled: true, IsDefault: true, DataType: "date"},
-			{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "amount", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "taxRate", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "tax", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "totalAmount", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "buyerName", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "sellerName", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "issuer", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "remark", Enabled: true, IsDefault: false, DataType: "textarea"},
-			{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "tags", Enabled: true, IsDefault: true, DataType: "array"},
-			{Name: "sellerTaxNo", Enabled: true, IsDefault: false, DataType: "text"},
-			{Name: "buyerTaxNo", Enabled: true, IsDefault: false, DataType: "text"},
-			{Name: "items", Enabled: true, IsDefault: true, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
-			{Name: "fileName", Enabled: true, IsDefault: false, DataType: "text"},
-		}},
-		{"invoice", "专用发票", "invoice-vat", 2, []types.FleetCategorySub{
-			{Name: "invoiceNo", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "invoiceDate", Enabled: true, IsDefault: true, DataType: "date"},
-			{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "amount", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "taxRate", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "tax", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "totalAmount", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "buyerName", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "sellerName", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "issuer", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "remark", Enabled: true, IsDefault: false, DataType: "textarea"},
-			{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "tags", Enabled: true, IsDefault: true, DataType: "array"},
-			{Name: "sellerTaxNo", Enabled: true, IsDefault: false, DataType: "text"},
-			{Name: "buyerTaxNo", Enabled: true, IsDefault: false, DataType: "text"},
-			{Name: "items", Enabled: true, IsDefault: true, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
-			{Name: "fileName", Enabled: true, IsDefault: false, DataType: "text"},
-		}},
-		// 其它票据：系统内置兜底分类（任务 2）。废除 OCR 自动降级后，上传分类完全由用户
-		// 手动选择驱动，无法匹配已启用分类的杂散票据归入此分类。SortOrder=99 保证在
-		// 上传下拉/分类配置列表始终沉底；IsDefault=true 标记内置（防止被彻底物理删除）。
-		// 字段复用普通发票字段集（发票号码/日期/类型/金额/税率/税额/价税合计/购买方含税号/
-		// 销售方含税号/开票人/备注/状态/标签/明细/文件名），确保规则回退与字段配置一致。
-		{"invoice", "其它票据", "invoice-misc", 99, []types.FleetCategorySub{
-			{Name: "invoiceNo", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "invoiceDate", Enabled: true, IsDefault: true, DataType: "date"},
-			{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "amount", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "taxRate", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "tax", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "totalAmount", Enabled: true, IsDefault: true, DataType: "number"},
-			{Name: "buyerName", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "buyerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "sellerName", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "sellerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "issuer", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "remark", Enabled: true, IsDefault: false, DataType: "textarea"},
-			{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text"},
-			{Name: "tags", Enabled: true, IsDefault: true, DataType: "array"},
-			{Name: "items", Enabled: true, IsDefault: false, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
-			{Name: "fileName", Enabled: true, IsDefault: false, DataType: "text"},
-		}},
+		// 第 97 轮：发票卡片改为「4 张固定卡 + 子标签」，普通发票 / 专用发票 / 其它票据
+		// 三条旧内置分类退役（记录在 DaMigrateInvoiceSubTabs97 里先归并到子分类，
+		// 再软删定义）。下面 9 条是子标签的真实分类定义，顺序即页面上的标签顺序。
+		{"invoice", InvoiceSubElectricity, "invoice-energy-electric", 10, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubWater, "invoice-energy-water", 11, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubGas, "invoice-energy-gas", 12, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubOil, "invoice-energy-oil", 13, invoiceStandardSubs(false)},
+		// 通行费发票：无子标签，卡片直连自身。含车牌号/车辆类型等分类专属字段。
+		{"invoice", InvoiceCatToll, "invoice-toll", 20, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubOffice, "invoice-misc-office", 30, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubExpress, "invoice-misc-express", 31, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubReceipt, "invoice-misc-receipt", 32, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubOtherInvoice, "invoice-misc-other", 33, invoiceStandardSubs(true)},
+		// 历史记录：不是发票分类，而是「已上传文件」台账的字段配置（scope=invoice-history，
+		// 单一分类）。前端「历史记录 -> 设置」直接复用 StandardSettingDrawer，六同步与
+		// 实时列宽预览零成本继承。
+		{"invoice-history", "历史记录", "invoice-history-fields", 1, invoiceHistorySubs()},
 		// 制度内置分类（人事/财务/生产/行政/安全/其它制度）统一走 reconcileRegulationCategories
 		// 名称协调，不再在本 seed 块中创建笼统「制度」分类（其早期 subs 用了 title/docNumber/
 		// category/publishDate/issuer 英文键，与 RegulationRow 字段不匹配）。
@@ -2484,37 +2450,6 @@ func (h *FleetHandler) seedBusinessCategories() {
 	} else if align.RecordsCreated+align.SubCategoryFix+align.StaleFileFixed > 0 {
 		logger.Infof(ctx, "fleet archive alignment: records+%d subfix=%d stale=%d",
 			align.RecordsCreated, align.SubCategoryFix, align.StaleFileFixed)
-	}
-
-	var invSeeds []types.FleetCategory
-	if err := h.db.WithContext(ctx).Where("tenant_id = 0 AND scope = ? AND builtin_key IN ? AND deleted_at IS NULL",
-		types.FleetCategoryScopeInvoice, []string{"invoice-common", "invoice-vat"}).Find(&invSeeds).Error; err == nil {
-		for i := range invSeeds {
-			subs := invSeeds[i].Subs
-			hasItems := false
-			for _, s := range subs {
-				if s.Name == "items" {
-					hasItems = true
-					break
-				}
-			}
-			if hasItems {
-				continue
-			}
-			subs = append(subs, types.FleetCategorySub{Name: "items", Enabled: true, IsDefault: true, DataType: "items"})
-			raw, merr := json.Marshal(subs)
-			if merr != nil {
-				logger.Warnf(ctx, "backfill invoice items field marshal failed: %v", merr)
-				continue
-			}
-			// 显式 ::jsonb 转换：GORM 对 jsonb 列直接 Update slice 会以 record 数组传参导致 SQLSTATE 42804
-			if err := h.db.WithContext(ctx).Model(&types.FleetCategory{}).Where("id = ?", invSeeds[i].ID).
-				Update("subs", gorm.Expr("?::jsonb", string(raw))).Error; err != nil {
-				logger.Warnf(ctx, "backfill invoice items field failed: %v", err)
-			} else {
-				logger.Infof(ctx, "backfilled invoice category %q items field", invSeeds[i].Name)
-			}
-		}
 	}
 }
 
