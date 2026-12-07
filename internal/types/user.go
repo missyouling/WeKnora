@@ -57,6 +57,20 @@ type UserPreferences struct {
 	// gallery renders the same activation state on every device. Nil = the
 	// user never touched the gallery controls (mode defaults to "all").
 	Gallery *GalleryUserPrefs `json:"gallery,omitempty"`
+
+	// UiPrefs 是日常事务（二开）各列表/抽屉的 UI 偏好键值对（第 100 轮）。
+	//
+	// 为什么需要：抽屉宽度与「字段筛选」勾选原先只写 localStorage ——
+	// 换浏览器、清缓存、或在另一台设备登录就全部回退默认值，而用户口径是
+	// 「配置改了就得一直在」。localStorage 保留为**首屏即时值**（避免抽屉
+	// 打开时闪一下宽度），数据库作为**权威值**：页面加载后异步拉一次，
+	// 有值即覆盖本地。
+	//
+	// 键名约定：`<组件>:<语义>`，例如
+	//   `setting-drawer:width:能耗发票设置` = "980"
+	//   `invoice-list:columns:电费发票`     = "invoiceNo,amount,totalAmount"
+	// 值一律字符串（宽度是数字、列集合是逗号分隔），便于任意组件复用而不改后端。
+	UiPrefs map[string]string `json:"ui_prefs,omitempty"`
 }
 
 // GalleryUserPrefs is the user-tier slice of the gallery configuration. The

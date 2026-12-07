@@ -725,6 +725,39 @@ func (s *userService) UpdateUserPreferences(
 		}
 		merged.Gallery = g
 	}
+	if patch.UiPrefs != nil {
+		// 第 100 轮：UI 偏好按 key **增量合并**（不是整体替换）。
+		//
+		// 为什么合并而不是替换：抽屉宽度与列筛选来自不同组件、不同时机，
+		// 各自只知道自己那几个 key。整体替换会让「改列宽」把「列勾选」抹掉。
+		// 值为空串表示「删掉该 key」（用户点了恢复默认），避免无限累积。
+		//
+		// 上限保护：单值 512 字符、总量 200 个 key —— 列集合最长也就几十个字段名，
+		// 这个阈值足够宽松，同时防止客户端把整份 JSON 塞进来撑爆列。
+		if merged.UiPrefs == nil {
+			merged.UiPrefs = make(map[string]string, len(patch.UiPrefs))
+		}
+		for k, v := range patch.UiPrefs {
+			key := strings.TrimSpace(k)
+			if key == "" || len(key) > 128 {
+				continue
+			}
+			if v == "" {
+				delete(merged.UiPrefs, key)
+				continue
+			}
+			if len(v) > 512 {
+				continue
+			}
+			if _, exists := merged.UiPrefs[key]; !exists && len(merged.UiPrefs) >= 200 {
+				continue
+			}
+			merged.UiPrefs[key] = v
+		}
+		if len(merged.UiPrefs) == 0 {
+			merged.UiPrefs = nil
+		}
+	}
 
 	user.Preferences = merged
 	user.UpdatedAt = time.Now()

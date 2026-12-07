@@ -4,6 +4,7 @@
     :title="title"
     :width="drawerWidth"
     :storage-key="storageKey"
+    :pref-key="prefKey"
     destroy-on-close
     handle-variant="da"
     cancel-text="取消"
@@ -119,6 +120,11 @@ const props = withDefaults(defineProps<{
   kbName?: string
   title?: string
   storageKey?: string
+  /**
+   * 第 100 轮：抽屉宽度的后端偏好键（`ui_prefs` 里的 key）。
+   * 传空串 = 只写 localStorage（上游页面行为不变）。
+   */
+  prefKey?: string
   /** 「字段定义」Tab 的标题（人事模块叫「字段设置」，默认仍是「字段定义」）。 */
   fieldsTabLabel?: string
   /** 业务专属设置 Tab 的标题（空 = 不渲染该 Tab，如能耗的「光伏设置 / 表计设置 / 清单设置」）。 */
@@ -187,6 +193,7 @@ const props = withDefaults(defineProps<{
   title: '发票设置',
   fieldsTabLabel: '字段定义',
   storageKey: 'weknora-invoice-settings-drawer-width',
+  prefKey: '',
   extraTabLabel: '',
   extraTabValue: 'extra',
   showRules: true,

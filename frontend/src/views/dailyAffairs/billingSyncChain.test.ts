@@ -118,6 +118,8 @@ test('后端 subs 更新不得重建/裁剪 source（结构体字段齐全即可
   const fn = go.slice(go.indexOf('func (h *FleetHandler) UpdateFleetCategory'), go.indexOf('func (h *FleetHandler) SortFleetCategories'))
   // 落库 = 原样 json.Marshal(req.Subs)，只做「系统列剥离 + 明细子列去重」
   assert.match(fn, /dataJSON, _ := json\.Marshal\(req\.Subs\)/)
-  assert.match(fn, /stripListSystemSubs\(req\.Subs\)/)
+  // 第 100 轮：剥离改为 scope 感知（invoice-history 的文件名是台账真实列，
+  // 不能剥离；invoice 的 fileName 仍必须剥离）。断言收口到同一函数族。
+  assert.match(fn, /stripListSystemSubs(ForScope)?\(/)
   assert.ok(!/FleetCategorySubSource\{/.test(fn), '不得在保存路径里重建 source（会丢 group/label）')
 })

@@ -379,25 +379,28 @@ func (h *FleetHandler) DaMigrateInvoiceSubTabs97(ctx context.Context) (InvoiceSu
 // 第 97 轮起被 8 个子分类 + 通行费共用（此前「普通发票 / 专用发票 / 其它票据」
 // 各抄一份完全相同的清单，三处漂移风险高）。其它发票在标准集基础上把 items
 // 打开为默认列 —— 票据里杂项最多，项目明细是核对的主要依据。
+// 第 100 轮：每条都带中文 Label。历史上这里从不写 Label，导致设置抽屉、
+// 列表表头、导出/打印表头一律回落到英文契约键（invoiceNo / totalAmount）。
+// 新建分类直接带中文，存量库由 DaMigrateInvoiceFieldLabels100 幂等补齐。
 func invoiceStandardSubs(itemsDefault bool) []types.FleetCategorySub {
 	return []types.FleetCategorySub{
-		{Name: "invoiceNo", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "invoiceDate", Enabled: true, IsDefault: true, DataType: "date"},
-		{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "amount", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "taxRate", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "tax", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "totalAmount", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "buyerName", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "buyerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "sellerName", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "sellerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "issuer", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "remark", Enabled: true, IsDefault: false, DataType: "textarea"},
-		{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "tags", Enabled: true, IsDefault: true, DataType: "array"},
-		{Name: "items", Enabled: true, IsDefault: itemsDefault, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
-		{Name: "fileName", Enabled: true, IsDefault: false, DataType: "text"},
+		{Name: "invoiceNo", Label: "发票号码", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
+		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "tax", Label: "税额", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "totalAmount", Label: "价税合计", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "buyerName", Label: "购买方", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "buyerTaxNo", Label: "购买方税号", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "sellerName", Label: "销售方", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "sellerTaxNo", Label: "销售方税号", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "issuer", Label: "开票人", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "remark", Label: "备注", Enabled: true, IsDefault: false, DataType: "textarea"},
+		{Name: "extractStatus", Label: "提取状态", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "tags", Label: "标签", Enabled: true, IsDefault: true, DataType: "array"},
+		{Name: "items", Label: "项目明细", Enabled: true, IsDefault: itemsDefault, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
+		{Name: "fileName", Label: "文件名", Enabled: true, IsDefault: false, DataType: "text"},
 	}
 }
 

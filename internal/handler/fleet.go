@@ -77,6 +77,16 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 		if err := h.DaMigrateInvoiceCards98(ctx); err != nil {
 			logger.Warnf(ctx, "invoice cards migrate98 failed: %v", err)
 		}
+		// 第 100 轮：清理同名「历史记录」分类重复行。
+		// 必须在字段配置读取之前：前端按 sort_order 取第一条，双行并存时
+		// 「设置里改字段名/列宽 → 列表没反应」的根因就在这里。
+		if err := h.DaDedupInvoiceHistory100(ctx); err != nil {
+			logger.Warnf(ctx, "invoice-history dedup100 failed: %v", err)
+		}
+		// 第 100 轮：发票字段中文名幂等回填（只补空值，绝不覆盖用户改名）。
+		if err := h.DaMigrateInvoiceFieldLabels100(ctx); err != nil {
+			logger.Warnf(ctx, "invoice field labels migrate100 failed: %v", err)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()
@@ -1040,9 +1050,9 @@ func isBusinessCategoryScope(scope string) bool {
 // invoice 系统字段：列表/编辑抽屉/六同步依赖的列（提取状态、标签、票据类型）。
 // 新建/复制发票分类时自动补齐，避免自定义分类缺失这三列导致渲染不齐。
 var invoiceSystemFields = []types.FleetCategorySub{
-	{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text", Builtin: true},
-	{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text", Builtin: true},
-	{Name: "tags", Enabled: true, IsDefault: true, DataType: "array", Builtin: true},
+	{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text", Builtin: true},
+	{Name: "extractStatus", Label: "提取状态", Enabled: true, IsDefault: true, DataType: "text", Builtin: true},
+	{Name: "tags", Label: "标签", Enabled: true, IsDefault: true, DataType: "array", Builtin: true},
 }
 
 // ensureInvoiceSystemFields 保证发票分类 subs 始终包含系统字段（按 name 去重，保留用户已有定义）
@@ -1072,24 +1082,25 @@ func ensureInvoiceSystemFields(subs []types.FleetCategorySub) []types.FleetCateg
 // 筛选器与六同步的硬依赖，删掉会让整条链路静默失效。其余标准字段（发票号码/金额…）
 // 与扩展字段、明细子项一律由用户自由增删——用户口径：内置字段仅限这 3 个。
 func invoiceDefaultStandardSubs() []types.FleetCategorySub {
+	// 第 100 轮：每条都带中文 Label（与 invoiceStandardSubs 同源同文案）。
 	subs := []types.FleetCategorySub{
-		{Name: "invoiceNo", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "invoiceDate", Enabled: true, IsDefault: true, DataType: "date"},
-		{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "amount", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "taxRate", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "tax", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "totalAmount", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "buyerName", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "sellerName", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "issuer", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "remark", Enabled: true, IsDefault: false, DataType: "textarea"},
-		{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "tags", Enabled: true, IsDefault: true, DataType: "array"},
-		{Name: "sellerTaxNo", Enabled: true, IsDefault: false, DataType: "text"},
-		{Name: "buyerTaxNo", Enabled: true, IsDefault: false, DataType: "text"},
-		{Name: "items", Enabled: true, IsDefault: true, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
-		{Name: "fileName", Enabled: true, IsDefault: false, DataType: "text"},
+		{Name: "invoiceNo", Label: "发票号码", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
+		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "tax", Label: "税额", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "totalAmount", Label: "价税合计", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "buyerName", Label: "购买方", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "sellerName", Label: "销售方", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "issuer", Label: "开票人", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "remark", Label: "备注", Enabled: true, IsDefault: false, DataType: "textarea"},
+		{Name: "extractStatus", Label: "提取状态", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "tags", Label: "标签", Enabled: true, IsDefault: true, DataType: "array"},
+		{Name: "sellerTaxNo", Label: "销售方税号", Enabled: true, IsDefault: false, DataType: "text"},
+		{Name: "buyerTaxNo", Label: "购买方税号", Enabled: true, IsDefault: false, DataType: "text"},
+		{Name: "items", Label: "项目明细", Enabled: true, IsDefault: true, DataType: "items", SubFields: invoiceItemSubFieldsStandard()},
+		{Name: "fileName", Label: "文件名", Enabled: true, IsDefault: false, DataType: "text"},
 	}
 	markBuiltinFields(subs, invoiceSystemFields)
 	return subs
@@ -1350,7 +1361,8 @@ func (h *FleetHandler) UpdateFleetCategory(c *gin.Context) {
 	if req.Subs != nil {
 		// 列表系统列（fileName）不进 subs：它是文件属性，由列表侧显式渲染。
 		// 前端旧版本/旧缓存可能仍把它提交上来，这里统一剥离，保证 subs 只含提取字段。
-		req.Subs = stripListSystemSubs(req.Subs)
+		// 例外：invoice-history 的文件名是台账真实列，必须保留（见 listSystemKeyExemptScopes）。
+		req.Subs = stripListSystemSubsForScope(existing.Scope, req.Subs)
 		// 明细子列去重：用户/AI 可能保存出同义子项（tax 与 tax_amount 都是「税额」），
 		// 落库前统一收敛，避免明细浮层出现两列同名。
 		if normalized, _ := normalizeInvoiceCategorySubs(existing.Scope, req.Subs); normalized != nil {
@@ -2106,10 +2118,30 @@ func isBusinessListSystemKey(name string) bool {
 	return businessListSystemKeys[strings.TrimSpace(name)]
 }
 
+// listSystemKeyExemptScopes 不剥离「列表系统列」的 scope。
+//
+// invoice-history 是**文件台账**（一行 = 一份上传文件），fileName 是它的
+// 真实业务列而不是「由文件属性附带渲染的系统列」—— 台账里没有文件名这一列，
+// 用户根本不知道这行对应哪个文件。
+//
+// 第 100 轮真机事故：该 scope 也被无条件剥离，导致用户在「历史记录设置」里
+// 把「文件」列宽改成 280 并保存后，fileName 从 subs 里消失，列表只剩
+// 归属分类/解析状态/提取状态/上传时间 4 列（真机实测 thCount=5 含勾选列）。
+var listSystemKeyExemptScopes = map[string]bool{"invoice-history": true}
+
 // stripListSystemSubs 从 subs 中剥离列表系统列（幂等：没有则原样返回）。
 // 用于 mergeXxxSeedSubs 的收口，让存量库里 seed 出来的 fileName 在下次启动时被清掉。
 func stripListSystemSubs(subs []types.FleetCategorySub) []types.FleetCategorySub {
+	return stripListSystemSubsForScope("", subs)
+}
+
+// stripListSystemSubsForScope 按 scope 决定是否剥离列表系统列。
+// invoice-history 豁免（见 listSystemKeyExemptScopes）。
+func stripListSystemSubsForScope(scope string, subs []types.FleetCategorySub) []types.FleetCategorySub {
 	if len(subs) == 0 {
+		return subs
+	}
+	if listSystemKeyExemptScopes[strings.TrimSpace(scope)] {
 		return subs
 	}
 	out := make([]types.FleetCategorySub, 0, len(subs))
@@ -2500,23 +2532,23 @@ func (h *FleetHandler) seedBusinessCategories() {
 // 与 fleetSeed 中「其它票据」的定义保持同一份字段清单。
 func (h *FleetHandler) seedInvoiceMiscSubsBackfill(ctx context.Context) {
 	expected := []types.FleetCategorySub{
-		{Name: "invoiceNo", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "invoiceDate", Enabled: true, IsDefault: true, DataType: "date"},
-		{Name: "invoiceType", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "amount", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "taxRate", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "tax", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "totalAmount", Enabled: true, IsDefault: true, DataType: "number"},
-		{Name: "buyerName", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "buyerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "sellerName", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "sellerTaxNo", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "issuer", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "remark", Enabled: true, IsDefault: false, DataType: "textarea"},
-		{Name: "extractStatus", Enabled: true, IsDefault: true, DataType: "text"},
-		{Name: "tags", Enabled: true, IsDefault: true, DataType: "array"},
-		{Name: "items", Enabled: true, IsDefault: false, DataType: "items"},
-		{Name: "fileName", Enabled: true, IsDefault: false, DataType: "text"},
+		{Name: "invoiceNo", Label: "发票号码", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
+		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "tax", Label: "税额", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "totalAmount", Label: "价税合计", Enabled: true, IsDefault: true, DataType: "number"},
+		{Name: "buyerName", Label: "购买方", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "buyerTaxNo", Label: "购买方税号", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "sellerName", Label: "销售方", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "sellerTaxNo", Label: "销售方税号", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "issuer", Label: "开票人", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "remark", Label: "备注", Enabled: true, IsDefault: false, DataType: "textarea"},
+		{Name: "extractStatus", Label: "提取状态", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "tags", Label: "标签", Enabled: true, IsDefault: true, DataType: "array"},
+		{Name: "items", Label: "项目明细", Enabled: true, IsDefault: false, DataType: "items"},
+		{Name: "fileName", Label: "文件名", Enabled: true, IsDefault: false, DataType: "text"},
 	}
 	var cats []types.FleetCategory
 	if err := h.db.WithContext(ctx).

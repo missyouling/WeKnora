@@ -99,9 +99,10 @@ test('R98-5 抽屉不渲染「必填」列，表头顺序为 字段名/数据类
 })
 
 test('R98-6 同排右侧「提取规则 / 高级模式」开关，每次打开默认关闭', () => {
-  assert.match(DRAWER, /class="ics-switches"/)
+  // 第 100 轮：两开关移入独立的模式控制栏（顶部第一层），不再与胶囊同排。
+  assert.match(DRAWER, /class="ics-modebar"/, '必须有独立的模式控制栏')
   assert.match(DRAWER, /<span class="ics-switch-label">提取规则<\/span>/)
-  assert.match(DRAWER, /<span class="ics-switch-label">高级模式<\/span>/)
+  assert.match(DRAWER, /<span class="ics-switch-label ics-switch-label--gap">高级模式<\/span>/)
   // 打开时归位关闭
   assert.match(DRAWER, /extractMode\.value = false/)
   assert.match(DRAWER, /advancedMode\.value = false/)
@@ -125,8 +126,9 @@ test('R98-8 ⋮ 菜单：复制 → 删除 → 内置/取消内置（完全可�
   const menu = SFCL.slice(SFCL.indexOf('function defaultMenu'), SFCL.indexOf('function ruleOf'))
   const copy = menu.indexOf("content: '复制'")
   const del = menu.indexOf("content: '删除'")
-  const builtin = menu.indexOf("row.builtinToggle ? '取消内置' : '内置'")
-  assert.ok(copy > 0 && del > copy && builtin > del, '菜单顺序必须是 复制 → 删除 → 内置')
+  // 第 100 轮：文案由「内置」改为「设为内置」（已内置仍显示「取消内置」）
+  const builtin = menu.indexOf("row.builtinToggle ? '取消内置' : '设为内置'")
+  assert.ok(copy > 0 && del > copy && builtin > del, '菜单顺序必须是 复制 → 删除 → 设为内置')
   assert.match(menu, /value: row\.builtinToggle \? 'unset-builtin' : 'set-builtin'/)
   assert.match(menu, /prefixIcon: \(\) => h\(LockOnIcon/)
 })

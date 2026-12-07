@@ -108,6 +108,10 @@ export interface UserPreferences {
     mode?: 'all' | 'custom'
     status?: Record<string, string>
   }
+  // 第 100 轮：日常事务（二开）各列表 / 抽屉的 UI 偏好，按 key 增量合并。
+  // 键名约定 `<组件>:<语义>`，值为字符串；传空串表示删除该 key。
+  // localStorage 只作首屏即时值，数据库是权威值（换设备 / 清缓存后不丢）。
+  ui_prefs?: Record<string, string>
 }
 
 // 用户信息接口

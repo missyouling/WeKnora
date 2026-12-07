@@ -339,6 +339,12 @@ export function fromSubsPayload(raw: unknown): EditableField[] {
       width: Number.isFinite(width) && width > 0 ? Math.min(Math.round(width), MAX_WIDTH) : 0,
     }
     // label 与 name 分离：name 是契约身份（改名会让历史数据错位），label 只是表头文案。
+    //
+    // 第 100 轮：**这里不做中文兜底**。本函数是 subs ⇄ 编辑态的唯一双向映射，
+    // 「空 label 不下发」是它的 P0 往返契约（toSubsPayload(fromSubsPayload(x)) === x）；
+    // 一旦在此注入中文，往返就会凭空多出 label，用户保存一次就把字典值写进库。
+    // 中文显示由**展示层**负责：后端 DaMigrateInvoiceFieldLabels100 落库权威中文 +
+    // 抽屉/表头的 invoiceFieldLabel() 兜底历史脏数据。
     if (label && label !== name) field.label = label
     if (r.builtin === true) field.builtin = true
     // 业务分组：只在有值时才写（空值不下发，保持旧数据结构形态）

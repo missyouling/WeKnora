@@ -20,12 +20,24 @@
 -->
 <template>
   <StandardSettingDrawer v-model:visible="drawerVisible" :title="`${cardLabel}设置`"
-    :storage-key="storageKey" :show-extract-rule="true" :content-ref="contentRef" @saved="noop">
+    :storage-key="storageKey" :pref-key="storageKey"
+    :show-extract-rule="true" :content-ref="contentRef" @saved="noop">
     <template #content>
       <div class="ics" data-invoice-card-settings :data-ics-card="cardLabel">
-        <!-- 工具栏：左侧胶囊分组（含末尾 + 新增），右侧两个开关 -->
-        <div class="ics-toolbar">
-          <div class="ics-groups demo-groups" data-ics-groups>
+        <!-- 第 100 轮：抽屉顶部改「上下两层」——
+             第一层模式控制栏（右侧两开关，永不换行、永不被胶囊挤压）；
+             第二层全宽胶囊分组栏（flex-wrap 换行，10+ 胶囊也完整可见）。
+             旧实现把两者塞进同一行 nowrap + overflow-x:hidden 滚动条，
+             真机 6 个胶囊就开始被裁切，10 个必然横向溢出。 -->
+        <div class="ics-modebar" data-ics-modebar>
+          <span class="ics-switch-label">提取规则</span>
+          <t-switch v-model="extractMode" size="small" data-ics-extract-toggle />
+          <span class="ics-switch-label ics-switch-label--gap">高级模式</span>
+          <t-switch v-model="advancedMode" size="small" data-ics-advanced-toggle />
+        </div>
+
+        <div class="ics-groupbar demo-groups" data-ics-groupbar>
+          <div class="ics-groups" data-ics-groups>
             <template v-for="g in groups" :key="g.id">
               <span v-if="renamingId === g.id" class="ics-rename-wrap">
                 <t-input v-model="renameValue" size="small" class="ics-rename-input"
@@ -52,12 +64,6 @@
                 placeholder="分组名称" @enter="confirmAddGroup" @blur="confirmAddGroup" />
             </span>
           </div>
-          <div class="ics-switches">
-            <span class="ics-switch-label">提取规则</span>
-            <t-switch v-model="extractMode" size="small" data-ics-extract-toggle />
-            <span class="ics-switch-label">高级模式</span>
-            <t-switch v-model="advancedMode" size="small" data-ics-advanced-toggle />
-          </div>
         </div>
 
         <!-- 字段列表：生产组件，无「必填」列 -->
@@ -80,25 +86,46 @@
           </template>
         </StandardFieldConfigList>
 
-        <!-- 高级 Prompt 模板：与「设置 · 能耗 → 提取规则 → 高级」同构 -->
+        <!-- 第 100 轮：高级模式 = 按分类手风琴（默认全部折叠、互斥展开）。
+             每个分类各自一份高级 Prompt，用户可在同一次打开里依次展开多个分类修改，
+             底部唯一「保存」一次性统一落库。
+             旧实现只渲染当前 activeGroup 一个编辑框，切分类就丢掉未保存的改动。 -->
         <div v-else class="ics-advanced" data-ics-advanced>
           <div class="ics-advanced-title">
             高级 Prompt 模板
-            <span class="ics-advanced-scope">{{ activeGroup || '未选择分组' }}</span>
+            <span class="ics-advanced-scope">按分类配置 · 默认折叠</span>
           </div>
-          <div class="ics-slots">
-            <span v-for="slot in PROMPT_SLOTS" :key="slot" class="ics-slot" role="button" tabindex="0"
-              :data-ics-slot="slot" @click="insertSlot(slot)" @keydown.enter="insertSlot(slot)">{{ slot }}</span>
-            <span class="ics-slot-hint">点击插入变量</span>
-            <t-button variant="text" size="small" data-ics-prompt-reset @click="resetPrompt">恢复默认模板</t-button>
-          </div>
-          <div ref="promptWrapEl" class="ics-prompt-wrap">
-            <t-textarea v-model="promptModel" class="ics-prompt" :autosize="{ minRows: 8, maxRows: 20 }"
-              :placeholder="PROMPT_PLACEHOLDER" data-ics-prompt />
-          </div>
-          <div v-if="promptMissing.length" class="ics-prompt-warn" data-ics-prompt-warn>
-            <t-icon name="error-circle-filled" size="14px" />
-            模板缺少必需变量 {{ promptMissing.join(' / ') }}，保存后该部分内容不会注入提示词
+          <div class="ics-accordion" data-ics-accordion>
+            <div v-for="g in groups" :key="`acc-${g.id}`" class="ics-acc-item"
+              :class="{ 'is-open': expandedPromptCat === g.name }" :data-ics-acc-item="g.name">
+              <button type="button" class="ics-acc-head" :data-ics-acc-head="g.name"
+                :aria-expanded="expandedPromptCat === g.name"
+                @click="togglePromptCat(g.name)">
+                <t-icon :name="expandedPromptCat === g.name ? 'chevron-down' : 'chevron-right'" size="16px" />
+                <span class="ics-acc-name">{{ g.name }}</span>
+                <span class="ics-acc-count">{{ g.fieldCount }} 字段</span>
+                <span v-if="promptEdited[g.name]" class="ics-acc-dot" title="已修改未保存">已修改</span>
+              </button>
+              <div v-show="expandedPromptCat === g.name" class="ics-acc-body" :data-ics-acc-body="g.name">
+                <div class="ics-slots">
+                  <span v-for="slot in PROMPT_SLOTS" :key="slot" class="ics-slot" role="button" tabindex="0"
+                    :data-ics-slot="slot" @click="insertSlot(slot)" @keydown.enter="insertSlot(slot)">{{ slot }}</span>
+                  <span class="ics-slot-hint">点击插入变量</span>
+                  <t-button variant="text" size="small" data-ics-prompt-reset @click="resetPrompt(g.name)">恢复默认模板</t-button>
+                </div>
+                <div :ref="(el) => setPromptWrap(g.name, el)" class="ics-prompt-wrap">
+                  <t-textarea :model-value="prompts[g.name] || ''" class="ics-prompt"
+                    :autosize="{ minRows: 8, maxRows: 20 }" :placeholder="PROMPT_PLACEHOLDER"
+                    :data-ics-prompt="g.name"
+                    @update:model-value="(v: string) => onPromptInput(g.name, v)" />
+                </div>
+                <div v-if="missingOf(g.name).length" class="ics-prompt-warn" data-ics-prompt-warn>
+                  <t-icon name="error-circle-filled" size="14px" />
+                  模板缺少必需变量 {{ missingOf(g.name).join(' / ') }}，保存后该部分内容不会注入提示词
+                </div>
+              </div>
+            </div>
+            <div v-if="!groups.length" class="ics-acc-empty">当前卡片下暂无分类</div>
           </div>
         </div>
 
@@ -136,6 +163,7 @@ import {
   type EditableField,
 } from './fleetCategorySubs'
 import { buildExtractPrompt, missingPromptSlots, PROMPT_SLOTS } from './demo/demoSettings'
+import { invoiceFieldLabel } from './invoiceFieldLabels'
 import type { InvoiceCard } from './invoiceCards'
 
 const props = withDefaults(defineProps<{
@@ -210,17 +238,46 @@ const renamingId = ref('')
 const renameValue = ref('')
 const deleteGroupVisible = ref(false)
 const deleteTarget = ref<GroupDef | null>(null)
-const promptWrapEl = ref<HTMLElement | null>(null)
+/**
+ * 第 100 轮：手风琴各分类的 textarea 挂载点（按分类名索引）。
+ * insertSlot 需要拿到**当前展开分类**的 textarea 才能把变量插到光标处。
+ */
+const promptWrapEls = ref<Record<string, HTMLElement | null>>({})
+function setPromptWrap(name: string, el: any) {
+  promptWrapEls.value[name] = (el as HTMLElement) || null
+}
 
 const PROMPT_PLACEHOLDER = '你是一个单据信息提取助手。请从以下文档中提取结构化信息：{{document_text}}。\n需要提取的字段定义见 {{fields_schema}}，严格按字段名输出 JSON，未找到的字段输出 null，不臆造内容。'
 
 const activeDraft = computed<EditableField[]>(() => drafts.value[activeGroup.value] || [])
 const draftRules = computed<Record<string, string>>(() => rules.value[activeGroup.value] || {})
-const promptModel = computed<string>({
-  get: () => prompts.value[activeGroup.value] || '',
-  set: (v: string) => { prompts.value[activeGroup.value] = v },
-})
-const promptMissing = computed(() => missingPromptSlots(promptModel.value))
+/**
+ * 手风琴展开态：'' = 全部折叠（默认）。
+ *
+ * 为什么默认全折叠：能耗卡片有 4 个分类，一次全展开会把抽屉拉成 4 屏长，
+ * 用户找不到底部「保存」。折叠后每个分类只占一行标题，点谁展开谁。
+ */
+const expandedPromptCat = ref('')
+/** 各分类 Prompt 是否被改过（用于标题行「已修改」标记，提示未保存）。 */
+const promptEdited = ref<Record<string, boolean>>({})
+
+function togglePromptCat(name: string) {
+  // 互斥：展开一个即收起其它
+  expandedPromptCat.value = expandedPromptCat.value === name ? '' : name
+  if (expandedPromptCat.value === name) void loadRules(name)
+}
+
+/** 某分类当前 Prompt（手风琴用，取代原来只服务 activeGroup 的 promptModel）。 */
+function promptOf(name: string): string {
+  return prompts.value[name] || ''
+}
+function onPromptInput(name: string, v: string) {
+  prompts.value = { ...prompts.value, [name]: v }
+  promptEdited.value = { ...promptEdited.value, [name]: true }
+}
+function missingOf(name: string): string[] {
+  return missingPromptSlots(promptOf(name))
+}
 
 /** 引用候选：模块内其它分类（排除当前分类自身）。 */
 const refCategories = computed(() => {
@@ -255,7 +312,15 @@ async function loadAll() {
   const tabNames = props.card?.tabs || []
   const mine: any[] = []
   if (props.historyScope) {
-    if (allCats.value.length) mine.push(allCats.value[0])
+    // 第 100 轮：按 builtin_key 定位权威行（与 InvoiceHistoryPanel 同口径）。
+    // 库里可能并存两条同名「历史记录」（一条 seed 带 builtin_key、一条用户自建），
+    // 取 [0] 会打开非权威行 —— 用户改完保存到 A 行，列表读 B 行，表现为「不生效」。
+    const authoritative = allCats.value.find(
+      (c) => String(c?.builtin_key || '') === 'invoice-history-fields',
+    ) || allCats.value.find(
+      (c) => String(c?.name || '') === '历史记录',
+    ) || allCats.value[0]
+    if (authoritative) mine.push(authoritative)
   } else {
     for (const n of tabNames) {
       const hit = allCats.value.find((c) => String(c.group_id || '') === cardId && String(c.name || '') === n)
@@ -341,6 +406,8 @@ watch(() => props.visible, (v) => {
   if (!v) return
   extractMode.value = false
   advancedMode.value = false
+  expandedPromptCat.value = ''
+  promptEdited.value = {}
   addingGroup.value = false
   renamingId.value = ''
   deleteGroupVisible.value = false
@@ -553,7 +620,9 @@ const fieldRows = computed<StandardFieldRow[]>(() => activeDraft.value.map((f, i
   kind: 'field' as const,
   fd: f,
   name: f.name,
-  label: String(f.label || f.name),
+  // 第 100 轮：三级兜底「用户值 → 中文字典 → name」。
+  // 历史库 subs[].label 为空时，直接回落 name 会让抽屉整列露出 invoiceNo。
+  label: String(f.label || '').trim() || invoiceFieldLabel(f.name),
   dataType: String(f.dataType || 'text'),
   width: Number(f.width) || 0,
   isDefault: !!f.isDefault,
@@ -568,36 +637,56 @@ const fieldRows = computed<StandardFieldRow[]>(() => activeDraft.value.map((f, i
 // ---------------------------------------------------------------------------
 // 高级 Prompt
 // ---------------------------------------------------------------------------
+/**
+ * 把变量胶囊插到**当前展开分类**的 textarea 光标处。
+ *
+ * 手风琴里同时可能存在多个 textarea（只有一个可见，但 DOM 都在），
+ * 因此必须按分类名精确定位，不能像旧实现那样取「第一个 textarea」。
+ */
 function insertSlot(slot: string) {
-  const cur = promptModel.value || ''
-  const ta = promptWrapEl.value?.querySelector('textarea') as HTMLTextAreaElement | null
-  if (!ta) { promptModel.value = cur + slot; return }
+  const cat = expandedPromptCat.value || activeGroup.value
+  if (!cat) return
+  const cur = prompts.value[cat] || ''
+  const ta = promptWrapEls.value[cat]?.querySelector('textarea') as HTMLTextAreaElement | null
+  if (!ta) {
+    onPromptInput(cat, cur + slot)
+    return
+  }
   const start = ta.selectionStart ?? cur.length
   const end = ta.selectionEnd ?? cur.length
-  promptModel.value = cur.slice(0, start) + slot + cur.slice(end)
+  onPromptInput(cat, cur.slice(0, start) + slot + cur.slice(end))
   void nextTick(() => {
     ta.focus()
     const pos = start + slot.length
     ta.setSelectionRange(pos, pos)
   })
 }
-function resetPrompt() {
+
+/** 按分类恢复默认模板（默认模板按该分类自己的字段与规则生成）。 */
+function resetPrompt(category?: string) {
+  const cat = category || expandedPromptCat.value || activeGroup.value
+  if (!cat) return
+  const fields = drafts.value[cat] || []
+  if (!fields.some((f) => f.enabled)) {
+    MessagePlugin.warning('当前分组没有启用字段，无法生成默认模板')
+    return
+  }
   const tpl = buildExtractPrompt({
-    scopeLabel: activeGroup.value,
-    // PromptField 要求 label 非空：草稿里 label 可能缺省，这里补成字段名
-    fields: activeDraft.value.map((f) => ({
+    scopeLabel: cat,
+    fields: fields.map((f) => ({
       name: f.name,
-      label: String(f.label || f.name),
+      // PromptField 要求 label 非空：三级兜底「用户值 → 中文字典 → name」
+      label: String(f.label || '').trim() || invoiceFieldLabel(f.name),
       dataType: f.dataType,
       enabled: !!f.enabled,
     })),
-    rules: draftRules.value,
+    rules: rules.value[cat] || {},
   })
   if (!tpl) {
     MessagePlugin.warning('当前分组没有启用字段，无法生成默认模板')
     return
   }
-  promptModel.value = tpl
+  onPromptInput(cat, tpl)
   MessagePlugin.success('已恢复默认模板')
 }
 
@@ -629,7 +718,9 @@ async function saveAll(): Promise<boolean> {
             scope: scope.value,
             cert_type: g.name,
             fields: buildRuleFields(g.name, fields),
-            advanced_enabled: !!advancedFlags.value[g.name] || advancedMode.value,
+            // 第 100 轮：高级开关按**分类**独立落库（手风琴里可能只给某一类配了
+            // 高级 Prompt，不能因为用户点过全局开关就把所有分类都标成 advanced）。
+            advanced_enabled: !!advancedFlags.value[g.name] || !!promptEdited.value[g.name],
             prompt_template: prompts.value[g.name] || '',
           })
           ruleBaseline.value = { ...ruleBaseline.value, [g.name]: snapRule }
@@ -654,7 +745,9 @@ function buildRuleFields(category: string, fields: EditableField[]): ExtractFiel
     .filter((f) => f.enabled)
     .map((f) => ({
       name: f.name,
-      label: String(f.label || f.name),
+      // 第 100 轮：三级兜底「用户值 → 中文字典 → name」。
+  // 历史库 subs[].label 为空时，直接回落 name 会让抽屉整列露出 invoiceNo。
+  label: String(f.label || '').trim() || invoiceFieldLabel(f.name),
       enabled: true,
       regex: String(map[f.name] || ''),
     } as ExtractFieldConfig))
@@ -682,23 +775,32 @@ defineExpose({ saveAll, activeGroup })
   gap: 12px;
   padding: 4px 2px 12px;
 }
-.ics-toolbar {
+/* ---- 第 100 轮：顶部两层布局 ----
+   第一层 .ics-modebar：只有两个开关，右对齐、绝不换行、永不被胶囊挤压；
+   第二层 .ics-groupbar：占满抽屉 100% 宽度，flex-wrap 自动换行。
+   旧实现两者同排 nowrap + overflow-x:hidden（连滚动条都藏了），
+   真机 6 个胶囊开始被裁切，10 个必然横向溢出且无法触达。 */
+.ics-modebar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  /* 第 98 轮：必须同排 —— 胶囊多时只允许左侧横向滚动，绝不换行把开关挤到第二行 */
+  justify-content: flex-end;
+  gap: 6px;
   flex-wrap: nowrap;
+  width: 100%;
+  min-height: 24px;
+}
+.ics-groupbar {
+  width: 100%;
+  min-width: 0;
 }
 .ics-groups {
-  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
   min-width: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
 }
-.ics-groups::-webkit-scrollbar { display: none; }
 .ics-groups .sfcf-group-tab { flex: 0 0 auto; }
 .ics-group-add { padding: 0 8px; color: var(--td-text-color-secondary); }
 .ics-group-del {
@@ -713,14 +815,9 @@ defineExpose({ saveAll, activeGroup })
   opacity: 0.55;
   &:hover { opacity: 1; background: rgba(0, 0, 0, 0.08); }
 }
-.ics-switches {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-}
 .ics-switch-label { font-size: 13px; color: var(--td-text-color-secondary); }
 .ics-switch-label + :deep(.t-switch) { margin-right: 8px; }
+.ics-switch-label--gap { margin-left: 10px; }
 .ics-rename-wrap { display: inline-flex; }
 .ics-rename-input { width: 120px; }
 .ics-ref-row { display: flex; align-items: center; gap: 6px; }
@@ -735,6 +832,60 @@ defineExpose({ saveAll, activeGroup })
   font-size: 11px;
 }
 .ics-advanced { display: flex; flex-direction: column; gap: 10px; }
+/* ---- 手风琴（按分类的高级 Prompt） ---- */
+.ics-accordion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ics-acc-item {
+  border: 1px solid var(--td-component-stroke, #e7e7e7);
+  border-radius: 8px;
+  background: var(--td-bg-color-container, #fff);
+  overflow: hidden;
+  &.is-open { border-color: var(--td-brand-color, #07c05f); }
+}
+.ics-acc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  &:hover { background: var(--td-bg-color-container-hover, #f5f7fa); }
+}
+.ics-acc-name { font-weight: 600; }
+.ics-acc-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+}
+.ics-acc-dot {
+  padding: 0 6px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 9px;
+  background: var(--td-warning-color-1, #fff1e9);
+  color: var(--td-warning-color-7, #b25e00);
+  font-size: 11px;
+}
+.ics-acc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 12px;
+}
+.ics-acc-empty {
+  padding: 12px;
+  color: var(--td-text-color-placeholder);
+  font-size: 13px;
+  text-align: center;
+}
 .ics-advanced-title {
   display: flex;
   align-items: center;

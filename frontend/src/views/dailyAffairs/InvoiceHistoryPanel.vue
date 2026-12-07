@@ -82,12 +82,16 @@
       </div>
     </div>
 
-    <!-- 字段设置：复用发票设置同款抽屉（scope=invoice-history，六同步 + 实时列宽预览） -->
-    <!-- direct：历史记录只有「历史记录」一个分类，不需要 Tab 骨架与分类表格，
-         直接出字段列表（否则抽屉打开是空的分类表，用户还要再点一次才看到字段）。 -->
-    <StandardSettingDrawer v-model:visible="settingsVisible" scope="invoice-history" title="历史记录设置"
-      :kb-id="kbId" :show-rules="false" :show-extract-rule="false" direct initial-category="历史记录"
-      storage-key="weknora-invoice-history-settings-width" @saved="reloadFieldConfig" />
+    <!-- 第 100 轮：历史记录设置与其它卡片设置抽屉**100% 同款** ——
+         同一组件（InvoiceCardSettingsDrawer）、同样的胶囊布局、
+         同样带「提取规则 / 高级模式」开关与手风琴 Prompt。
+         旧实现走 StandardSettingDrawer + direct，没有提取规则与高级模式，
+         用户口径是「历史记录也是一个分类，凭什么少一半能力」。
+         history-scope 模式下抽屉只渲染「历史记录」这一个分类。 -->
+    <InvoiceCardSettingsDrawer v-model:visible="settingsVisible" :kb-id="kbId"
+      :card="historyCard" :history-scope="true" :active-category="HISTORY_SCOPE_NAME"
+      storage-key="weknora-invoice-history-settings-width"
+      @saved="reloadFieldConfig" @cards-changed="reloadFieldConfig" />
 
     <!-- 第 99 轮：行点击 → 标准详情抽屉（与其它分类完全同款）。
          底部集成可展开的「源文件预览」，复用中台 FilePreviewDialog 做真实 PDF/图片渲染，
@@ -133,7 +137,7 @@ import { extractBusinessDocument } from '@/api/fleet'
 import { listFleetCategories } from '@/api/fleet'
 import BusinessFilterBar from './BusinessFilterBar.vue'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
-import StandardSettingDrawer from '@/components/business/StandardSettingDrawer.vue'
+import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
 import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 import StandardDetailForm from '@/components/business/StandardDetailForm.vue'
 import FilePreviewDialog from '@/components/business/FilePreviewDialog.vue'
@@ -146,6 +150,15 @@ import type { FilterFieldSpec, FilterState } from './businessFilter'
 
 /** 历史记录字段配置的 scope（后端 fleet_categories 单一分类，见 invoiceHistorySubs）。 */
 const HISTORY_SCOPE = 'invoice-history'
+/** 历史记录分类名（抽屉据此定位唯一胶囊）。 */
+const HISTORY_SCOPE_NAME = '历史记录'
+
+/**
+ * 历史记录卡片的伪 InvoiceCard：设置抽屉需要 `label` 作为标题前缀、
+ * `id` 用于分组归属判断。history-scope 模式下抽屉不按 group_id 过滤，
+ * 只取 scope=invoice-history 的唯一分类，因此 id 留空即可。
+ */
+const historyCard = { key: HISTORY_SCOPE, id: '', label: '历史记录', icon: '', tabs: [HISTORY_SCOPE_NAME], system: true, builtin: true, recordCounts: {} } as any
 const PAGE_SIZE = 20
 const FALLBACK_DOC_TYPE = '其它票据'
 
@@ -289,7 +302,16 @@ const settingsVisible = ref(false)
 const reloadFieldConfig = async () => {
   try {
     const res: any = await listFleetCategories({ scope: HISTORY_SCOPE })
-    const cat = (res?.data || [])[0]
+    const list: any[] = Array.isArray(res?.data) ? res.data : []
+    // 第 100 轮：按 builtin_key 定位权威行，而不是盲目取 [0]。
+    //
+    // 真机根因：库里曾并存两条同名「历史记录」分类（一条 seed 带 builtin_key、
+    // 一条用户自建），`[0]` 按 sort_order 命中的未必是抽屉保存写入的那条，
+    // 表现为「设置里改了字段名/列宽，列表纹丝不动」。后端
+    // DaDedupInvoiceHistory100 会清理重复行，这里再做一层读取侧兜底。
+    const cat = list.find((c: any) => String(c?.builtin_key || '') === 'invoice-history-fields')
+      || list.find((c: any) => String(c?.name || '') === HISTORY_SCOPE_NAME)
+      || list[0]
     const subs = Array.isArray(cat?.subs) ? cat.subs : []
     if (!subs.length) return
     fieldDefs.value = subs

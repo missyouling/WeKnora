@@ -121,7 +121,10 @@ test('R97-7 历史列表：上传起止日期 + 来源 + 状态，右侧字段 +
   assert.match(HIST, /:show-refresh="false"/, '历史记录无刷新按钮')
   assert.match(HIST, /settings-text="设置"/)
   assert.match(HIST, /:columns="columnDefs"/, '字段按钮由列定义驱动')
-  assert.match(HIST, /scope="invoice-history" title="历史记录设置"[^>]*direct/, '单分类必须直出字段列表')
+  // 第 100 轮：历史记录设置改用卡片设置抽屉（与其它卡片 100% 同款，
+  // 含提取规则 / 高级模式），不再走 StandardSettingDrawer + direct。
+  assert.match(HIST, /<InvoiceCardSettingsDrawer[^>]*history-scope="true"/,
+    '历史记录设置必须复用卡片设置抽屉（history-scope 模式）')
 })
 
 test('R97-8 历史列表：浮动栏 4 个动作且删除走 CompactConfirm、打印复用统一组件', () => {

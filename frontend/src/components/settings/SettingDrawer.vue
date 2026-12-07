@@ -108,6 +108,7 @@ import { ref, computed, nextTick, provide, useAttrs, useId, onMounted, onUnmount
 import { useI18n } from 'vue-i18n'
 import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
 import DaDrawerResizeHandle from '@/components/business/DaDrawerResizeHandle.vue'
+import { getCurrentUser, updateMyPreferences } from '@/api/auth'
 
 interface Props {
   visible: boolean
@@ -140,6 +141,17 @@ interface Props {
    * drawer title.
    */
   storageKey?: string
+  /**
+   * 第 100 轮：把宽度同步到后端用户偏好（`ui_prefs`）的键名。
+   *
+   * 为什么需要：localStorage 换浏览器 / 清缓存 / 换设备就全丢，而用户口径是
+   * 「配置改了就得一直在」。这里 localStorage 保留为**首屏即时值**（避免抽屉
+   * 打开时闪一下宽度），后端是**权威值**：抽屉首次打开时异步拉一次，
+   * 有值即覆盖本地并回写 localStorage。
+   *
+   * 传空串 = 不启用后端同步（上游页面保持原行为，零改动）。
+   */
+  prefKey?: string
   confirmLoading?: boolean
   cancelDisabled?: boolean
   confirmDisabled?: boolean
@@ -165,6 +177,7 @@ const props = withDefaults(defineProps<Props>(), {
   maxWidth: 1200,
   maximizable: false,
   storageKey: '',
+  prefKey: '',
   confirmLoading: false,
   cancelDisabled: false,
   confirmDisabled: false,
@@ -253,15 +266,48 @@ const effectiveWidth = computed(() =>
   maximized.value ? `${viewportWidth.value}px` : `${drawerWidthPx.value}px`,
 )
 
+/**
+ * 第 100 轮：把宽度同步到后端用户偏好。
+ *
+ * fire-and-forget：拖拽结束会连续触发多次，串行 await 会拖慢手柄响应；
+ * 失败静默（网络抖动不该打断用户的拖拽体验，localStorage 已兜住本次会话）。
+ * 只在有 prefKey 时启用 —— 上游页面不传该 prop，行为零变化。
+ */
+function syncWidthToBackend(width: number) {
+  const key = String(props.prefKey || '').trim()
+  if (!key) return
+  void updateMyPreferences({ ui_prefs: { [key]: String(width) } }).catch(() => { /* 静默 */ })
+}
+
+/** 从后端偏好恢复宽度：有值即覆盖本地（后端是权威值）。 */
+async function hydrateWidthFromBackend() {
+  const key = String(props.prefKey || '').trim()
+  if (!key) return
+  try {
+    const res: any = await getCurrentUser()
+    const prefs = res?.data?.user?.preferences
+    const raw = prefs?.ui_prefs?.[key]
+    const n = Number(raw)
+    if (!Number.isFinite(n) || n <= 0) return
+    const next = clampWidth(n)
+    userWidthPx.value = next
+    try {
+      window.localStorage.setItem(resolvedStorageKey.value, String(next))
+    } catch { /* 隐私模式忽略 */ }
+  } catch { /* 未登录 / 网络异常：保留 localStorage 值 */ }
+}
+
 const persistWidth = (width: number) => {
   const next = clampWidth(width)
   userWidthPx.value = next
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(resolvedStorageKey.value, String(next))
-  } catch {
-    // localStorage can throw in private mode / quota errors.
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(resolvedStorageKey.value, String(next))
+    } catch {
+      // localStorage can throw in private mode / quota errors.
+    }
   }
+  syncWidthToBackend(next)
 }
 
 // ---------- Custom drag-resize (anchor inside the panel itself) ----------
@@ -334,6 +380,8 @@ function onWindowResize() {
 
 onMounted(() => {
   window.addEventListener('resize', onWindowResize, { passive: true })
+  // 第 100 轮：首屏先按 localStorage 渲染（不闪），随后拉后端权威值覆盖。
+  void hydrateWidthFromBackend()
 })
 
 onUnmounted(() => {

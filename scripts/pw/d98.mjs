@@ -154,17 +154,27 @@ const drawerInfo = () => p.evaluate(() => {
   const d = Array.from(document.querySelectorAll(".t-drawer--open")).find((x) => x.querySelector(".ics"));
   if (!d) return { open: false };
   const heads = Array.from(d.querySelectorAll(".sfcf-head > span")).map((x) => (x.innerText || "").trim()).filter(Boolean);
-  const switches = Array.from(d.querySelectorAll(".ics-switches .t-switch")).map((s) => ({
+  // 第 100 轮：两个开关已移入独立的模式控制栏（顶部第一层），
+  // 旧的 .ics-switches 容器不再存在。
+  const switches = Array.from(d.querySelectorAll("[data-ics-modebar] .t-switch")).map((s) => ({
     on: s.className.includes("t-is-checked"),
   }));
+  // 第 100 轮：顶部改为「模式控制栏（上） + 全宽胶囊栏（下）」两层结构，
+  // 不再是「胶囊与开关同排」。这里改为断言两层都存在且顺序正确。
+  const modeBox = d.querySelector("[data-ics-modebar]")?.getBoundingClientRect();
   const groupBox = d.querySelector("[data-ics-groups]")?.getBoundingClientRect();
-  const swBox = d.querySelector(".ics-switches")?.getBoundingClientRect();
   return {
     open: true,
     title: (d.querySelector(".setting-drawer__title")?.innerText || "").trim(),
     heads,
     switches,
-    sameRow: !!(groupBox && swBox && Math.abs(groupBox.top - swBox.top) < 24),
+    // 两层结构：模式栏必须在胶囊栏之上（top 更小）
+    twoTier: !!(modeBox && groupBox && modeBox.top < groupBox.top),
+    modebarRightAligned: (() => {
+      const bar = d.querySelector("[data-ics-modebar]")
+      if (!bar) return false
+      return getComputedStyle(bar).justifyContent === 'flex-end'
+    })(),
     activeGroup: (d.querySelector("[data-ics-group].active")?.innerText || "").replace(/\s+/g, " ").trim(),
     groups: Array.from(d.querySelectorAll("[data-ics-group]")).map((g) => (g.innerText || "").replace(/\s+/g, " ").trim()),
     hasRefPicker: !!d.querySelector("[data-ics-ref]"),
@@ -225,8 +235,10 @@ async function cleanupTestCards() {
     !d1.heads.includes("必填")
     && ["字段名", "数据类型", "列宽(px)", "默认表头", "启用字段", "操作"].every((h) => d1.heads.includes(h)),
     JSON.stringify(d1.heads));
-  ok("A4 同排右侧含「提取规则 / 高级模式」两个开关且默认关闭",
-    d1.sameRow && d1.switches.length === 2 && d1.switches.every((s) => !s.on), JSON.stringify(d1.switches));
+  // 第 100 轮：开关移入顶部独立「模式控制栏」（第一层），胶囊栏是全宽第二层。
+  ok("A4 顶部两层：模式控制栏（右对齐）+ 全宽胶囊栏，两开关默认关闭",
+    d1.twoTier && d1.modebarRightAligned && d1.switches.length === 2 && d1.switches.every((s) => !s.on),
+    JSON.stringify({ twoTier: d1.twoTier, right: d1.modebarRightAligned, sw: d1.switches }));
   ok("A5 底部跨分类引用搜索存在", d1.hasRefPicker, JSON.stringify({ ref: d1.hasRefPicker }));
 
   // 开启「提取规则」：无拉伸、⋮ 无截断
@@ -503,15 +515,15 @@ async function cleanupTestCards() {
       .map((x) => (x.innerText || "").replace(/\s+/g, " ").trim());
     return { ok: true, field, items };
   });
-  ok("C2 ⋮ 菜单依次为 复制 → 删除 → 内置",
-    menu.ok && menu.items[0] === "复制" && menu.items[1] === "删除" && menu.items[2] === "内置",
+  ok("C2 ⋮ 菜单依次为 复制 → 删除 → 设为内置",
+    menu.ok && menu.items[0] === "复制" && menu.items[1] === "删除" && menu.items[2] === "设为内置",
     JSON.stringify(menu));
 
   // 点「内置」→ 字段变灰、删除置灰
   const setBuiltin = await p.evaluate(async (field) => {
     const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
     const item = Array.from(document.querySelectorAll(".t-popup .t-dropdown__item")).filter(vis)
-      .find((x) => (x.innerText || "").trim() === "内置");
+      .find((x) => (x.innerText || "").trim() === "设为内置");
     if (!item) return { ok: false, why: "no-builtin-item" };
     item.click();
     await new Promise((r) => setTimeout(r, 1200));
@@ -604,8 +616,8 @@ await sleep(3000);
         .map((x) => (x.innerText || "").replace(/\s+/g, " ").trim()),
     };
   });
-  ok("D3 Demo 字段 ⋮ 支持 内置 / 取消内置",
-    demoMenu.ok && (demoMenu.items[2] === "内置" || demoMenu.items[2] === "取消内置"), JSON.stringify(demoMenu));
+  ok("D3 Demo 字段 ⋮ 支持 设为内置 / 取消内置",
+    demoMenu.ok && (demoMenu.items[2] === "设为内置" || demoMenu.items[2] === "取消内置"), JSON.stringify(demoMenu));
   await p.keyboard.press("Escape");
   await sleep(600);
   await closeDrawer();

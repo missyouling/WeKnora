@@ -723,6 +723,11 @@ type updateMyPreferencesRequest struct {
 	// login, not here. Nil = field omitted from the PATCH and stays
 	// untouched.
 	LastActiveTenantID *uint64 `json:"last_active_tenant_id"`
+
+	// UiPrefs 日常事务各列表/抽屉的 UI 偏好（第 100 轮）。
+	// 指针语义：nil = 本次 PATCH 未涉及该块（保留原值）；
+	// 非 nil = 按 key 增量合并（值为空串表示删除该 key）。
+	UiPrefs *map[string]string `json:"ui_prefs"`
 }
 
 // UpdateMyPreferences godoc
@@ -758,6 +763,9 @@ func (h *AuthHandler) UpdateMyPreferences(c *gin.Context) {
 	patch := types.UserPreferences{
 		LastActiveTenantID:        req.LastActiveTenantID,
 		BrowserSearchInstructions: req.BrowserSearchInstructions,
+	}
+	if req.UiPrefs != nil {
+		patch.UiPrefs = *req.UiPrefs
 	}
 	prefs, err := h.userService.UpdateUserPreferences(ctx, user.ID, patch)
 	if err != nil {

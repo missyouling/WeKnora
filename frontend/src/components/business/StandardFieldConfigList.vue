@@ -253,7 +253,7 @@ function defaultMenu(row: StandardFieldRow) {
       prefixIcon: () => h(DeleteIcon, { size: '14px' }),
     },
     {
-      content: row.builtinToggle ? '取消内置' : '内置',
+      content: row.builtinToggle ? '取消内置' : '设为内置',
       value: row.builtinToggle ? 'unset-builtin' : 'set-builtin',
       prefixIcon: () => h(LockOnIcon, { size: '14px' }),
     },

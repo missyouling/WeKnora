@@ -32,6 +32,13 @@ var invoiceRuleTemplates = []invoiceRuleTemplate{
 	// 通行费必须同时具备 发票号码 + 合计 + 车牌号 才算该类型：
 	// 少车牌号说明只是名字像（或字段被删），套通行费规则会白配。
 	{Key: "toll", Keywords: []string{"通行费"}, CoreFields: []string{"invoiceNo", "totalAmount", "plate_no"}, MinCore: 3},
+	// 第 100 轮：气费 / 油费原先**不命中任何模板**（Keywords 只有水电/电费/水费），
+	// 于是 defaultInvoiceRuleFields 里 `if tpl != nil { regex = ... }` 恒不成立，
+	// 两类分类的正则永远为空 —— 真机实测气费/油费 17 个字段 0 条正则。
+	// 单独成模板而不是塞进 utility：三类票面的特征字段与用量单位不同，
+	// 后续按类型精细化时才有落点。
+	{Key: "gas", Keywords: []string{"气费", "燃气", "天然气"}, CoreFields: []string{"invoiceNo", "amount", "totalAmount"}, MinCore: 2},
+	{Key: "fuel", Keywords: []string{"油费", "加油", "柴油", "汽油"}, CoreFields: []string{"invoiceNo", "amount", "totalAmount"}, MinCore: 2},
 	{Key: "utility", Keywords: []string{"水电", "电费", "水费"}, CoreFields: []string{"invoiceNo", "amount", "totalAmount"}, MinCore: 2},
 	{Key: "vat", Keywords: []string{"增值税专用", "专用发票"}, CoreFields: []string{"invoiceNo", "taxRate", "totalAmount"}, MinCore: 2},
 	{Key: "standard", Keywords: []string{"普通发票", "电子发票", "数电票"}, CoreFields: []string{"invoiceNo", "totalAmount"}, MinCore: 1},
@@ -164,11 +171,22 @@ func invoiceFieldSemantic(name string) string {
 		return "travel_from"
 	case "travelto", "exitdate":
 		return "travel_to"
+	// 第 100 轮：能耗类票面的用量 / 单价（电/水/气/油各有不同说法）
+	case "usage", "usageqty", "quantity", "qty", "consumption":
+		return "usage_qty"
+	case "unitprice", "price":
+		return "unit_price"
 	}
 	// 中文自定义键：包含匹配（顺序敏感，先具体后笼统）
 	switch {
 	case strings.Contains(n, "车牌"):
 		return "plate_no"
+	case strings.Contains(n, "单价"):
+		return "unit_price"
+	case strings.Contains(n, "用量") || strings.Contains(n, "电量") ||
+		strings.Contains(n, "水量") || strings.Contains(n, "气量") ||
+		strings.Contains(n, "油量") || strings.Contains(n, "读数"):
+		return "usage_qty"
 	case strings.Contains(n, "发票代码") || strings.Contains(n, "票据代码"):
 		return "invoice_code"
 	case strings.Contains(n, "发票号码") || strings.Contains(n, "发票号") ||
@@ -211,6 +229,12 @@ var invoiceFieldRegexBySemantic = map[string]string{
 	"plate_no":      `(?:车牌号|车牌)[^0-9A-Z]{0,3}([京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{4,6})`,
 	"travel_from":   `(?:通行日期起|入口日期|上站日期)[^0-9]{0,4}([0-9]{4}[-/年][0-9]{1,2}[-/月][0-9]{1,2}日?)`,
 	"travel_to":     `(?:通行日期止|出口日期|下站日期)[^0-9]{0,4}([0-9]{4}[-/年][0-9]{1,2}[-/月][0-9]{1,2}日?)`,
+	// 第 100 轮：能耗票面的用量与单价。
+	// 用量单位五花八门（kWh / 度 / 吨 / 立方米 / 升），因此只捕获数值本身，
+	// 单位交给模型/后续归一；匹配前必须有「用量 / 电量 / 水量 / 气量 / 油量」标签，
+	// 避免把票面上其它裸数字当用量。
+	"usage_qty":  `(?:用电量|用水量|用气量|用油量|电\s*量|水\s*量|气\s*量|油\s*量|用量|计费数量)[^0-9]{0,6}([0-9][0-9,]*\.?[0-9]*)`,
+	"unit_price": `(?:单价|电\s*价|水\s*价|气\s*价|油\s*价)[^0-9]{0,6}([0-9][0-9,]*\.?[0-9]{1,6})`,
 }
 
 // invoiceFieldRegexFor 给某个字段生成兜底正则；形状不确定时返回空串。

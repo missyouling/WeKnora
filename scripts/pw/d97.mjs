@@ -159,6 +159,19 @@ await sleep(1500);
   const perTab = {};
   for (const t of ["电费发票", "水费发票", "气费发票", "油费发票"]) {
     await clickTab(t);
+    // 清空日期后列表要重新拉取（跨区 pooler 单次往返 ~400ms，17 列重建更慢），
+    // 固定 sleep 会读到 t-table--loading 的空表。轮询等到有数据行或超时。
+    for (let i = 0; i < 16; i++) {
+      const ready = await p.evaluate(() => {
+        const t0 = document.querySelector(".t-table")
+        if (!t0) return false
+        if (t0.className.includes("t-table--loading")) return false
+        return t0.querySelectorAll("tbody tr").length > 0
+      })
+      if (ready) break
+      await sleep(900)
+    }
+    await killGuide();
     const n = await footTotal();
     const types = await rowTypes();
     perTab[t] = n;
