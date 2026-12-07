@@ -67,7 +67,7 @@ test('明细行：占位格落在「默认表头」轨道，⋮ 不再折行', (
   assert.ok(iElse > iBlank, '默认表头开关与占位格必须互斥（v-if / v-else 相邻）')
   // 全文件只能有一个占位格：旧实现把它插在必填之前，会多出一格
   assert.equal((SFCL.match(/class="sfcf-blank"/g) || []).length, 1)
-  assert.doesNotMatch(SFCL, /<span v-if="row.itemsToggle" class="sfcf-blank"><\/span>\r?\n\s*<!-- 第 91 轮/, '占位格不得留在必填列之前')
+  assert.doesNotMatch(SFCL, /<span v-if="row.itemsToggle" class="sfcf-blank"><\/span>\r?\n\s*<!-- 第 91 轮/, '占位格不得插在开关列之前')
 })
 
 test('Demo 字段配置：明细类型进入下拉并驱动 itemsToggle', () => {

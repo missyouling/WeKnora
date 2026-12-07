@@ -171,8 +171,9 @@ test('内置字段：发票 3 个；车队档案「证照状态/提取状态」�
   // 第 91 轮：锁图标整体退场。内置字段只留「输入框/类型灰显 + 菜单删除项置灰」，
   // 菜单固定两项（复制可用 / 删除按需禁用），不再出现 🔒 这种需要解释的符号。
   const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
-  assert.match(panel, /deletable: !builtin && !locked && !used/)
-  assert.match(panel, /const deletable = !isBuiltinField\(fd\) && !isLockedStatus\(fd\)/)
+  // 第 98 轮：deletable 口径扩到「可逆内置」（userBuiltin），菜单追加第三项内置/取消内置
+  assert.match(panel, /deletable: !hardBuiltin && !locked && !userBuiltin && !used,/)
+  assert.match(panel, /const deletable = !hardLocked && !builtinNow && !usedFields\.value\.has\(fd\?\.name\)/)
   assert.doesNotMatch(sfcl, /lock-on/, '操作列不得再渲染锁图标')
   assert.match(sfcl, /disabled: !deletable/, '不可删字段的删除项必须置灰而不是隐藏')
   // 底部不再有「新增字段名 + 添加」行（第 91 轮全站删除，新增统一走 操作 → 复制）

@@ -12,7 +12,13 @@
         :key="card.key"
         class="dash-kpi-card"
         :class="[card.cls, card.numCls, { 'is-active': isActive(card), 'is-static': card.static }]"
+        :data-kpi-key="card.key"
         @click="onCardClick(card)"
+        @pointerdown="onPointerDown(card, $event)"
+        @pointermove="onPointerMove"
+        @pointerup="clearLongPress"
+        @pointerleave="clearLongPress"
+        @pointercancel="clearLongPress"
       >
         <div class="dash-kpi-card__icon">
           <t-icon :name="card.icon" size="22px" />
@@ -24,7 +30,12 @@
           </div>
           <div v-if="card.sub" class="dash-kpi-card__sub" :class="card.subCls">{{ card.sub }}</div>
         </div>
+        <!-- 第 98 轮：卡片角标插槽（发票长按编辑态的删除按钮 / 行内改名输入框）。
+             其它模块不传插槽时 DOM 完全不变。 -->
+        <slot name="card-overlay" :card="card" />
       </div>
+      <!-- 第 98 轮：卡片末尾的追加位（发票「+ 添加分类」虚线卡）。 -->
+      <slot name="after" />
     </div>
     <!-- 溢出导航：箭头定位在 wrapper（不随滚动内容移动），滚动后仍固定在视口左右边缘 -->
     <button
@@ -82,13 +93,63 @@ export interface KpiCard {
 // 高亮规则：action=all 卡在 activeType 为空时激活；action=type 卡在 typeValue 与 activeType 相等时激活。
 // action=stat（纯统计卡）永不激活 —— 它不参与列表筛选。
 const props = withDefaults(
-  defineProps<{ cards: KpiCard[]; activeType?: string; loading?: boolean; skeleton?: boolean }>(),
-  { skeleton: true },
+  defineProps<{
+    cards: KpiCard[]
+    activeType?: string
+    loading?: boolean
+    skeleton?: boolean
+    /**
+     * 第 98 轮：卡片长按触发阈值（毫秒）。0 = 关闭长按（默认，其它模块零行为变化）。
+     * 发票页传 3000，长按进入卡片编辑态（改名 / 删除）。
+     */
+    longPressMs?: number
+  }>(),
+  { skeleton: true, longPressMs: 0 },
 )
-const emit = defineEmits<{ (e: 'card-click', card: KpiCard): void }>()
+const emit = defineEmits<{
+  (e: 'card-click', card: KpiCard): void
+  /** 长按达成（仅 longPressMs > 0 时可能触发）。 */
+  (e: 'card-long-press', card: KpiCard): void
+}>()
+
+// ---- 第 98 轮：长按（3 秒）识别 ----
+//
+// 为什么用 pointerdown + 定时器而不是 CSS :active：
+//   ① 需要「满 3 秒」的精确判定，CSS 无法在达成时派发事件；
+//   ② 长按期间用户可能微移鼠标（手抖），用 pointermove 容差 6px 内不取消；
+//   ③ 长按达成后必须**吞掉**随之而来的 click，否则会同时进入编辑态并切换分类。
+let longPressTimer: ReturnType<typeof setTimeout> | null = null
+let longPressStart = { x: 0, y: 0 }
+let longPressFired = false
+
+const clearLongPress = () => {
+  if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null }
+}
+
+const onPointerDown = (card: KpiCard, e: PointerEvent) => {
+  if (!props.longPressMs || card.static) return
+  longPressFired = false
+  longPressStart = { x: e.clientX, y: e.clientY }
+  clearLongPress()
+  longPressTimer = setTimeout(() => {
+    longPressTimer = null
+    longPressFired = true
+    emit('card-long-press', card)
+  }, props.longPressMs)
+}
+
+/** 手抖容差 6px：超出即视为拖动/误触，取消长按计时。 */
+const onPointerMove = (e: PointerEvent) => {
+  if (!longPressTimer) return
+  const dx = Math.abs(e.clientX - longPressStart.x)
+  const dy = Math.abs(e.clientY - longPressStart.y)
+  if (dx > 6 || dy > 6) clearLongPress()
+}
 
 // 纯展示卡直接吞掉点击：父级不收到事件，列表不会切到汇总视图
 const onCardClick = (card: KpiCard) => {
+  // 长按刚触发时吞掉这次 click：否则「进入编辑态」与「切换分类」同时发生
+  if (longPressFired) { longPressFired = false; return }
   if (card.static || card.action === 'stat') return
   emit('card-click', card)
 }
@@ -281,6 +342,9 @@ onBeforeUnmount(() => {
   gap: 14px;
   padding: 18px 20px;
   flex-shrink: 0;
+  /* 第 98 轮：卡片内角标插槽（编辑态遮罩 / 删除按钮）需要绝对定位上下文。
+     其它模块不传插槽，此属性对布局零影响。 */
+  position: relative;
   /* 卡片统一高度（第 34 轮）：
      ① align-self:stretch —— 同一行内所有卡取同一行高（有副文本的卡不再比
         没副文本的高 20px）；

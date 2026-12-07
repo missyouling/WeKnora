@@ -1,0 +1,225 @@
+/**
+ * 第 98 轮单测：发票管理动态配置架构 + 可逆内置 + Demo 反向同步。
+ *
+ * 六组契约：
+ *  ① 卡片数据层：后端行 → 前端卡片（历史记录 key 归一、兜底四卡、计数口径）；
+ *  ② 一卡一设：抽屉标题随卡片名、无「必填」列、开关默认关闭、胶囊与方块标签 1:1；
+ *  ③ 可逆内置：⋮ 菜单第三项在「内置 / 取消内置」之间流转，删除项随之置灰；
+ *  ④ 动态卡片交互：悬停 3 秒新增、长按 3 秒改名/删除、删除走 CompactConfirm；
+ *  ⑤ 胶囊分组：末尾 + 新增、双击重命名、非末组且空分组可删；
+ *  ⑥ Demo 反向同步：必填列移除 + 内置菜单 + 明细表对齐「项目明细」风格。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+const CARDS = read('./invoiceCards.ts')
+const INV = read('./InvoiceManagement.vue')
+const DRAWER = read('./InvoiceCardSettingsDrawer.vue')
+const SFCL = read('../../components/business/StandardFieldConfigList.vue')
+const KPI = read('../../components/business/DashboardKpiGroup.vue')
+const PANEL = read('./FleetCertPanel.vue')
+const DEMO = read('./StandardMidplatformDemo.vue')
+const LINES = read('./demo/DemoDetailLines.vue')
+const GO_CARDS = read('../../../../internal/handler/invoice_cards.go')
+const GO_ROUTES = read('../../../../internal/router/routes_knowledge.go')
+
+// ---------------------------------------------------------------------------
+// ① 卡片数据层
+
+test('R98-1 卡片数据层：历史记录 key 归一成 history，id 保留后端原值', () => {
+  assert.match(CARDS, /export const HISTORY_CARD_KEY = 'history'/)
+  assert.match(CARDS, /key: system \? HISTORY_CARD_KEY : id,/)
+  assert.match(CARDS, /id,/)
+  // 兜底四卡：接口不可用时页面不空白
+  assert.match(CARDS, /export function fallbackCards\(\)/)
+  assert.match(CARDS, /name: '能耗发票'/)
+  assert.match(CARDS, /name: '历史记录', builtin: true, system: true/)
+  // 顺序由后端 sort_order 决定，前端不排序
+  assert.doesNotMatch(CARDS, /\.sort\(/)
+})
+
+test('R98-2 卡片计数与反查：有胶囊求和，无胶囊取自身', () => {
+  assert.match(CARDS, /export function cardCountOfCards/)
+  assert.match(CARDS, /if \(!card\.tabs\.length\) return Math\.max\(0, countOf\(card\.label\)\)/)
+  assert.match(CARDS, /export function cardKeyOfCategoryIn/)
+  assert.match(CARDS, /export function defaultCategoryOfCards/)
+  assert.match(CARDS, /export function categoryNamesOfCards/)
+  // 并发去重：一次拉取，多组件共享
+  assert.match(CARDS, /let inflight: Promise<InvoiceCard\[\]> \| null = null/)
+  assert.match(CARDS, /if \(inflight\) return inflight/)
+})
+
+test('R98-3 后端卡片 CRUD：四张内置卡 + 胶囊=分类 + 记录数聚合', () => {
+  for (const id of ['invoice-card-energy', 'invoice-card-toll', 'invoice-card-misc', 'invoice-card-history']) {
+    assert.ok(GO_CARDS.includes(id), `缺少内置卡片 ${id}`)
+  }
+  // 迁移幂等：只在 group_id 为空时写入归属
+  assert.match(GO_CARDS, /\(group_id IS NULL OR group_id = ''\)/)
+  assert.match(GO_CARDS, /func \(h \*FleetHandler\) DaMigrateInvoiceCards98/)
+  // 删除守卫：任一分类有记录即 409
+  assert.match(GO_CARDS, /total \+= n/)
+  assert.match(GO_CARDS, /"当前分类存在记录，无法删除"/)
+  // 内置卡不可改名/删除
+  assert.match(GO_CARDS, /"内置卡片不可改名"/)
+  assert.match(GO_CARDS, /"内置卡片不可删除"/)
+  // 新建卡必须同步建 1 个初始分组（否则有卡无标签）
+  assert.match(GO_CARDS, /tx\.Create\(&grp\)/)
+  assert.match(GO_CARDS, /return tx\.Create\(&cat\)/)
+  // 路由已注册
+  for (const p of ['/invoice-cards', '/invoice-cards/:id']) {
+    assert.ok(GO_ROUTES.includes(p), `路由缺少 ${p}`)
+  }
+})
+
+// ---------------------------------------------------------------------------
+// ② 一卡一设抽屉
+
+test('R98-4 抽屉标题 = `{卡片名}设置`，内容区由 #content 接管', () => {
+  assert.match(DRAWER, /:title="`\$\{cardLabel\}设置`"/)
+  assert.match(DRAWER, /<template #content>/)
+  assert.match(DRAWER, /data-invoice-card-settings/)
+  // 页面按当前激活卡片传入（不是共用「发票设置」）
+  assert.match(INV, /<InvoiceCardSettingsDrawer[^>]*:card="settingsCard"/)
+  assert.match(INV, /:active-category="settingsCategory"/)
+  // 旧共用抽屉彻底退场
+  assert.doesNotMatch(INV, /<StandardSettingDrawer[^>]*invoiceSettingsVisible/)
+})
+
+test('R98-5 抽屉不渲染「必填」列，表头顺序为 字段名/数据类型/列宽/默认表头/启用/操作', () => {
+  const head = SFCL.slice(SFCL.indexOf('sfcf-head'), SFCL.indexOf('sfcf-list'))
+  assert.doesNotMatch(head, /必填/)
+  const order = ['字段名', '数据类型', '列宽(px)', '默认表头', '启用字段', '操作']
+    .map((t) => head.indexOf(t))
+  assert.ok(order.every((i) => i >= 0), '表头六列必须齐全')
+  assert.deepEqual([...order].sort((a, b) => a - b), order, '表头顺序必须与需求一致')
+  assert.doesNotMatch(SFCL, /showRequired/, 'showRequired 已删除')
+})
+
+test('R98-6 同排右侧「提取规则 / 高级模式」开关，每次打开默认关闭', () => {
+  assert.match(DRAWER, /class="ics-switches"/)
+  assert.match(DRAWER, /<span class="ics-switch-label">提取规则<\/span>/)
+  assert.match(DRAWER, /<span class="ics-switch-label">高级模式<\/span>/)
+  // 打开时归位关闭
+  assert.match(DRAWER, /extractMode\.value = false/)
+  assert.match(DRAWER, /advancedMode\.value = false/)
+  // 高级模式含双变量模板
+  assert.match(DRAWER, /PROMPT_SLOTS/)
+  assert.match(DRAWER, /\{\{fields_schema\}\}/)
+  assert.match(DRAWER, /\{\{document_text\}\}/)
+})
+
+test('R98-7 打开自动聚焦当前子标签对应胶囊', () => {
+  assert.match(DRAWER, /const want = String\(props\.activeCategory \|\| ''\)\.trim\(\)/)
+  assert.match(DRAWER, /groups\.value\.some\(\(g\) => g\.name === want\)/)
+  assert.match(DRAWER, /:data-ics-group="g\.name"/)
+  assert.match(DRAWER, /:class="\{ active: g\.name === activeGroup \}"/)
+})
+
+// ---------------------------------------------------------------------------
+// ③ 可逆内置
+
+test('R98-8 ⋮ 菜单：复制 → 删除 → 内置/取消内置（完全可逆）', () => {
+  const menu = SFCL.slice(SFCL.indexOf('function defaultMenu'), SFCL.indexOf('function ruleOf'))
+  const copy = menu.indexOf("content: '复制'")
+  const del = menu.indexOf("content: '删除'")
+  const builtin = menu.indexOf("row.builtinToggle ? '取消内置' : '内置'")
+  assert.ok(copy > 0 && del > copy && builtin > del, '菜单顺序必须是 复制 → 删除 → 内置')
+  assert.match(menu, /value: row\.builtinToggle \? 'unset-builtin' : 'set-builtin'/)
+  assert.match(menu, /prefixIcon: \(\) => h\(LockOnIcon/)
+})
+
+test('R98-9 内置态：名称/类型灰显只读，删除置灰；取消内置后恢复', () => {
+  assert.match(SFCL, /function identityLocked\(row: StandardFieldRow\): boolean \{/)
+  assert.match(SFCL, /return !!row\.locked \|\| !!row\.builtinToggle/)
+  assert.match(SFCL, /:disabled="identityLocked\(row\)"/)
+  // 可删判定收口到 deletableOf：内置态（builtinToggle）与系统锁（locked）都置灰
+  assert.match(SFCL, /function deletableOf\(row: StandardFieldRow\): boolean \{/)
+  assert.match(SFCL, /return !identityLocked\(row\) && row\.deletable !== false/)
+  // 面板承接：菜单项与删除守卫都读 builtin
+  assert.match(PANEL, /fd\.builtin = value === 'set-builtin'/)
+  assert.match(PANEL, /const builtinNow = !!fd\?\.builtin && !hardLocked/)
+  assert.match(PANEL, /builtinToggle: userBuiltin,/)
+  assert.match(PANEL, /deletable: !hardBuiltin && !locked && !userBuiltin && !used,/)
+})
+
+// ---------------------------------------------------------------------------
+// ④ 动态卡片交互
+
+test('R98-10 悬停 3 秒浮现 + 添加分类卡；失焦/回车落库', () => {
+  assert.match(INV, /@mouseenter="onCardStripEnter" @mouseleave="onCardStripLeave"/)
+  assert.match(INV, /hoverTimer = setTimeout\(\(\) => \{[\s\S]{0,120}addCardVisible\.value = true/)
+  assert.match(INV, /\}, 3000\)/)
+  assert.match(INV, /data-card-add-slot/)
+  assert.match(INV, /data-card-add-input/)
+  assert.match(INV, /@enter="commitAddCard" @blur="commitAddCard"/)
+  assert.match(INV, /await createInvoiceCard\(\{ name \}\)/)
+})
+
+test('R98-11 长按 3 秒进入编辑态：行内改名 + 右上角删除（CompactConfirm）', () => {
+  assert.match(INV, /:long-press-ms="3000"/)
+  assert.match(INV, /@card-long-press="onCardLongPress"/)
+  assert.match(INV, /if \(!target \|\| target\.builtin\) return/, '内置卡不响应长按')
+  assert.match(INV, /data-card-rename-input/)
+  assert.match(INV, /@enter="commitCardRename" @blur="commitCardRename"/)
+  assert.match(INV, /data-card-delete/)
+  // 删除按钮包裹在 CompactConfirm 内（trigger 就是按钮，气泡不会错位到页面左上角）
+  assert.match(INV, /<CompactConfirm :visible="deleteCardVisible" placement="bottom-right"/)
+  assert.match(INV, /@confirm="doDeleteCard"/)
+  assert.match(INV, /await deleteInvoiceCard\(target\.key\)/)
+  // KPI 组件：pointerdown 计时 + 达成后吞掉 click
+  assert.match(KPI, /longPressMs\?: number/)
+  assert.match(KPI, /emit\('card-long-press', card\)/)
+  assert.match(KPI, /if \(longPressFired\) \{ longPressFired = false; return \}/)
+  // 手抖容差
+  assert.match(KPI, /if \(dx > 6 \|\| dy > 6\) clearLongPress\(\)/)
+})
+
+// ---------------------------------------------------------------------------
+// ⑤ 胶囊分组
+
+test('R98-12 胶囊：末尾 + 新增、双击重命名、非末组且空分组可删', () => {
+  assert.match(DRAWER, /data-ics-add-group/)
+  assert.match(DRAWER, /@dblclick\.stop="startRename\(g\)"/)
+  assert.match(DRAWER, /function canDeleteGroup\(g: GroupDef\): boolean \{/)
+  assert.match(DRAWER, /return groups\.value\.length > 1 && Number\(g\.recordCount \|\| 0\) === 0/)
+  assert.match(DRAWER, /groups\.value\.length <= 1/)
+  assert.match(DRAWER, /<CompactConfirm manual :visible="deleteGroupVisible"/)
+  // 新增/改名/删除都通知页面刷新方块标签
+  assert.equal((DRAWER.match(/emit\('cards-changed'\)/g) || []).length >= 3, true, '三处变更都必须通知页面')
+})
+
+test('R98-13 方块标签与胶囊 1:1：同一份卡片 tabs 驱动两处渲染', () => {
+  // 页面方块标签读 subTabOptions（= 当前卡片 tabs）
+  assert.match(INV, /const subTabOptions = computed<string\[\]>\(\(\) => \{/)
+  assert.match(INV, /return c\?\.tabs \|\| \[\]/)
+  assert.match(INV, /v-for="t in subTabOptions"/)
+  // 抽屉胶囊读同一份 props.card.tabs（按顺序取分类行，天然去重）
+  assert.match(DRAWER, /const tabNames = props\.card\?\.tabs \|\| \[\]/)
+  assert.match(DRAWER, /for \(const n of tabNames\) \{/)
+})
+
+// ---------------------------------------------------------------------------
+// ⑥ Demo 反向同步
+
+test('R98-14 Demo：移除必填开关、支持内置/取消内置', () => {
+  assert.doesNotMatch(DEMO, /show-required/)
+  assert.doesNotMatch(DEMO, /@required-change/)
+  assert.match(DEMO, /value === 'set-builtin' \|\| value === 'unset-builtin'/)
+  assert.match(DEMO, /f\.builtin = value === 'set-builtin'/)
+  assert.match(DEMO, /builtinToggle: !!f\.builtin/)
+  assert.match(DEMO, /deletable: !f\.locked && !f\.builtin/)
+})
+
+test('R98-15 Demo 明细表：绿色竖条标题 + 细横线紧凑列 + 底部合计行', () => {
+  assert.match(LINES, /\.demo-lines-title::before/)
+  assert.match(LINES, /width: 4px;[\s\S]{0,80}height: 14px;[\s\S]{0,80}border-radius: 2px;/)
+  assert.match(LINES, /border-collapse: collapse;/)
+  assert.match(LINES, /border-bottom: 1px solid var\(--td-component-stroke\);/)
+  assert.match(LINES, /<tfoot>[\s\S]{0,200}demo-lines-total-row/)
+  // 计算契约不变（合计只在用户动作后回传）
+  assert.match(LINES, /function commit\(next: DetailLine\[\]\) \{/)
+  assert.match(LINES, /lineSubtotal\(line\.qty, line\.price\)/)
+})

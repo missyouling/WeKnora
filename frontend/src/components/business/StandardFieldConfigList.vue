@@ -15,7 +15,7 @@
     人事 / 车队 / 能耗 / 发票全部设置抽屉共用这一份实现。
   -->
   <div class="standard-field-config" data-standard-field-config
-    :class="{ 'has-rule': showExtractRule, 'has-required': showRequired }">
+    :class="{ 'has-rule': showExtractRule }">
     <!-- 分组胶囊：仅多分组时出现 -->
     <div v-if="groups.length > 1" class="sfcf-groups" data-sfcf-groups>
       <button v-for="g in groups" :key="g.key" type="button" class="sfcf-group-tab"
@@ -31,12 +31,11 @@
       <slot name="toolbar" />
     </div>
 
-    <div class="sfcf-head" :class="{ 'has-rule': showExtractRule, 'has-required': showRequired }">
+    <div class="sfcf-head" :class="{ 'has-rule': showExtractRule }">
       <span class="sfcf-h-drag"></span>
       <span class="sfcf-h-name">字段名</span>
       <span class="sfcf-h-type">数据类型</span>
       <span class="sfcf-h-width">列宽(px)</span>
-      <span v-if="showRequired" class="sfcf-h-switch">必填</span>
       <span class="sfcf-h-switch">默认表头</span>
       <span class="sfcf-h-switch">启用字段</span>
       <span v-if="showExtractRule" class="sfcf-h-rule">提取规则</span>
@@ -54,7 +53,9 @@
         </div>
 
         <div v-else class="sfcf-row" data-sfcf-row :data-sfcf-field="row.name"
-          :class="{ 'has-rule': showExtractRule, 'has-required': showRequired, 'is-locked': row.locked, 'is-dragging': row.key === draggingKey }"
+          :data-sfcf-deletable="deletableOf(row) ? '1' : '0'"
+          :data-sfcf-builtin="row.builtinToggle ? '1' : '0'"
+          :class="{ 'has-rule': showExtractRule, 'is-locked': row.locked, 'is-dragging': row.key === draggingKey }"
           draggable="true"
           @dragstart="$emit('drag-start', row)"
           @dragover.prevent
@@ -66,14 +67,14 @@
           <div class="sfcf-name-cell">
             <slot name="name" :row="row">
               <t-input :model-value="row.label" size="small" class="sfcf-name"
-                :placeholder="row.itemsToggle ? row.label : '字段名'" :disabled="row.locked"
-                :title="row.locked ? '系统内置字段：名称与数据类型由系统维护' : ''"
+                :placeholder="row.itemsToggle ? row.label : '字段名'" :disabled="identityLocked(row)"
+                :title="identityLocked(row) ? '内置字段：名称与数据类型由系统维护，可拖动排序、可调列宽' : ''"
                 @update:model-value="(v: string) => $emit('label-change', row, v)" />
             </slot>
           </div>
 
           <t-select :model-value="row.dataType" size="small" class="sfcf-type" :options="dataTypeOptions"
-            :disabled="row.locked"
+            :disabled="identityLocked(row)"
             @update:model-value="(v: any) => $emit('type-change', row, String(v || ''))" />
 
           <t-tooltip content="0=按内容自适应，填写像素可固定列宽" placement="top">
@@ -86,17 +87,9 @@
           <!-- 第 91 轮：每个开关都放进定宽 flex 壳里居中。
                此前开关直接当网格项，开启「提取规则」后列宽变化会把 <t-switch> 拉宽；
                壳只负责居中，开关自身始终是 TDesign 原生 40×22 外观。 -->
-          <span v-if="showRequired" class="sfcf-swcell">
-            <t-tooltip content="必填：为空时不允许保存，标签前显示红色 *" placement="top">
-              <t-switch class="sfcf-sw" :model-value="!!row.required" size="small" :disabled="row.locked"
-                :data-sfcf-required="row.name"
-                @update:model-value="(v: any) => $emit('required-change', row, !!v)" />
-            </t-tooltip>
-          </span>
-
-          <!-- 第 96 轮：明细行没有「默认表头」语义，但**必须占住同一网格轨道**。
-               旧实现把占位格插在「必填」之前，导致该行多一格：启用字段整体右移、
-               ⋮ 折到第二行（发票设置 → 项目明细 的真机错位）。 -->
+          <!-- 第 98 轮：删除「必填」列（与发票设置抽屉口径统一）。
+               明细行没有「默认表头」语义，但**必须占住同一网格轨道**，
+               否则该行多一格：启用字段整体右移、⋮ 折到第二行。 -->
           <span v-if="row.itemsToggle" class="sfcf-blank"></span>
           <span v-else class="sfcf-swcell">
             <t-tooltip content="默认字段：重置字段筛选器时自动勾选" placement="top">
@@ -106,8 +99,9 @@
           </span>
 
           <span class="sfcf-swcell">
-            <t-switch class="sfcf-sw" :model-value="row.locked ? true : !!row.enabled" size="small" :disabled="row.locked"
-              @update:model-value="(v: any) => { if (!row.locked) $emit('enabled-change', row, !!v) }" />
+            <t-switch class="sfcf-sw" :model-value="identityLocked(row) ? true : !!row.enabled" size="small"
+              :disabled="identityLocked(row)"
+              @update:model-value="(v: any) => { if (!identityLocked(row)) $emit('enabled-change', row, !!v) }" />
           </span>
 
           <t-tooltip v-if="showExtractRule" :content="row.ruleDisabledReason || '模型未提取到该字段时，用此正则从原文唯一命中回填'"
@@ -127,7 +121,8 @@
               <!-- 第 91 轮：trigger 明确为 click。TDesign 的 Dropdown 默认 **hover** 触发，
                    鼠标点 ⋮ 什么都不发生，用户会以为「没有菜单」；
                    提示气泡是受控 visible（只在选中「删除」后打开），因此不会与 click 抢事件。 -->
-              <t-dropdown :options="row.menuOptions || defaultMenu(row)" placement="bottom-right"
+              <t-dropdown :key="`${row.name}-${row.builtinToggle ? 1 : 0}-${row.locked ? 1 : 0}`"
+                :options="row.menuOptions || defaultMenu(row)" placement="bottom-right"
                 min-column-width="104px" trigger="click"
                 @click="(ctx: any) => $emit('menu', row, ctx.value)">
                 <t-button variant="text" size="small" shape="square">
@@ -155,7 +150,7 @@
 
 <script setup lang="ts">
 import { h } from 'vue'
-import { CopyIcon, DeleteIcon } from 'tdesign-icons-vue-next'
+import { CopyIcon, DeleteIcon, LockOnIcon } from 'tdesign-icons-vue-next'
 import CompactConfirm from './CompactConfirm.vue'
 
 /** 一行字段（或来源区块标题）的渲染描述。 */
@@ -174,12 +169,15 @@ export interface StandardFieldRow {
   width?: number
   isDefault?: boolean
   enabled?: boolean
-  /** 是否必填（仅 showRequired 时生效） */
-  required?: boolean
   /** 引用字段来源（仅用于 #name 插槽渲染来源标签，不参与列配置计算） */
   refSource?: { card: string; field: string }
   /** 系统内置：名称 / 类型 / 启用不可改 */
   locked?: boolean
+  /**
+   * 第 98 轮：该字段当前是否为「内置」（可逆）。
+   * true 时 ⋮ 菜单显示「取消内置」；false/缺省显示「内置」。
+   */
+  builtinToggle?: boolean
   deletable?: boolean
   lockReason?: string
   /** items 字段：默认表头开关无意义，留空占位 */
@@ -194,8 +192,6 @@ export interface StandardFieldRow {
 
 const props = withDefaults(defineProps<{
   fields: StandardFieldRow[]
-  /** 第 90 轮：是否渲染「必填」列（Demo 沙盒启用；业务页不传，行为不变） */
-  showRequired?: boolean
   groups?: Array<{ key: string; label: string; count: number }>
   activeGroup?: string
   dataTypeOptions?: Array<{ label: string; value: string }>
@@ -221,7 +217,6 @@ defineEmits<{
   (e: 'label-change', row: StandardFieldRow, v: string): void
   (e: 'type-change', row: StandardFieldRow, v: string): void
   (e: 'width-change', row: StandardFieldRow, v: number): void
-  (e: 'required-change', row: StandardFieldRow, v: boolean): void
   (e: 'default-change', row: StandardFieldRow, v: boolean): void
   (e: 'enabled-change', row: StandardFieldRow, v: boolean): void
   (e: 'rule-change', row: StandardFieldRow, v: string): void
@@ -238,9 +233,14 @@ defineEmits<{
  *
  * 内置 / 不可删字段不再用锁图标提示，而是在同一份菜单里把「删除」置灰 ——
  * 入口位置不变、可发现性更好，也不会出现「有锁但不知道能不能删」的歧义。
+ *
+ * 第 98 轮：新增第三项可逆「内置 / 取消内置」。
+ * 非内置字段显示「内置」（点击后名称/类型灰显只读、删除置灰）；
+ * 已是内置字段显示「取消内置」，随时还原为普通可编辑/可删除字段。
+ * 状态变更随设置抽屉底部「保存」统一落库，不做即时写库。
  */
 function defaultMenu(row: StandardFieldRow) {
-  const deletable = !row.locked && row.deletable !== false
+  const deletable = deletableOf(row)
   return [
     { content: '复制', value: 'copy', prefixIcon: () => h(CopyIcon, { size: '14px' }) },
     {
@@ -252,12 +252,33 @@ function defaultMenu(row: StandardFieldRow) {
       disabled: !deletable,
       prefixIcon: () => h(DeleteIcon, { size: '14px' }),
     },
+    {
+      content: row.builtinToggle ? '取消内置' : '内置',
+      value: row.builtinToggle ? 'unset-builtin' : 'set-builtin',
+      prefixIcon: () => h(LockOnIcon, { size: '14px' }),
+    },
   ]
 }
 
 function ruleOf(name?: string): string {
   if (!name) return ''
   return props.rules[name] || ''
+}
+
+/**
+ * 字段身份是否只读（名称 / 数据类型 / 启用开关）。
+ *
+ * 两个来源必须合并：`locked` 是系统级不可变字段（状态列等，由 scope 白名单决定），
+ * `builtinToggle` 是用户本轮主动勾选的「内置」（可逆）。两者在界面上表现一致
+ * （灰显只读 + 删除置灰），但只有后者能从 ⋮ 菜单还原。
+ */
+function identityLocked(row: StandardFieldRow): boolean {
+  return !!row.locked || !!row.builtinToggle
+}
+
+/** 该行是否可删除（⋮ 菜单「删除」是否可用）—— 供 e2e 断言与调试读取。 */
+function deletableOf(row: StandardFieldRow): boolean {
+  return !identityLocked(row) && row.deletable !== false
 }
 </script>
 
@@ -337,21 +358,14 @@ function ruleOf(name?: string): string {
   /* 拖拽 | 名称 | 类型 | 列宽 | 默认 | 启用 | 操作 */
   grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
 
-  /* 第 90 轮：必填列（44px），开关列一律 width:auto + 居中，禁止被网格横向拉宽 */
-  &.has-required { grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 44px 56px 60px 68px; }
-
   &.has-rule {
     /* 拖拽 | 名称 | 类型 | 列宽 | 默认 | 启用 | 提取规则 | 操作
        第 87 轮：按 680px 最小抽屉反算 —— 固定列 24+96+52+52+52+56 = 332，
        7 个 6px 间距 = 42，剩余全部给「名称 / 提取规则」两列弹性分配，
-       保证最右侧锁标 + ⋮（56px 末列）在最小宽度下也 0 裁切。 */
+       保证最右侧锁标 + ⋮（56px 末列）在最小宽度下也 0 裁切。
+       第 98 轮：删掉 44px 的「必填」列后固定列回到 332，余量更宽。 */
     grid-template-columns: 24px minmax(92px, 1fr) 96px 52px 52px 52px minmax(88px, 1fr) 56px;
     gap: 6px;
-
-    &.has-required {
-      /* 24+96+52+44+52+52+56 = 376 固定 + 8×6 间距 = 424，余下给名称与规则两列弹性 */
-      grid-template-columns: 24px minmax(92px, 1fr) 96px 52px 44px 52px 52px minmax(88px, 1fr) 56px;
-    }
   }
 }
 

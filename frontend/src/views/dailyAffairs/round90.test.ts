@@ -52,19 +52,19 @@ test('字段行开关：定宽壳居中 + width:auto，禁止被网格横向拉�
   // 开关本体 width:auto / flex:0 0 auto —— 开不开「提取规则」都不可能被拉宽。
   assert.match(SFCL, /\.sfcf-swcell \{[\s\S]{0,160}justify-content: center;/, '开关必须放进居中的定宽壳里')
   assert.match(SFCL, /\.sfcf-sw \{[\s\S]{0,140}flex: 0 0 auto;[\s\S]{0,80}max-width: 44px;/, '开关本体禁止参与拉伸')
-  assert.equal((SFCL.match(/class="sfcf-swcell"/g) || []).length, 3, '三处开关都必须有定宽壳')
-  assert.equal((SFCL.match(/class="sfcf-sw"/g) || []).length, 3, '三处开关本体都要带 sfcf-sw')
+  // 第 98 轮：必填列移除后只剩「默认表头 / 启用字段」两个开关
+  assert.equal((SFCL.match(/class="sfcf-swcell"/g) || []).length, 2, '两个开关都必须有定宽壳')
+  assert.equal((SFCL.match(/class="sfcf-sw"/g) || []).length, 2, '两个开关本体都要带 sfcf-sw')
 })
 
-test('字段表头：必填列位于默认表头之前，且支持 showRequired 开关', () => {
+test('字段表头：开关壳只保留「默认表头 / 启用字段」两列（第 98 轮删除必填列）', () => {
   const head = SFCL.slice(SFCL.indexOf('sfcf-head'), SFCL.indexOf('sfcf-list'))
-  assert.ok(head.indexOf('必填') < head.indexOf('默认表头'), '必填必须在默认表头之前')
-  assert.match(head, /v-if="showRequired"/, '必填列由 showRequired 控制（业务页不传保持原样）')
-  assert.match(SFCL, /\(e: 'required-change'/, '必须抛出必填变更事件')
-  assert.match(SFCL, /&\.has-required \{ grid-template-columns/, '开启后网格必须新增一列')
-  // 表头与行都必须带上 has-required 才能共用到 9 列网格，否则「操作」会被挤到第二行
-  assert.match(SFCL, /class="sfcf-head" :class="\{ 'has-rule': showExtractRule, 'has-required': showRequired \}"/)
-  assert.match(SFCL, /'has-rule': showExtractRule, 'has-required': showRequired, 'is-locked'/)
+  assert.doesNotMatch(head, /必填/, '第 98 轮：必填列已整体移除（发票设置抽屉口径统一）')
+  assert.doesNotMatch(SFCL, /showRequired|required-change|data-sfcf-required/, 'showRequired 相关 props/事件/标记一并删除')
+  assert.doesNotMatch(SFCL, /has-required/, 'has-required 网格分支一并删除')
+  // 两个开关列仍在，且表头顺序为「列宽 → 默认表头 → 启用字段 → 操作」
+  assert.ok(head.indexOf('默认表头') < head.indexOf('启用字段'), '默认表头必须在启用字段之前')
+  assert.ok(head.indexOf('启用字段') < head.indexOf('操作'), '操作列必须最后')
 })
 
 test('分组胶囊：样式全局化，与生产同值（避免 Demo 出现第二种绿）', () => {
@@ -96,7 +96,8 @@ test('引用搜索：候选面板 teleport 到 body 并固定定位', () => {
 test('Demo 设置抽屉：直用生产字段列表，且只有一个「提取规则列」开关', () => {
   assert.match(DEMO, /<StandardFieldConfigList/, '必须复用生产字段列表')
   assert.doesNotMatch(DEMO, /DemoFieldConfigList/, '自造字段列表必须删除')
-  assert.match(DEMO, /show-required/, '必须启用必填列')
+  // 第 98 轮：Demo 与发票设置抽屉口径统一，必填列一并移除
+  assert.doesNotMatch(DEMO, /show-required|@required-change/, '第 98 轮：Demo 不再渲染必填开关列')
   // 第 91 轮：底部新增行在共享组件里整体删除，Demo 不再传 show-add
   assert.doesNotMatch(SFCL, /sfcf-add/, '共享字段列表不得再有底部新增行')
   assert.doesNotMatch(DEMO, /show-add/, 'Demo 也不再需要控制新增行')

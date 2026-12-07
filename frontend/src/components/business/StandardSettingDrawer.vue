@@ -147,6 +147,13 @@ const props = withDefaults(defineProps<{
    * 点底部唯一「保存」一次性落库字段配置 + 提取规则 + 高级 Prompt。
    */
   showExtractRule?: boolean
+  /**
+   * 第 98 轮：内容区由 `#content` 插槽接管时，底栏「保存」需要回调到插槽组件的
+   * 提交方法（插槽内没有 FleetCertPanel 的 panelRef）。
+   * 传入该组件实例后，底栏保存会先 `await contentRef.saveAll()`，
+   * 返回 false 或抛错则不关抽屉（保持草稿，让用户修正）。
+   */
+  contentRef?: any
   /** 直出模式下仍显示「证照名称 / 分类名」输入（车队一卡一设改名用）。 */
   showCategoryName?: boolean
   /**
@@ -192,6 +199,7 @@ const props = withDefaults(defineProps<{
   flatCertTabs: false,
   showExtractRule: false,
   showCategoryName: false,
+  contentRef: null,
 })
 
 const emit = defineEmits<{
@@ -208,8 +216,10 @@ const drawerVisible = computed({
 const activeTab = ref('fields')
 const extractRef = ref()
 
-/** 第 85 轮：规则合入字段行后多一列「提取规则」，抽屉放宽到 1000px。 */
-const drawerWidth = computed(() => (props.showExtractRule ? 'min(1000px, 96vw)' : 'min(760px, 95vw)'))
+/** 第 85 轮：规则合入字段行后多一列「提取规则」，抽屉放宽到 1000px。
+ *  第 98 轮：插槽接管内容区（发票一卡一设）时同样需要宽度，取 1000px。 */
+const drawerWidth = computed(() =>
+  (props.showExtractRule || props.contentRef ? 'min(1000px, 96vw)' : 'min(760px, 95vw)'))
 
 // 当前正在编辑的分类：进入抽屉时取 initialCategory，之后由 FleetCertPanel 广播
 const currentCategory = ref('')
@@ -321,6 +331,12 @@ async function onFooterConfirm() {
     // 用户在两个标签之间来回配置，点一次「保存」必须全部生效。
     if (certTab.value !== '__rules__') await panelRef.value?.commitPendingEdit?.()
     if (rulesVisited.value && (certTab.value === '__rules__' || props.flatCertTabs)) await extractRef.value?.save?.()
+    // 第 98 轮：内容区由插槽接管（发票一卡一设）时，保存委托给插槽组件。
+    // 返回 false = 校验失败/写库失败，抽屉保持打开让用户修正。
+    if (props.contentRef?.saveAll) {
+      const ok = await props.contentRef.saveAll()
+      if (ok === false) return
+    }
   } catch {
     // 提交失败由面板自己提示（校验错误），抽屉保持打开让用户修正
     return

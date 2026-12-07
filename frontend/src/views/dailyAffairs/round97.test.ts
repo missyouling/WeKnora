@@ -25,6 +25,8 @@ const GO_LIST = read('../../../../internal/handler/knowledge_list.go')
 // ① 卡片结构
 
 test('R97-1 卡片常量：4 张固定卡，顺序与产品定版一致，无「已收录发票」', () => {
+  // 第 98 轮：卡片升级为后端数据层（invoiceCards.ts），invoiceSubTabs.ts 保留
+  // 静态常量作为「接口不可用/首屏未就绪」的兜底定义，两者顺序必须一致。
   assert.match(TABS, /export const INVOICE_CARDS: readonly InvoiceCardDef\[\] = \[/)
   const body = TABS.slice(TABS.indexOf('export const INVOICE_CARDS'), TABS.indexOf('/** 默认激活的卡片'))
   // 前 3 张是真实分类名（同时是筛选值），历史记录用英文 key（= HISTORY_CARD_KEY），
@@ -36,7 +38,7 @@ test('R97-1 卡片常量：4 张固定卡，顺序与产品定版一致，无「
   assert.match(TABS, /system: true/, '历史记录是系统内置卡')
   assert.match(TABS, /label: '历史记录'/, '历史记录卡片展示中文名')
   assert.equal(TABS.indexOf("export const HISTORY_CARD_KEY"), Math.min(
-    TABS.indexOf('export const HISTORY_CARD_KEY'),
+    TABS.indexOf("export const HISTORY_CARD_KEY"),
     TABS.indexOf('export const INVOICE_CARDS'),
   ), 'HISTORY_CARD_KEY 必须先于 INVOICE_CARDS 定义（后者引用它）')
 })
@@ -46,7 +48,9 @@ test('R97-2 页面不再出现「已收录发票」，历史卡不再打开抽�
   assert.doesNotMatch(INV, /FleetUploadHistoryDrawer/, '历史记录改为页面内列表，抽屉引用必须删除')
   assert.match(INV, /<InvoiceHistoryPanel v-if="activeCard === HISTORY_CARD_KEY"/)
   assert.match(INV, /const activeCard = ref<string>\(DEFAULT_CARD_KEY\)/)
-  assert.match(INV, /cardCountOf\(c\.key, \(n\) => catCount\[n\] \|\| 0\)/, '卡片计数 = 子标签之和')
+  // 第 98 轮：卡片集合来自后端数据层，计数改走 cardCountOfCards（口径不变：胶囊之和）
+  assert.match(INV, /cardCountOfCards\(invoiceCards\.value, c\.key, \(n\) => catCount\[n\] \|\| 0\)/,
+    '卡片计数 = 子标签之和')
 })
 
 // ---------------------------------------------------------------------------
@@ -66,7 +70,9 @@ test('R97-4 默认选中与反查：能耗默认电费、其它默认办公费�
   assert.match(TABS, /export function defaultCategoryOf/)
   assert.match(TABS, /return card\.tabs\.length \? card\.tabs\[0\] : card\.key/)
   assert.match(TABS, /export function cardKeyOfCategory/)
-  assert.match(INV, /activeSubTab = ref<string>\(defaultCategoryOf\(DEFAULT_CARD_KEY\)\)/)
+  // 第 98 轮：默认分类由卡片数据层在加载完成后校正（卡片集合是异步的）
+  assert.match(INV, /const activeSubTab = ref<string>\(''\)/)
+  assert.match(INV, /activeSubTab\.value = defaultCategoryOfCards\(invoiceCards\.value, activeCard\.value\)/)
   assert.match(INV, /const uploadTargetLabel = computed/)
 })
 

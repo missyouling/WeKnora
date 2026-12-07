@@ -347,7 +347,7 @@
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { ref, reactive, computed, onMounted, watch, nextTick, h } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { CopyIcon, DeleteIcon } from 'tdesign-icons-vue-next'
+import { CopyIcon, DeleteIcon, LockOnIcon } from 'tdesign-icons-vue-next'
 import { useExtractCatalog } from './useExtractCatalog'
 import { createFleetCategory, updateFleetCategory, deleteFleetCategory, sortFleetCategories, listFleetRecords, listFleetCertGroups, createFleetCertGroup, deleteFleetCertGroup, listFleetGroupAliases, upsertFleetGroupAlias, getExtractConfig, saveExtractConfig, type ExtractFieldConfig } from '@/api/fleet'
 import { getScope, labelOf, isBuiltinFieldOf } from '../../registry'
@@ -1876,8 +1876,13 @@ function setFieldInputRef(name: string, el: any) {
 const fieldMenuOptions = (fd: any) => {
   // 第 91 轮：菜单固定两项「图标 + 2 字文案」。不可删时**保留删除项并置灰**，
   // 而不是隐藏 —— 隐藏会让人以为这份配置没有删除能力，也不利于发现「为何不能删」。
-  const deletable = !isBuiltinField(fd) && !isLockedStatus(fd) && !usedFields.value.has(fd?.name)
-  return [
+  // 第 98 轮：追加第三项可逆「内置 / 取消内置」。
+  // 系统级锁定字段（状态列）与 scope 契约字段（invoiceType 等）不可逆，不给该入口 ——
+  // 放开它们会让六同步的硬编码键被删除，列表/抽屉/提取三处静默失效。
+  const hardLocked = isLockedStatus(fd) || isBuiltinField(fd)
+  const builtinNow = !!fd?.builtin && !hardLocked
+  const deletable = !hardLocked && !builtinNow && !usedFields.value.has(fd?.name)
+  const opts: any[] = [
     { content: '复制', value: 'copy', prefixIcon: () => h(CopyIcon, { size: '14px' }) },
     {
       content: '删除',
@@ -1888,12 +1893,24 @@ const fieldMenuOptions = (fd: any) => {
       prefixIcon: () => h(DeleteIcon, { size: '14px' }),
     },
   ]
+  if (!hardLocked) {
+    opts.push({
+      content: builtinNow ? '取消内置' : '内置',
+      value: builtinNow ? 'unset-builtin' : 'set-builtin',
+      prefixIcon: () => h(LockOnIcon, { size: '14px' }),
+    })
+  }
+  return opts
 }
 function onFieldMenu(fd: any, value: string) {
   if (value === 'copy') void duplicateField(fd)
-  else if (value === 'delete') {
-    if (isBuiltinField(fd) || isLockedStatus(fd) || usedFields.value.has(fd?.name)) {
-      MessagePlugin.warning('系统内置或已被引用的字段不可删除，可复制后修改副本')
+  else if (value === 'set-builtin' || value === 'unset-builtin') {
+    // 只改内存草稿，随抽屉底部「保存」统一落库（与列宽/改名同一生命周期）
+    fd.builtin = value === 'set-builtin'
+    MessagePlugin.success(fd.builtin ? '已设为内置字段，保存后生效' : '已取消内置，保存后生效')
+  } else if (value === 'delete') {
+    if (isBuiltinField(fd) || isLockedStatus(fd) || !!fd?.builtin || usedFields.value.has(fd?.name)) {
+      MessagePlugin.warning('内置或已被引用的字段不可删除，可先取消内置或复制后修改副本')
       return
     }
     fieldDelPop.value = fd
@@ -1957,8 +1974,13 @@ const sfclRows = computed<StandardFieldRow[]>(() => fieldRows.value.map((row: an
   }
   const fd: any = row.fd
   const locked = isLockedStatus(fd)
-  const builtin = isBuiltinField(fd)
+  // hardBuiltin：scope 白名单里的契约字段（invoiceType / extractStatus / tags…）。
+  // 它们由六同步硬编码键消费，一旦允许「取消内置」并删除，列表/抽屉/提取三处会静默失效。
+  const hardBuiltin = isBuiltinField(fd)
   const used = usedFields.value.has(String(fd?.name || ''))
+  // 第 98 轮：用户可逆「内置」标记（fd.builtin）。与 hardBuiltin 复用同一个
+  // subs.builtin 键（后端语义就是「允许改文案与宽度、禁止删除」），但契约字段不参与可逆。
+  const userBuiltin = !!fd?.builtin && !hardBuiltin
   return {
     key: row.key,
     kind: 'field' as const,
@@ -1969,11 +1991,14 @@ const sfclRows = computed<StandardFieldRow[]>(() => fieldRows.value.map((row: an
     width: Number(fd?.width) || 0,
     isDefault: !!fd?.isDefault,
     enabled: !!fd?.enabled,
-    locked,
-    deletable: !builtin && !locked && !used,
-    lockReason: (builtin || locked)
+    locked: locked || hardBuiltin || userBuiltin,
+    builtinToggle: userBuiltin,
+    deletable: !hardBuiltin && !locked && !userBuiltin && !used,
+    lockReason: (hardBuiltin || locked)
       ? '系统内置字段，不可删除（可复制）'
-      : (used ? '该字段已被证照记录引用，不能删除（可复制）' : ''),
+      : userBuiltin
+        ? '已设为内置字段，取消内置后可删除'
+        : (used ? '该字段已被证照记录引用，不能删除（可复制）' : ''),
     itemsToggle: fd?.dataType === 'items',
     ruleDisabled: locked,
     ruleDisabledReason: locked ? '系统内置字段无需提取规则' : '',

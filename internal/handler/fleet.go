@@ -72,6 +72,11 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 			logger.Infof(ctx, "invoice sub-tabs migrate97: total=%d migrated=%d fallback=%d retired=%d",
 				st.Total, st.EnergyMigrated+st.MiscMigrated, st.EnergyFallback, st.CategoriesFixed)
 		}
+		// 第 98 轮：建立四张内置发票卡片（fleet_cert_groups）并把分类挂到对应卡片。
+		// 必须在子分类迁移之后：迁移会把记录改写成 8 个子分类名，卡片归属按分类名匹配。
+		if err := h.DaMigrateInvoiceCards98(ctx); err != nil {
+			logger.Warnf(ctx, "invoice cards migrate98 failed: %v", err)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()
@@ -1159,9 +1164,17 @@ func (h *FleetHandler) CreateFleetCategory(c *gin.Context) {
 	}
 	req.GroupID = strings.TrimSpace(req.GroupID)
 	if req.GroupID != "" {
+		// 第 98 轮：分组归属的租户口径必须与分类一致 —— 业务 scope（发票/合同/制度…）
+		// 的分类是全局 tenant_id=0 配置，它挂的卡片分组（发票卡片）同样是全局行。
+		// 旧实现一律按当前租户（10000）查分组，于是发票侧「新增胶囊分组」恒报
+		// 「证照分组不存在」（分组实际存在，只是 tenant_id=0）。
+		groupTenant := int64(tenantID)
+		if isBusinessCategoryScope(req.Scope) {
+			groupTenant = 0
+		}
 		var grp types.FleetCertGroup
 		if err := h.db.WithContext(ctx).
-			Where("id = ? AND tenant_id = ? AND parent_scope = ? AND deleted_at IS NULL", req.GroupID, tenantID, req.Scope).
+			Where("id = ? AND tenant_id = ? AND parent_scope = ? AND deleted_at IS NULL", req.GroupID, groupTenant, req.Scope).
 			First(&grp).Error; err != nil {
 			c.Error(errors.NewBadRequestError("证照分组不存在"))
 			return
@@ -1607,7 +1620,14 @@ func (h *FleetHandler) ListFleetCertGroups(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID, _ := fleetTenantID(c)
 	parentScope := strings.TrimSpace(c.Query("parent_scope"))
-	q := h.db.WithContext(ctx).Where("tenant_id = ? AND deleted_at IS NULL", tenantID)
+	// 第 98 轮：业务 scope（发票）的卡片是全局 tenant_id=0 行，读取口径必须与
+	// invoiceCardRows / CreateFleetCategory 的归属校验一致，否则前端按 parent_scope
+	// 拉分组时永远拿到空数组。
+	groupTenant := int64(tenantID)
+	if isBusinessCategoryScope(parentScope) {
+		groupTenant = 0
+	}
+	q := h.db.WithContext(ctx).Where("tenant_id = ? AND deleted_at IS NULL", groupTenant)
 	if parentScope != "" {
 		q = q.Where("parent_scope = ?", parentScope)
 	}

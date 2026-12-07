@@ -17,9 +17,43 @@
     <!-- KB 存在：主界面 -->
     <div v-else class="invoice-main biz-main">
       <!-- 概览紧凑卡（中台 DashboardKpiGroup 组件，type-card 范式） -->
-      <div class="overview-group">
+      <!-- 第 98 轮：动态自定义卡片 —— 末尾悬停 3 秒浮现「+ 添加分类」虚线卡，
+           非内置业务卡长按 3 秒进入编辑态（行内改名 + 右上角删除）。 -->
+      <div class="overview-group" @mouseenter="onCardStripEnter" @mouseleave="onCardStripLeave">
         <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
-          @card-click="onOverviewCardClick" />
+          :long-press-ms="3000" @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
+          <template #card-overlay="{ card }">
+            <template v-if="editingCardKey === card.key">
+              <!-- 编辑态：行内改名输入框 + 右上角删除图标（删除走 CompactConfirm 二次确认） -->
+              <div class="card-edit-mask" data-card-edit-mask @click.stop>
+                <t-input v-model="editingCardName" size="small" class="card-edit-input"
+                  :data-card-rename-input="card.key" @enter="commitCardRename" @blur="commitCardRename" />
+              </div>
+              <CompactConfirm :visible="deleteCardVisible" placement="bottom-right"
+                :content="`确定删除卡片「${card.label}」？该卡片下的分组与字段配置将一并清除。`"
+                @confirm="doDeleteCard" @cancel="deleteCardVisible = false"
+                @update:visible="(v: boolean) => { if (!v) deleteCardVisible = false }">
+                <button type="button" class="card-del-btn" data-card-delete :title="`删除「${card.label}」`"
+                  @click.stop="askDeleteCard(card)">
+                  <t-icon name="delete" size="13px" />
+                </button>
+              </CompactConfirm>
+            </template>
+          </template>
+          <template #after>
+            <!-- 悬停 3 秒后浮现的添加卡（虚线） -->
+            <transition name="card-add-fade">
+              <div v-if="addCardVisible" class="card-add-slot" data-card-add-slot>
+                <t-input v-if="addCardEditing" v-model="addCardName" size="small" class="card-add-input"
+                  data-card-add-input placeholder="分类名称" @enter="commitAddCard" @blur="commitAddCard" />
+                <button v-else type="button" class="card-add-btn" data-card-add-btn @click="startAddCard">
+                  <t-icon name="add" size="16px" />
+                  <span>添加分类</span>
+                </button>
+              </div>
+            </transition>
+          </template>
+        </DashboardKpiGroup>
       </div>
 
       <!-- 发票列表 -->
@@ -232,9 +266,15 @@
     <!-- 创建知识库向导 -->
     <BusinessKbWizard v-model:visible="wizardVisible" kb-name="日常事务-发票" kb-desc="发票管理固定使用专用知识库，名称不可修改" description-placeholder="用于存放并解析电子发票，自动提取发票字段" default-description="用于存放并解析电子发票，自动提取发票字段" model-tip="提取模型将复用下方「对话模型」，用于解析发票字段。若列表为空，请先在系统设置中添加模型。" @created="onKbCreated" />
 
-    <!-- 设置抽屉（字段定义 + 提取规则双 Tab） -->
-    <StandardSettingDrawer v-model:visible="invoiceSettingsVisible" :kb-id="kbId || ''"
-      :initial-category="filterInvoiceType" @saved="() => reloadColumns(true)" />
+    <!-- 设置抽屉：第 98 轮改为「一卡一设」—— 标题 `{当前卡片名}设置`，
+         每个业务卡片一个独立抽屉（历史记录卡用它自己的面板设置，见 InvoiceHistoryPanel）。 -->
+    <InvoiceCardSettingsDrawer v-model:visible="invoiceSettingsVisible" :kb-id="kbId || ''"
+      :card="settingsCard" :active-category="settingsCategory"
+      @saved="() => reloadColumns(true)" @cards-changed="reloadInvoiceCards"
+      @width-preview="onSettingsWidthPreview" />
+
+    <!-- 删除卡片的二次确认已内联到卡片右上角删除按钮（CompactConfirm 包裹 trigger），
+         独立气泡会让「点删除 → 气泡出现在抽屉左上角」错位，故不再单独挂载。 -->
 
     <!-- 上传弹窗（对齐车队：分类选择 + 拖拽/选择/粘贴 + 进度） -->
     <!-- 上传发票：分类由当前所在卡片/子标签决定，弹窗内不再给分类下拉（第 97 轮） -->
@@ -399,20 +439,24 @@ import type { FilterFieldSpec, FilterState } from './businessFilter'
 import TagEditDialog from '@/views/knowledge/components/TagEditDialog.vue'
 import KbTagManageDrawer from '@/views/knowledge/components/KbTagManageDrawer.vue'
 import BusinessKbWizard from './BusinessKbWizard.vue'
+import BusinessEmptyState from './BusinessEmptyState.vue'
 import InvoiceHistoryPanel from './InvoiceHistoryPanel.vue'
+import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
+import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import {
-  INVOICE_CARDS, HISTORY_CARD_KEY, DEFAULT_CARD_KEY,
-  cardOf, cardCountOf, cardKeyOfCategory, defaultCategoryOf, defaultMonthRange, subTabsOf,
-} from './invoiceSubTabs'
+  HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultMonthRange,
+  useInvoiceCards, cardOfCards, cardCountOfCards, cardKeyOfCategoryIn, defaultCategoryOfCards,
+} from './invoiceCards'
+import {
+  createInvoiceCard, updateInvoiceCard, deleteInvoiceCard,
+} from '@/api/fleet'
 import DashboardKpiGroup from '@/components/business/DashboardKpiGroup.vue'
 import BusinessParseStatusBar from '@/components/business/BusinessParseStatusBar.vue'
-import StandardSettingDrawer from '@/components/business/StandardSettingDrawer.vue'
 import FleetUploadDialog from './FleetUploadDialog.vue'
 import { parseExtractQuality } from './extractQuality'
 import { extractFieldLabel } from './extractFieldMeta'
 import { useBusinessPolling } from '@/composables/useBusinessPolling'
 import { isExtractInProgress } from '@/composables/extractConflict'
-
 // 表头右侧滚动条轨道遮罩（实测，四模块 + 能耗统一）
 const { headerFixStyle, measureTableHeaderFix } = useTableHeaderFix()
 
@@ -574,8 +618,9 @@ const loadingMore = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 const keyword = ref('')
-// 当前分类（对外唯一轴）：能耗/其它卡片下是子标签，通行费卡片是卡名
-const filterInvoiceType = ref<string>(defaultCategoryOf(DEFAULT_CARD_KEY))
+// 当前分类（对外唯一轴）：有胶囊的卡片下是子标签，无胶囊的卡片是卡名。
+// 第 98 轮卡片来自后端，首屏尚未就绪时先留空，由 reloadInvoiceCards 校正。
+const filterInvoiceType = ref<string>('')
 
 // ---- 台账概览看板（对标车辆档案：档案质量 / 当月看板 / 类型分布） ----
 const overviewStats = ref<any>(null)
@@ -600,15 +645,38 @@ const loadInvoiceOverview = async () => {
     overviewLoaded.value = true
   }
 }
-// ---- 卡片 / 子标签状态（第 97 轮） ----
-// activeCard 是四张固定卡之一（能耗 / 通行费 / 其它 / 历史记录），
-// activeSubTab 是卡片下的分类（能耗=电/水/气/油，其它=办公/快递/收据/其它发票）。
-// filterInvoiceType 仍是对外的"当前分类"，与 activeSubTab 恒等（无子标签的卡=卡名），
+// ---- 卡片 / 子标签状态（第 97 轮静态四卡 → 第 98 轮动态卡片） ----
+// activeCard 是「卡片 id」（内置卡为固定 id，历史记录归一成 history），
+// activeSubTab 是卡片下的分类名（= 胶囊分组 = 方块标签）。
+// filterInvoiceType 仍是对外的"当前分类"，与 activeSubTab 恒等（无胶囊的卡=卡名），
 // 这样列表接口 / 字段配置 / 上传落库 / 抽屉全部走同一根轴，不需要第二套概念。
+const { cards: invoiceCards, load: loadInvoiceCards, set: setInvoiceCards } = useInvoiceCards()
 const activeCard = ref<string>(DEFAULT_CARD_KEY)
-const activeSubTab = ref<string>(defaultCategoryOf(DEFAULT_CARD_KEY))
-const subTabOptions = computed<string[]>(() => subTabsOf(activeCard.value))
+const activeSubTab = ref<string>('')
+const subTabOptions = computed<string[]>(() => {
+  const c = cardOfCards(invoiceCards.value, activeCard.value)
+  return c?.tabs || []
+})
 const historyPanelRef = ref<any>(null)
+
+/** 卡片数据加载（首屏 + 增删改后强制刷新）。 */
+const reloadInvoiceCards = async (force = false) => {
+  await loadInvoiceCards(force)
+  // 卡片集合变化后校正当前激活卡（被删的卡 / 首次加载后的真实 id）
+  if (!cardOfCards(invoiceCards.value, activeCard.value)) {
+    activeCard.value = invoiceCards.value.find((c) => !c.system)?.key || DEFAULT_CARD_KEY
+  }
+  if (activeCard.value !== HISTORY_CARD_KEY) {
+    const tabs = subTabOptions.value
+    const valid = tabs.length ? tabs : [cardOfCards(invoiceCards.value, activeCard.value)?.label || '']
+    if (!valid.includes(filterInvoiceType.value)) {
+      activeSubTab.value = valid[0] || ''
+      filterInvoiceType.value = activeSubTab.value
+    } else {
+      activeSubTab.value = filterInvoiceType.value
+    }
+  }
+}
 
 const overviewCards = computed(() => {
   const st = overviewStats.value || {}
@@ -625,7 +693,7 @@ const overviewCards = computed(() => {
     : parseFailed > 0
       ? `${parseFailed} 份解析失败`
       : '无异常文件'
-  return INVOICE_CARDS.map((c) => {
+  return invoiceCards.value.map((c) => {
     if (c.system) {
       // 历史记录卡：计数是已上传文件数（含解析失败），点击切到页面内文件台账
       return {
@@ -637,7 +705,7 @@ const overviewCards = computed(() => {
       key: c.key,
       label: c.label,
       icon: c.icon,
-      value: `${cardCountOf(c.key, (n) => catCount[n] || 0)}`,
+      value: `${cardCountOfCards(invoiceCards.value, c.key, (n) => catCount[n] || 0)}`,
       unit: '张',
       sub: '',
       cls: 'is-type',
@@ -649,7 +717,7 @@ const overviewCards = computed(() => {
 
 /** 切卡片：重置子标签、日期回到当月、清空多选。 */
 function switchCard(key: string) {
-  const next = cardOf(key) ? key : DEFAULT_CARD_KEY
+  const next = cardOfCards(invoiceCards.value, key) ? key : DEFAULT_CARD_KEY
   if (next === activeCard.value) return
   activeCard.value = next
   clearSelectionSafe()
@@ -658,7 +726,7 @@ function switchCard(key: string) {
     loadInvoiceOverview()
     return
   }
-  activeSubTab.value = defaultCategoryOf(next)
+  activeSubTab.value = defaultCategoryOfCards(invoiceCards.value, next)
   filterInvoiceType.value = activeSubTab.value
   // 切卡片默认回到"当月"——这是本轮的性能与可读性主诉求（历史月份可手动改/清空）
   dateRange.value = defaultMonthRange()
@@ -666,6 +734,147 @@ function switchCard(key: string) {
 
 const onOverviewCardClick = (card: any) => {
   switchCard(String(card?.typeValue || card?.key || ''))
+}
+
+// ---------------------------------------------------------------------------
+// 第 98 轮：动态卡片交互（悬停 3 秒新增 / 长按 3 秒编辑 / 删除）
+// ---------------------------------------------------------------------------
+const addCardVisible = ref(false)
+const addCardEditing = ref(false)
+const addCardName = ref('')
+const editingCardKey = ref('')
+const editingCardName = ref('')
+const deleteCardVisible = ref(false)
+const deleteCardTarget = ref<any>(null)
+let hoverTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 悬停满 3 秒浮现「+ 添加分类」虚线卡；离开立即收起（未进入输入态时）。 */
+function onCardStripEnter() {
+  if (addCardVisible.value) return
+  if (hoverTimer) clearTimeout(hoverTimer)
+  hoverTimer = setTimeout(() => {
+    hoverTimer = null
+    addCardVisible.value = true
+  }, 3000)
+}
+function onCardStripLeave() {
+  if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null }
+  // 已进入输入态时不收起，避免用户输入到一半卡片消失
+  if (!addCardEditing.value) addCardVisible.value = false
+}
+
+function startAddCard() {
+  addCardEditing.value = true
+  addCardName.value = ''
+}
+
+/** 失焦/回车保存新卡片；后端同事务创建 1 个同名初始分组。 */
+async function commitAddCard() {
+  const name = addCardName.value.trim()
+  if (!addCardEditing.value) return
+  if (!name) {
+    addCardEditing.value = false
+    addCardName.value = ''
+    addCardVisible.value = false
+    return
+  }
+  addCardEditing.value = false
+  try {
+    const res: any = await createInvoiceCard({ name })
+    const rows = Array.isArray(res?.data) ? res.data : []
+    if (rows.length) setInvoiceCards(rows)
+    addCardName.value = ''
+    addCardVisible.value = false
+    MessagePlugin.success(`已新增分类「${name}」`)
+    await reloadInvoiceCards(true)
+    // 新增后自动切到新卡，用户可立即配置字段
+    const hit = invoiceCards.value.find((c) => c.label === name)
+    if (hit) switchCard(hit.key)
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '新增分类失败')
+  }
+}
+
+/** 长按 3 秒进入编辑态（内置卡与系统卡不响应）。 */
+function onCardLongPress(card: any) {
+  const target = cardOfCards(invoiceCards.value, String(card?.typeValue || card?.key || ''))
+  if (!target || target.builtin) return
+  editingCardKey.value = target.key
+  editingCardName.value = target.label
+}
+
+async function commitCardRename() {
+  const key = editingCardKey.value
+  const name = editingCardName.value.trim()
+  if (!key) return
+  const card = cardOfCards(invoiceCards.value, key)
+  editingCardKey.value = ''
+  if (!card || !name || name === card.label) return
+  try {
+    const res: any = await updateInvoiceCard(key, { name })
+    const rows = Array.isArray(res?.data) ? res.data : []
+    if (rows.length) setInvoiceCards(rows)
+    MessagePlugin.success('分类已重命名')
+    await reloadInvoiceCards(true)
+    // 改名会级联分类名：当前若停在该卡片，需要同步 filterInvoiceType
+    if (activeCard.value === key) {
+      activeSubTab.value = defaultCategoryOfCards(invoiceCards.value, key)
+      filterInvoiceType.value = activeSubTab.value
+      await reloadColumns(true)
+      loadFiles(true)
+    }
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '重命名失败')
+  }
+}
+
+function askDeleteCard(card: any) {
+  const target = cardOfCards(invoiceCards.value, String(card?.key || ''))
+  if (!target) return
+  if (target.builtin) {
+    MessagePlugin.warning('内置卡片不可删除')
+    return
+  }
+  deleteCardTarget.value = target
+  deleteCardVisible.value = true
+}
+
+async function doDeleteCard() {
+  const target = deleteCardTarget.value
+  deleteCardVisible.value = false
+  deleteCardTarget.value = null
+  if (!target) return
+  try {
+    const res: any = await deleteInvoiceCard(target.key)
+    const rows = Array.isArray(res?.data) ? res.data : []
+    if (rows.length) setInvoiceCards(rows)
+    MessagePlugin.success('分类已删除')
+    await reloadInvoiceCards(true)
+    await reloadColumns(true)
+    loadFiles(true)
+  } catch (e: any) {
+    // 后端守卫：卡片下任一分类存在记录时返回 409
+    MessagePlugin.warning(e?.message || '当前分类存在记录，无法删除')
+  }
+}
+
+// ---- 设置抽屉：一卡一设 ----
+const settingsCard = computed(() => {
+  if (activeCard.value === HISTORY_CARD_KEY) return null
+  return cardOfCards(invoiceCards.value, activeCard.value) || null
+})
+const settingsCategory = computed(() => activeSubTab.value)
+
+/** 列宽实时预览：抽屉里改列宽时立即套用到当前分类的列定义。 */
+function onSettingsWidthPreview(payload: { category: string; widths: Record<string, number> }) {
+  if (payload.category !== filterInvoiceType.value) return
+  const map = payload.widths || {}
+  // customColumns 是列表列的权威草稿：宽度改了直接生效（effectiveColumns 会重算）
+  customColumns.value = customColumns.value.map((c: any) => {
+    const w = map[c.key]
+    if (w === undefined) return c
+    return { ...c, width: Number(w) || 0 }
+  })
 }
 
 /**
@@ -1343,6 +1552,9 @@ const loadTypeOptions = async () => {
 const lastColType = ref('')
 const reloadColumns = async (force = false) => {
   try {
+    // 第 98 轮：卡片与分类是同一次加载的两个视图 —— 先保证卡片集合就绪，
+    // 否则「当前卡片 → 胶囊 → 当前分类」这条链拿不到权威值（页面会停在空分类）。
+    if (force || !invoiceCards.value.length) await loadInvoiceCards(force)
     // 分类缓存：切换类型时直接用已拉取的分类重建列（省一次请求、切换更快）；
     // 仅首次进入或设置保存/六同步事件（force=true）时重新请求后端
     let cats: any[] = force ? [] : invoiceCats.value
@@ -1350,6 +1562,24 @@ const reloadColumns = async (force = false) => {
       const res: any = await listFleetCategories({ scope: 'invoice' })
       cats = res?.data || []
       invoiceCats.value = cats
+    }
+    // 路由带来的分类名在这里落地：卡片集合已就绪，可反查所属卡片
+    if (routeQueryCategory) {
+      const cat = routeQueryCategory
+      routeQueryCategory = ''
+      const card = cardKeyOfCategoryIn(invoiceCards.value, cat)
+      if (card) activeCard.value = card
+      activeSubTab.value = subTabOptions.value.includes(cat)
+        ? cat : defaultCategoryOfCards(invoiceCards.value, card)
+      filterInvoiceType.value = cat
+    }
+    // 卡片集合变化后校正激活卡（首次加载时 activeCard 还是静态兜底 key）
+    if (!cardOfCards(invoiceCards.value, activeCard.value)) {
+      activeCard.value = invoiceCards.value.find((c) => !c.system)?.key || DEFAULT_CARD_KEY
+    }
+    if (!filterInvoiceType.value) {
+      activeSubTab.value = defaultCategoryOfCards(invoiceCards.value, activeCard.value)
+      filterInvoiceType.value = activeSubTab.value
     }
     // 列表列按「当前选中分类」的字段配置生成（六同步：列表/筛选器/编辑抽屉同源）。
     // 自定义分类（如三联收据）显示自己配置的中文字段；未配置字段的分类回退普通发票字段。
@@ -1403,8 +1633,8 @@ const reloadColumns = async (force = false) => {
 // 并同步 activeCard —— 旧链接带 `?type=通行费发票` 也能正确高亮对应卡片。
 const ensureInvoiceType = () => {
   if (activeCard.value === HISTORY_CARD_KEY) return
-  const tabs = subTabsOf(activeCard.value)
-  const valid = tabs.length ? tabs : [activeCard.value]
+  const tabs = subTabOptions.value
+  const valid = tabs.length ? tabs : [cardOfCards(invoiceCards.value, activeCard.value)?.label || '']
   if (valid.includes(filterInvoiceType.value)) {
     activeSubTab.value = filterInvoiceType.value
     return
@@ -1507,17 +1737,21 @@ const uploadTypeOptions = computed(() => {
 // 用户只需拖文件，不再选分类 —— 分类错了就切标签再传。
 const uploadTypeValue = computed(() => `invoice__${filterInvoiceType.value || activeCard.value}`)
 // 弹窗顶部的轻量归属提示：上传至 能耗发票 / 电费发票
-const uploadTargetLabel = computed(() => (subTabOptions.value.length
-  ? `${activeCard.value} / ${activeSubTab.value}`
-  : activeCard.value))
+// 第 98 轮：activeCard 是卡片 **id**（自定义卡为 invoice-card-xxx），
+// 提示文案必须换成卡片名，否则真机上会显示「上传至 invoice-card-energy / 电费发票」。
+const uploadTargetLabel = computed(() => {
+  const cardName = cardOfCards(invoiceCards.value, activeCard.value)?.label || activeCard.value
+  return subTabOptions.value.length ? `${cardName} / ${activeSubTab.value}` : cardName
+})
 const onUploadDone = async (typeName?: string) => {
   // 上传完成联动：本次落库的分类就是当前子标签（弹窗已锁定分类），
   // 但仍按传入值反推卡片，兼容"在 A 卡片上传、结果落在 B 分类"的历史语义。
   if (typeName) {
-    const card = cardKeyOfCategory(typeName)
+    const card = cardKeyOfCategoryIn(invoiceCards.value, typeName)
     if (card !== activeCard.value) {
       activeCard.value = card
-      activeSubTab.value = subTabOptions.value.includes(typeName) ? typeName : defaultCategoryOf(card)
+      activeSubTab.value = subTabOptions.value.includes(typeName)
+        ? typeName : defaultCategoryOfCards(invoiceCards.value, card)
     } else if (subTabOptions.value.includes(typeName)) {
       activeSubTab.value = typeName
     }
@@ -2352,15 +2586,21 @@ const onCategoriesChanged = () => {
 // 背景与表头 th 同令牌（container）→ 主题切换同步变色，无色差残留 ----
 
 // ---- 生命周期 ----
+/**
+ * 路由带来的分类名（`?type=电费发票`）。
+ *
+ * 第 98 轮卡片改为异步加载：onMounted 时卡片集合还没到，无法立刻反查卡片。
+ * 这里先记住目标分类，等 reloadInvoiceCards 完成后在 reloadColumns 里落地。
+ */
+let routeQueryCategory = ''
+
 onMounted(() => {
   installListFootHoistAll()
   // 路由 query 回填：type / failed 直达状态。
   // type 可能是子分类（电费发票）也可能是卡片名（通行费发票），统一反查卡片。
   if (typeof route.query.type === 'string' && route.query.type) {
-    const cat = route.query.type
-    activeCard.value = cardKeyOfCategory(cat)
-    activeSubTab.value = subTabsOf(activeCard.value).includes(cat) ? cat : defaultCategoryOf(activeCard.value)
-    filterInvoiceType.value = cat
+    routeQueryCategory = route.query.type
+    filterInvoiceType.value = routeQueryCategory
   }
   // 第 97 轮：默认「当月开票日期」（清空后看全部历史）
   dateRange.value = defaultMonthRange()
@@ -2437,6 +2677,85 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 .overview-group {
   margin-bottom: var(--td-comp-margin-m);
 }
+
+/* ---- 第 98 轮：动态卡片（添加位 / 编辑态 / 删除按钮） ---- */
+/* 添加卡：与业务卡同尺寸的虚线占位，悬停 3 秒后浮现 */
+.card-add-slot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 220px;
+  height: 96px;
+  min-width: 220px;
+  box-sizing: border-box;
+  border: 1px dashed var(--td-component-border);
+  border-radius: var(--td-radius-large);
+  background: transparent;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.card-add-slot:hover {
+  border-color: var(--td-brand-color);
+  background: var(--td-brand-color-light);
+}
+.card-add-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+.card-add-slot:hover .card-add-btn { color: var(--td-brand-color); }
+.card-add-input { width: 160px; }
+.card-add-fade-enter-active,
+.card-add-fade-leave-active { transition: opacity 0.2s ease, transform 0.2s ease; }
+.card-add-fade-enter-from,
+.card-add-fade-leave-to { opacity: 0; transform: scale(0.96); }
+
+/* 编辑态：整卡轻微高亮 + 晃动一次，提示「已进入可编辑」 */
+.card-edit-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-container);
+  box-shadow: inset 0 0 0 1.5px var(--td-brand-color);
+  animation: card-wiggle 0.36s ease;
+  z-index: 2;
+}
+.card-edit-input { width: 100%; }
+@keyframes card-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-0.6deg); }
+  75% { transform: rotate(0.6deg); }
+}
+.card-del-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: var(--td-error-color);
+  color: #fff;
+  cursor: pointer;
+  z-index: 3;
+}
+.card-del-btn:hover { opacity: 0.85; }
+
 
 /* ---- 发票列表视图 ---- */
 .invoice-list-view {

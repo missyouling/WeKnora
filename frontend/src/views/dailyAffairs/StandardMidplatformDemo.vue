@@ -149,11 +149,11 @@
 
           <!-- 字段列表：同一份生产组件，行间用小标题切成「基础字段 / 扩展字段」两段 -->
           <StandardFieldConfigList v-if="settingsGroup !== 'advanced'" :fields="draftFieldRows" :groups="[]"
-            show-required :show-extract-rule="extractMode" :rules="draftRules"
+            :show-extract-rule="extractMode" :rules="draftRules"
             :data-type-options="dataTypeOptions"
             :dragging-key="dragKey" :del-name="delName"
             @label-change="onLabelChange" @type-change="onTypeChange" @width-change="onWidthChange"
-            @required-change="onRequiredChange" @default-change="onDefaultChange"
+            @default-change="onDefaultChange"
             @enabled-change="onEnabledChange" @rule-change="onRuleChange"
             @menu="onFieldMenu" @remove="onFieldRemove" @del-visible="delName = $event"
             @drag-start="dragKey = $event?.name || ''" @drag-end="dragKey = ''" @drop="onFieldDrop">
@@ -405,11 +405,18 @@ interface DemoField {
   label: string
   dataType: string
   width: number
+  /**
+   * 编辑抽屉的必填语义（红色 * + Prompt 生成里的「必填」标记）。
+   * 第 98 轮起**不再**由设置抽屉的开关控制（该列已整体移除），
+   * 仅由种子数据声明，用户可在设置里通过「内置」间接锁定名称/类型。
+   */
   required: boolean
   isDefault: boolean
   enabled: boolean
   group: 'base' | 'ext'
   locked?: boolean
+  /** 第 98 轮：用户可逆「内置」标记（与 locked 一起决定名称/类型只读 + 删除置灰）。 */
+  builtin?: boolean
   lockReason?: string
   refSource?: { card: CardKey; field: string }
 }
@@ -1287,12 +1294,12 @@ const draftFieldRows = computed<StandardFieldRow[]>(() => {
         label: f.label,
         dataType: f.dataType,
         width: f.width,
-        required: !!f.required,
         isDefault: !!f.isDefault,
         enabled: !!f.enabled,
         locked: !!f.locked,
+        builtinToggle: !!f.builtin,
         lockReason: f.lockReason,
-        deletable: !f.locked,
+        deletable: !f.locked && !f.builtin,
         itemsToggle: f.dataType === 'items',
         refSource: f.refSource,
       } as unknown as StandardFieldRow)
@@ -1342,12 +1349,11 @@ watch(advancedMode, (on) => {
 })
 
 function findDraft(name: string) { return activeDraft.value.find((f) => f.name === name) }
-const onLabelChange = (row: any, v: string) => { const f = findDraft(row.name); if (f) f.label = v }
-const onTypeChange = (row: any, v: string) => { const f = findDraft(row.name); if (f) f.dataType = v }
+const onLabelChange = (row: any, v: string) => { const f = findDraft(row.name); if (f && !f.locked) f.label = v }
+const onTypeChange = (row: any, v: string) => { const f = findDraft(row.name); if (f && !f.locked) f.dataType = v }
 const onWidthChange = (row: any, v: number) => { const f = findDraft(row.name); if (f) f.width = v }
-const onRequiredChange = (row: any, v: boolean) => { const f = findDraft(row.name); if (f) f.required = v }
 const onDefaultChange = (row: any, v: boolean) => { const f = findDraft(row.name); if (f) f.isDefault = v }
-const onEnabledChange = (row: any, v: boolean) => { const f = findDraft(row.name); if (f) f.enabled = v }
+const onEnabledChange = (row: any, v: boolean) => { const f = findDraft(row.name); if (f && !f.locked) f.enabled = v }
 const onRuleChange = (row: any, v: string) => {
   const sub = settingsGroup.value as SubKey
   settingsRules.value[sub] = { ...settingsRules.value[sub], [row.name]: v }
@@ -1355,9 +1361,19 @@ const onRuleChange = (row: any, v: string) => {
 
 function onFieldMenu(row: any, value: string) {
   if (value === 'copy') { onCopyField(row); return }
+  if (value === 'set-builtin' || value === 'unset-builtin') {
+    const f = findDraft(row.name)
+    if (!f || f.lockReason) return
+    f.builtin = value === 'set-builtin'
+    // 内置即只读：同步锁住名称/类型/启用，取消内置时一并放开
+    f.locked = !!f.builtin
+    f.lockReason = f.builtin ? '已设为内置字段，取消内置后可删除' : undefined
+    MessagePlugin.success(f.builtin ? '已设为内置字段，保存后生效' : '已取消内置，保存后生效')
+    return
+  }
   if (value === 'delete') {
     const f = findDraft(row.name)
-    if (!f || f.locked) return
+    if (!f || f.locked || f.builtin) return
     delName.value = row.name
   }
 }

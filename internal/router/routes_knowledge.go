@@ -645,6 +645,13 @@ func RegisterFleetRoutes(r *gin.RouterGroup, handler *handler.FleetHandler, g *r
 		fl.POST("/cert-groups", g.Contributor(), handler.CreateFleetCertGroup)
 		fl.PUT("/cert-groups/:id", g.Contributor(), handler.UpdateFleetCertGroup)
 		fl.DELETE("/cert-groups/:id", g.Contributor(), handler.DeleteFleetCertGroup)
+		// 第 98 轮：发票卡片（动态自定义分类卡 + 胶囊分组）。
+		// 卡片复用 fleet_cert_groups(parent_scope=invoice)，胶囊=分类行，故单独一组路由
+		// 提供「卡片 + 胶囊 + 记录数」的聚合视图，避免前端为每张卡各发 3 个请求。
+		fl.GET("/invoice-cards", g.Viewer(), handler.ListInvoiceCards)
+		fl.POST("/invoice-cards", g.Contributor(), handler.CreateInvoiceCard)
+		fl.PUT("/invoice-cards/:id", g.Contributor(), handler.UpdateInvoiceCard)
+		fl.DELETE("/invoice-cards/:id", g.Contributor(), handler.DeleteInvoiceCard)
 		fl.GET("/group-alias", g.Viewer(), handler.ListFleetGroupAliases)
 		fl.PUT("/group-alias", g.Contributor(), handler.UpsertFleetGroupAlias)
 		fl.GET("/suppliers", g.Viewer(), handler.ListFleetSuppliers)

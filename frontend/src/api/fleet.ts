@@ -124,6 +124,38 @@ export function sortFleetCategories(scope: string, ids: string[]) {
   return put('/api/v1/fleet/categories/sort', { scope, ids })
 }
 
+// ---- 发票卡片（第 98 轮：动态自定义分类卡 + 胶囊分组）----
+//
+// 卡片复用 fleet_cert_groups(parent_scope=invoice)，胶囊 = scope=invoice 的分类行；
+// 后端聚合返回「卡片 + 胶囊 + 记录数」，前端只发一个请求即可渲染整排卡片与方块标签。
+export interface InvoiceCardCategory {
+  id: string
+  name: string
+  sort_order: number
+  field_count: number
+  record_count: number
+}
+export interface InvoiceCardRow {
+  id: string
+  name: string
+  builtin: boolean
+  system: boolean
+  sort_order: number
+  categories: InvoiceCardCategory[]
+}
+export function listInvoiceCards() {
+  return get('/api/v1/fleet/invoice-cards')
+}
+export function createInvoiceCard(payload: { name: string }) {
+  return post('/api/v1/fleet/invoice-cards', payload)
+}
+export function updateInvoiceCard(id: string, payload: { name: string }) {
+  return put(`/api/v1/fleet/invoice-cards/${id}`, payload)
+}
+export function deleteInvoiceCard(id: string) {
+  return del(`/api/v1/fleet/invoice-cards/${id}`)
+}
+
 // ---- 证照分组 ----
 export function listFleetCertGroups(params: { parent_scope: string }) {
   return get(`/api/v1/fleet/cert-groups?parent_scope=${params.parent_scope}`)

@@ -47,12 +47,16 @@ test('共享字段列表：内置字段不再画锁图标，删除项改为置�
   assert.match(SFCL, /content: '复制', value: 'copy', prefixIcon:/)
   // 第 92 轮：禁用时不挂 error 主题（否则渲染成淡红），改为条件展开 + 全局禁用灰
   assert.match(SFCL, /content: '删除',[\s\S]{0,220}\.\.\.\(deletable \? \{ theme: 'error' \} : \{\}\)[\s\S]{0,80}disabled: !deletable/)
-  assert.match(SFCL, /const deletable = !row\.locked && row\.deletable !== false/)
+  // 第 98 轮：可删判定收口到 deletableOf（内置态也置灰），菜单仍按 deletable 置灰
+  assert.match(SFCL, /function deletableOf\(row: StandardFieldRow\): boolean \{/)
+  assert.match(SFCL, /return !identityLocked\(row\) && row\.deletable !== false/)
 })
 
-test('车队面板：菜单固定两项，不可删时保留删除并置灰（不是隐藏）', () => {
-  assert.match(PANEL, /return \[\s*\r?\n\s*\{ content: '复制', value: 'copy', prefixIcon:/)
+test('车队面板：菜单前两项固定（复制/删除），第 98 轮追加第三项内置', () => {
+  assert.match(PANEL, /const opts: any\[\] = \[\s*\r?\n\s*\{ content: '复制', value: 'copy', prefixIcon:/)
   assert.match(PANEL, /disabled: !deletable/)
+  // 内置项只在非硬锁字段上追加（不推翻「固定两项 + 置灰」的既有口径）
+  assert.match(PANEL, /if \(!hardLocked\) \{\s*\r?\n\s*opts\.push\(\{/)
   assert.doesNotMatch(PANEL, /if \(deletable\) \{\s*\r?\n\s*opts\.push/)
   // 字段名输入框内的锁标也已退场
   assert.doesNotMatch(PANEL, /fc-name-lock/)
@@ -61,14 +65,15 @@ test('车队面板：菜单固定两项，不可删时保留删除并置灰（�
 // ---------------------------------------------------------------------------
 // ② 开关防拉伸：定宽壳 + 本体 width:auto
 // ---------------------------------------------------------------------------
-test('开关三列：定宽壳居中，开关本体不参与拉伸，规则列开合不影响宽度', () => {
-  assert.equal((SFCL.match(/class="sfcf-swcell"/g) || []).length, 3, '三个开关都必须有定宽壳')
+test('开关两列：定宽壳居中，开关本体不参与拉伸，规则列开合不影响宽度', () => {
+  // 第 98 轮：必填列移除后只剩「默认表头 / 启用字段」两个开关
+  assert.equal((SFCL.match(/class="sfcf-swcell"/g) || []).length, 2, '两个开关都必须有定宽壳')
   assert.match(SFCL, /\.sfcf-swcell \{[\s\S]{0,160}justify-content: center;/)
   assert.match(SFCL, /\.sfcf-sw \{[\s\S]{0,140}flex: 0 0 auto;[\s\S]{0,80}max-width: 44px;/)
   // 开启规则列只增加列，不改开关列宽定义
   const ruleGrid = SFCL.slice(SFCL.indexOf('&.has-rule {'))
-  assert.match(ruleGrid, /grid-template-columns: 24px minmax\(92px, 1fr\) 96px 52px 44px 52px 52px minmax\(88px, 1fr\) 56px;/,
-    '开规则列时 9 列网格必须保持 44px 的必填列')
+  assert.match(ruleGrid, /grid-template-columns: 24px minmax\(92px, 1fr\) 96px 52px 52px 52px minmax\(88px, 1fr\) 56px;/,
+    '开规则列时 8 列网格：24+96+52+52+52+56 固定 + 名称/规则两列弹性')
 })
 
 // ---------------------------------------------------------------------------

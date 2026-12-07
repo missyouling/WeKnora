@@ -60,7 +60,11 @@ test('全站收口：人事 / 车队 / 能耗 / 发票的设置面板共用同�
   // 四个模块的设置入口都走 StandardSettingDrawer → FleetCertPanel
   assert.match(read('./HrManagement.vue'), /StandardSettingDrawer/)
   assert.match(read('./UtilitiesManagement.vue'), /StandardSettingDrawer|EnergySettingDrawer/)
-  assert.match(read('./InvoiceManagement.vue'), /StandardSettingDrawer/)
+  // 第 98 轮：发票改为「一卡一设」——入口组件换成 InvoiceCardSettingsDrawer，
+  // 但它内部仍以 StandardSettingDrawer 为壳、StandardFieldConfigList 为字段行。
+  assert.match(read('./InvoiceManagement.vue'), /InvoiceCardSettingsDrawer/)
+  assert.match(read('./InvoiceCardSettingsDrawer.vue'), /import StandardSettingDrawer from '@\/components\/business\/StandardSettingDrawer\.vue'/)
+  assert.match(read('./InvoiceCardSettingsDrawer.vue'), /import StandardFieldConfigList/)
   assert.match(DRAWER, /import FleetCertPanel from '@\/views\/dailyAffairs\/FleetCertPanel\.vue'/)
 })
 
