@@ -24,7 +24,7 @@ const UPLOAD = read('./demo/DemoFleetUploadDialog.vue')
 const PRINT = read('./demo/DemoPrintPreview.vue')
 const HISTORY_DATA = read('./demo/demoHistory.ts')
 const INVOICE_DATA = read('./demo/demoInvoice.ts')
-const AGENTS = read('../../../../AGENTS.md')
+const DOC = read('../../../../docs/MIDPLATFORM_STANDARD.md')
 
 // ---------------------------------------------------------------------------
 // ① 上游隔离
@@ -163,10 +163,11 @@ test('历史数据：成功 / 提取失败 / 解析失败 / 待提取四态齐�
 // ---------------------------------------------------------------------------
 // ⑤ 规范固化
 // ---------------------------------------------------------------------------
-test('AGENTS.md：两条永久铁律已入库', () => {
-  assert.match(AGENTS, /## 0\. 两条永久铁律/)
-  assert.match(AGENTS, /### 0\.1 绝对不动 WeKnora 原项目/)
-  assert.match(AGENTS, /### 0\.2 Demo 复用优先/)
-  assert.match(AGENTS, /DaDrawerResizeHandle/)
-  assert.match(AGENTS, /严禁抛开现有成熟组件凭空重造简陋轮子/)
+test('规范：两条永久铁律已入库（文档版）', () => {
+  // AGENTS.md 被仓库 .gitignore（本地规范），CI 无此文件；铁律同步固化在文档里。
+  assert.match(DOC, /## 0\. 两条永久铁律/)
+  assert.match(DOC, /### 0\.1 绝对不动 WeKnora 原项目/)
+  assert.match(DOC, /### 0\.2 Demo 复用优先/)
+  assert.match(DOC, /DaDrawerResizeHandle/)
+  assert.match(DOC, /严禁抛开现有成熟组件凭空重造简陋轮子/)
 })
