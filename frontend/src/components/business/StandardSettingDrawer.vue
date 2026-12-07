@@ -5,6 +5,7 @@
     :width="drawerWidth"
     :storage-key="storageKey"
     destroy-on-close
+    handle-variant="da"
     cancel-text="取消"
     confirm-text="保存"
     class="standard-settings-drawer"

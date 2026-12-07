@@ -120,7 +120,7 @@ test('高级 Prompt 模板：标题 + 变量胶囊 + 示例模板 + 恢复默认
   assert.match(DEMO, /点击插入变量/)
   assert.match(DEMO, /data-demo-prompt-example @click="applyPromptExample">示例模板/)
   assert.match(DEMO, /data-demo-prompt-reset @click="resetPromptTemplate"/, '恢复默认模板按钮')
-  assert.match(DEMO, /\n\s*恢复默认模板\n/, '按钮文案必须是「恢复默认模板」')
+  assert.match(DEMO, /\n\s*恢复默认模板\r?\n/, '按钮文案必须是「恢复默认模板」')
   // 恢复默认 = 按当前字段重新生成（与打开高级模式同一实现）
   assert.match(DEMO, /function resetPromptTemplate\(\) \{\s*\r?\n\s*const tpl = buildPromptFor\(advancedSub\.value\)/)
 })

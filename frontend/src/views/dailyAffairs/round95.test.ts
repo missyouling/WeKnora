@@ -18,9 +18,10 @@ import {
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 const DEMO = read('./StandardMidplatformDemo.vue')
-const UPLOAD = read('./demo/DemoUploadDialog.vue')
+const UPLOAD = read('./demo/DemoFleetUploadDialog.vue')
 const LINES = read('./demo/DemoDetailLines.vue')
 const DOC = read('../../../../docs/MIDPLATFORM_STANDARD.md')
+const HISTORY_DATA = read('./demo/demoHistory.ts')
 
 // ---------------------------------------------------------------------------
 // ① 分母：4 张卡 + 15/3、8/3 真实数据
@@ -53,7 +54,7 @@ test('子分类真实过滤：在用/归档按 archived、票据按 sub 切分',
   assert.match(DEMO, /if \(card === 'receipt'\) return \(r\.sub \|\| 'vat'\) === subView\.value/)
   assert.match(DEMO, /if \(!matchSub\(r\)\) return false/, '列表必须真的按子分类裁剪')
   // 历史记录没有子标签
-  assert.match(DEMO, /history: \[\]/)
+  assert.match(DEMO, /history: \[\{ key: 'active', label: '历史记录' \}\]/)
   assert.match(DEMO, /v-if="hasSubViews"/)
 })
 
@@ -98,7 +99,7 @@ test('Demo 接入：票据抽屉按当前记录页生成 iframe 地址', () => {
   assert.match(DEMO, /const receiptPdfSrc = computed\(\(\) => pdfSrcOf\(samplePdfUrl, currentPageNo\.value\)\)/)
   assert.match(DEMO, /const sourceFileSrc = computed\(\(\) => \(activeCard\.value === 'receipt' \? receiptPdfSrc\.value : samplePdfSrc\)\)/)
   assert.match(DEMO, /<iframe :key="sourceFileSrc" class="demo-src-iframe" :src="sourceFileSrc"/)
-  assert.match(DEMO, /currentPageNo\.value = Number\(row\?\.pageNo \|\| 1\)/)
+  assert.match(DEMO, /currentPageNo\.value = Number\(row\?\.页码 \|\| row\?\.pageNo \|\| 1\)/)
 })
 
 // ---------------------------------------------------------------------------
@@ -118,12 +119,14 @@ test('明细组件：行内增改删 + 小计实时 + 删除走 CompactConfirm',
   assert.match(LINES, /data-demo-line-sub/)
   assert.match(LINES, /lineSubtotal\(line\.qty, line\.price\)/)
   assert.match(LINES, /<CompactConfirm content="确定删除该明细行？"/)
-  assert.match(LINES, /watch\(total, \(v\) => emit\('total', v\), \{ immediate: true \}\)/)
+  // 第 96 轮：改为**用户动作后**回传合计，避免打开抽屉就覆盖主表原金额
+  assert.match(LINES, /function commit\(next: DetailLine\[\]\) \{/)
+  assert.match(LINES, /const sum = Math\.round\(next\.reduce/)
 })
 
 test('Demo 接入：明细合计自动回填主表金额，且无明细时不清零', () => {
-  assert.match(DEMO, /<DemoDetailLines v-if="activeCard === 'doc' && !previewOpen" v-model="detailLines"/)
-  assert.match(DEMO, /if \(activeCard\.value !== 'doc' \|\| !recordVisible\.value\) return\n\s{2}if \(!detailLines\.value\.length\) return/)
+  assert.match(DEMO, /<DemoDetailLines v-if="\(activeCard === 'doc' \|\| activeCard === 'receipt'\) && !previewOpen"/)
+  assert.match(DEMO, /if \(!recordVisible\.value\) return\r?\n\s{2}if \(!detailLines\.value\.length\) return/)
   assert.match(DEMO, /formModel\.value\['金额'\] = total/)
   assert.match(DEMO, /payload\.details = detailLines\.value\.map/)
   assert.match(DEMO, /details: \[\{ name: '更换机油机滤'/, '内置维保记录应带明细样例')
@@ -132,30 +135,33 @@ test('Demo 接入：明细合计自动回填主表金额，且无明细时不清
 // ---------------------------------------------------------------------------
 // ⑤ 模拟上传 / 历史重试
 // ---------------------------------------------------------------------------
-test('上传弹窗：四段状态推进 + 分类必填 + done 回传', () => {
-  assert.match(UPLOAD, /const STEPS = \['上传中', '解析中', '提取中', '提取成功'\] as const/)
-  assert.match(UPLOAD, /data-demo-upload-status/)
-  assert.match(UPLOAD, /data-demo-upload-category/)
-  assert.match(UPLOAD, /data-demo-upload-start/)
-  assert.match(UPLOAD, /:disabled="!canStart"/)
-  assert.match(UPLOAD, /emit\('done', payload\)/)
+test('上传弹窗：对齐 FleetUploadDialog 的 DOM / 类名 + 四段状态 + done 回传', () => {
+  // 第 96 轮复用铁律：不再自造简陋弹窗，结构与成熟组件同名同构
+  assert.match(UPLOAD, /class="fu-type-row"/)
+  assert.match(UPLOAD, /class="fu-dropzone"/)
+  assert.match(UPLOAD, /class="fu-list"/)
+  assert.match(UPLOAD, /:header="title" width="640px"/)
+  assert.match(UPLOAD, /data-demo-upload-sample/)
+  assert.match(UPLOAD, /上传中.*解析中.*提取中/s)
+  assert.match(UPLOAD, /emit\('done', \{ type, samples \}\)/)
 })
 
 test('上传入列：单据整本 1 条；票据按页拆条；同时写历史台账', () => {
-  assert.match(DEMO, /function onUploadDone\(payload: \{ category: string; sample: UploadSample \}\)/)
+  assert.match(DEMO, /function onUploadDone\(payload: \{ type: string; samples: DemoUploadSample\[\] \}\)/)
   assert.match(DEMO, /整本单条，不分页/)
+  assert.match(DEMO, /for \(const sample of samples\) \{/)
   assert.match(DEMO, /const pages: ReceiptPage\[\] = splitReceiptPages\(sample\.pages\)/)
   assert.match(DEMO, /pushHistory\(sample\.fileName, cardLabel\('receipt'\), sample\.pages\)/)
   assert.match(DEMO, /解析状态: '已完成', 提取状态: '提取成功'/)
 })
 
-test('历史记录：失败样例可重试转绿，⋮ 菜单气泡必须 manual', () => {
-  assert.match(DEMO, /提取状态: '提取失败'/, '必须内置 1 条失败样例')
-  assert.match(DEMO, /row\['解析状态'\] = '解析中'/)
-  assert.match(DEMO, /row\['提取状态'\] = '提取成功'/)
-  assert.match(DEMO, /<CompactConfirm manual :content="'确定删除该任务记录？'"/)
-  assert.match(DEMO, /data-demo-history-more/)
-  assert.match(DEMO, /\{ content: '重试', value: 'retry', disabled: done \}/)
+test('历史记录：失败样例可批量重试转绿，且不再有行内 ⋮ 操作列', () => {
+  assert.match(HISTORY_DATA, /提取状态: '提取失败'/, '必须内置 1 条失败样例')
+  assert.match(DEMO, /function retryExtractSelected\(\)/)
+  assert.match(DEMO, /r\['解析状态'\] = '已完成'/)
+  assert.match(DEMO, /r\['提取状态'\] = '提取成功'/)
+  assert.doesNotMatch(DEMO, /data-demo-history-more/, '第 96 轮删除行内操作列')
+  assert.doesNotMatch(DEMO, /colKey: 'ops'/, '表头不得再有操作列')
 })
 
 // ---------------------------------------------------------------------------

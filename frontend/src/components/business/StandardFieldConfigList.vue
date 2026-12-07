@@ -83,7 +83,6 @@
               @update:model-value="(v: any) => $emit('width-change', row, Number(v) || 0)" />
           </t-tooltip>
 
-          <span v-if="row.itemsToggle" class="sfcf-blank"></span>
           <!-- 第 91 轮：每个开关都放进定宽 flex 壳里居中。
                此前开关直接当网格项，开启「提取规则」后列宽变化会把 <t-switch> 拉宽；
                壳只负责居中，开关自身始终是 TDesign 原生 40×22 外观。 -->
@@ -95,7 +94,11 @@
             </t-tooltip>
           </span>
 
-          <span class="sfcf-swcell">
+          <!-- 第 96 轮：明细行没有「默认表头」语义，但**必须占住同一网格轨道**。
+               旧实现把占位格插在「必填」之前，导致该行多一格：启用字段整体右移、
+               ⋮ 折到第二行（发票设置 → 项目明细 的真机错位）。 -->
+          <span v-if="row.itemsToggle" class="sfcf-blank"></span>
+          <span v-else class="sfcf-swcell">
             <t-tooltip content="默认字段：重置字段筛选器时自动勾选" placement="top">
               <t-switch class="sfcf-sw" :model-value="!!row.isDefault" size="small"
                 @update:model-value="(v: any) => $emit('default-change', row, !!v)" />

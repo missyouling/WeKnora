@@ -10,7 +10,7 @@
 <template>
   <section class="demo-lines" data-demo-detail-lines>
     <div class="demo-lines-head">
-      <span class="demo-lines-title">明细信息</span>
+      <span class="demo-lines-title">{{ title }}</span>
       <t-button variant="outline" size="small" data-demo-line-add @click="addLine">新增明细</t-button>
     </div>
 
@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import { lineSubtotal } from './demoReceipt'
 
@@ -53,8 +53,9 @@ export interface DetailLine {
   price: number
 }
 
-const props = withDefaults(defineProps<{ modelValue?: DetailLine[] }>(), {
+const props = withDefaults(defineProps<{ modelValue?: DetailLine[]; title?: string }>(), {
   modelValue: () => [],
+  title: '明细信息',
 })
 
 const emit = defineEmits<{
@@ -67,8 +68,17 @@ const subtotalOf = (line: DetailLine) => lineSubtotal(line.qty, line.price)
 const total = computed(() => Math.round(rows.value.reduce((s, l) => s + subtotalOf(l), 0) * 100) / 100)
 const money = (v: number) => Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-/** 任何一次增删改都整体替换数组（父级拿到新引用，钩稽 watcher 必定触发）。 */
-function commit(next: DetailLine[]) { emit('update:modelValue', next) }
+/**
+ * 任何一次增删改都整体替换数组，并在**用户动作**后回传合计。
+ *
+ * 注意不能改成 `watch(total, ..., { immediate: true })`：打开抽屉时会把主表
+ * 原金额立即覆盖成明细合计（发票 P2 页 8000 被单行 3675.63 冲掉的真机事故）。
+ */
+function commit(next: DetailLine[]) {
+  emit('update:modelValue', next)
+  const sum = Math.round(next.reduce((s, l) => s + subtotalOf(l), 0) * 100) / 100
+  emit('total', sum)
+}
 function patch(i: number, key: keyof DetailLine, v: any) {
   commit(rows.value.map((line, idx) => (idx === i ? { ...line, [key]: v } : line)))
 }
@@ -79,8 +89,6 @@ function removeLine(i: number) {
   commit(rows.value.filter((_, idx) => idx !== i))
 }
 
-// 合计变化 → 回填主表金额（父级只监听 total，不重复算）
-watch(total, (v) => emit('total', v), { immediate: true })
 </script>
 
 <style scoped>

@@ -16,6 +16,7 @@
 -->
 <template>
   <SettingDrawer v-model:visible="innerVisible" :title="title" :width="resolvedWidth"
+    handle-variant="da"
     :min-width="resolvedMinWidth" :max-width="maxWidth" :storage-key="storageKey"
     destroy-on-close :confirm-loading="saving" :confirm-disabled="confirmDisabled"
     :cancel-text="readonly ? '关闭' : '取消'" :hide-footer="hideFooter"

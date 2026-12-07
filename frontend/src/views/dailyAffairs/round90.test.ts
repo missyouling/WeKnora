@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
-const HANDLE = read('../../components/PanelResizeHandle.vue')
+const HANDLE = read('../../components/business/DaDrawerResizeHandle.vue')
 const SFCL = read('../../components/business/StandardFieldConfigList.vue')
 const PICKER = read('./SourceFieldPicker.vue')
 const DEMO = read('./StandardMidplatformDemo.vue')

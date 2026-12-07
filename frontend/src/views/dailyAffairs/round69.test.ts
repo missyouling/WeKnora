@@ -51,7 +51,7 @@ test('第69轮（第86轮升级）：拖拽热区挂在抽屉面板内，复用 
   assert.match(src, /querySelector\(`\[data-setting-drawer-id="\$\{drawerDomId\}"\]`\)/)
   // 第 86 轮：手柄本体换成上游 PanelResizeHandle（唯一合法拖拽原语），
   // 二开自绘的 .setting-drawer-resize-handle / -grip 已删除。
-  assert.match(src, /<PanelResizeHandle class="setting-drawer-panel-handle" edge="left"/)
+  assert.match(src, /<PanelResizeHandle v-else class="setting-drawer-panel-handle" edge="left"/)
   assert.match(src, /@start="onResizeStart" @resize="onResizeDelta" @end="onResizeEnd"/)
   assert.doesNotMatch(src, /setting-drawer-resize-handle/, '二开自绘手柄必须删除')
   // 起始宽度仍取面板实测宽度（禁止用 JS 推算值起步）

@@ -61,21 +61,11 @@ onBeforeUnmount(() => finish())
 </script>
 
 <style scoped lang="less">
-/* 第 90 轮：按原项目知识库文档详情抽屉的**浏览器实测几何**重定锚点。
- *
- * 基准来源：把 doc-content.vue 的 `.doc-drawer-resize-handle` / `-line` 原样复刻到
- * 空白页实测（1920×1080，抽屉宽 760）：
- *   handle 盒 [抽屉左缘 -12, 抽屉左缘]，width 12 / height 100%（flex 居中）
- *   line   2×48 / radius 1px / dx = -7（即线右缘距抽屉白边 5px）
- *   bg     var(--td-component-border) / opacity .55 / hover 与拖拽 → var(--td-brand-color) @1
- * 关键差异：线必须整体落在抽屉**外侧**的遮罩区，与白边留 5px 间隔；
- * 第 89 轮把热区跨骑在边框上（line dx = -1），视觉上压在白边上发亮，已纠正。
- */
 .panel-resize-handle {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 12px;
+  width: 8px;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -83,28 +73,31 @@ onBeforeUnmount(() => finish())
   cursor: col-resize;
   touch-action: none;
   outline: none;
-  /* 盒内 line 居中 → line 左缘 = 边缘 -7px（与原生一致） */
-  &--left { left: -12px; }
-  &--right { right: -12px; }
 
-  // 竖向加长热区：细线只有 48px 高，鼠标沿整条边缘也能抓住
+  &--left { left: 0; --grip-offset: -12px; }
+  &--right { right: 0; --grip-offset: 12px; }
+
+  // Bridge the gap around the floating grip without covering the neighboring
+  // scrollbar along the entire edge.
   &::before {
     content: '';
     position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    right: 0;
+    top: 50%;
+    left: 50%;
+    width: 52px;
+    height: 80px;
+    transform: translate(-50%, -50%);
   }
 
   &__grip {
     flex-shrink: 0;
-    width: 2px;
-    height: 48px;
-    border-radius: 1px;
-    background: var(--td-component-border);
-    opacity: 0.55;
-    transition: opacity var(--app-motion-fast) ease, background-color var(--app-motion-fast) ease;
+    width: 6px;
+    height: 56px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--td-text-color-secondary) 28%, transparent);
+    opacity: 0;
+    transform: translateX(var(--grip-offset)) scale(0.94);
+    transition: opacity var(--app-motion-fast) ease, transform var(--app-motion-fast) ease, background-color var(--app-motion-fast) ease;
     pointer-events: none;
   }
 
@@ -112,7 +105,11 @@ onBeforeUnmount(() => finish())
   &:focus-visible &__grip,
   &.is-dragging &__grip {
     opacity: 1;
-    background: var(--td-brand-color);
+    transform: translateX(var(--grip-offset)) scale(1);
+  }
+
+  &.is-dragging &__grip {
+    background: color-mix(in srgb, var(--td-text-color-secondary) 42%, transparent);
   }
 }
 </style>

@@ -8,6 +8,22 @@
 > 票据分页 / 历史记录），覆盖二开项目全部**三大数据处理模式**。本文件同步固化
 > 全部组件与交互契约，并在末尾登记「全站迁移收口清单（待用户拍板启动）」。
 
+## 0. 两条永久铁律（第 96 轮固化）
+
+### 0.1 绝对不动 WeKnora 原项目
+
+严禁修改任何 WeKnora 原生页面、侧边栏及原项目引用的上游共享组件（如
+`components/PanelResizeHandle.vue`、`components/menu.vue`、`components/settings/SettingDrawer.vue`
+的默认行为）。二开如需定制样式或行为，一律在 `components/business/` 或 `views/dailyAffairs/`
+内独立封装，再以显式 prop / 挂载点接入。第 89/90 轮把二开「贴边细线」写进上游手柄，
+导致原项目侧边栏常驻灰线；第 96 轮已还原上游，并由 `business/DaDrawerResizeHandle.vue` 隔离承接。
+
+### 0.2 Demo 复用优先
+
+构建标准 Demo 时，必须先完整复用/复制二开项目中已有成熟模块的功能、组件与 UI，
+再在 Demo 沙盒内迭代完善，定版后统一回推各业务模块；严禁抛开现有成熟组件凭空重造简陋轮子。
+切换数据层时只替换 transport（内存态），UI 结构与交互必须与成熟模块 1:1。
+
 ## 1. 标准组件表
 
 | # | 组件 | 唯一路径 | 用途 | 默认尺寸 / 关键基准 | 禁止私造 |
@@ -37,7 +53,14 @@
 
 ## 3. 原生遮罩区贴边拖拽锚点
 
-抽屉宽度调节由 `PanelResizeHandle` 统一挂载，手柄**贴在遮罩区边缘**（不是抽屉内容边缘）：
+抽屉宽度调节由手柄组件统一挂载，手柄**贴在遮罩区边缘**（不是抽屉内容边缘）：
+
+> 第 96 轮起手柄分两套，物理隔离：
+> · WeKnora 原生页面 → 上游 `components/PanelResizeHandle.vue`（hover 才出现的浮动抓手，
+>   已从第 89/90 轮的污染中 100% 还原，侧边栏不再常驻灰线）；
+> · 日常事务二开抽屉 → `components/business/DaDrawerResizeHandle.vue`（遮罩区贴边 2×48
+>   细线、静止 55% 透明、hover/拖拽品牌绿），经 `SettingDrawer handle-variant="da"` 显式接入。
+
 
 - `mode=form`：右手柄锚定视口右侧，最宽 1400px、最小 680px；
 - `mode=split`：分栏后左右各一只手柄，左侧预览最小 360px，右侧表单最小 560px；

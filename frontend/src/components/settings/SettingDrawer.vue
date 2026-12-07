@@ -11,12 +11,16 @@
     `left: 0` 永远等于抽屉左边框，与宽度/滚动/缩放全部无关。
   -->
   <!--
-    [upstream-touch] 第 86 轮：抽屉拖拽手柄统一复用原项目 PanelResizeHandle
-    （与知识库文档详情抽屉同一组件、同一几何），删除二开自绘 handle。
-    样式/热区/键盘可达性全部由 PanelResizeHandle 维护，禁止再写第二份。
+    [upstream-touch] 第 96 轮：手柄按使用者分流，WeKnora 原生页面 100% 用上游
+    `PanelResizeHandle`（hover 才出现的浮动抓手），二开日常事务经
+    `handle-variant="da"` 使用 `DaDrawerResizeHandle`（遮罩区贴边细线）。
+    两个组件物理隔离，禁止再把二开几何改回上游组件。
   -->
   <teleport v-if="handleHost && drawerVisible && resizable && !maximized" :to="handleHost">
-    <PanelResizeHandle class="setting-drawer-panel-handle" edge="left" :label="'拖动调整宽度'"
+    <DaDrawerResizeHandle v-if="handleVariant === 'da'" class="setting-drawer-panel-handle" edge="left"
+      :label="'拖动调整宽度'" :value="drawerWidthPx" :min="minWidth" :max="maxWidth"
+      @start="onResizeStart" @resize="onResizeDelta" @end="onResizeEnd" />
+    <PanelResizeHandle v-else class="setting-drawer-panel-handle" edge="left" :label="'拖动调整宽度'"
       :value="drawerWidthPx" :min="minWidth" :max="maxWidth"
       @start="onResizeStart" @resize="onResizeDelta" @end="onResizeEnd" />
   </teleport>
@@ -103,6 +107,7 @@ export const SETTING_DRAWER_HEADER_ACTIONS_ID: InjectionKey<string> = Symbol('se
 import { ref, computed, nextTick, provide, useAttrs, useId, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
+import DaDrawerResizeHandle from '@/components/business/DaDrawerResizeHandle.vue'
 
 interface Props {
   visible: boolean
@@ -142,6 +147,11 @@ interface Props {
   cancelText?: string
   hideFooter?: boolean
   zIndex?: number
+  /**
+   * 拖拽手柄形态：`upstream`（默认，WeKnora 原生页面）用上游 PanelResizeHandle；
+   * `da`（日常事务二开）用 DaDrawerResizeHandle。两者物理隔离。
+   */
+  handleVariant?: 'upstream' | 'da'
 }
 
 defineOptions({ inheritAttrs: false })
@@ -161,6 +171,7 @@ const props = withDefaults(defineProps<Props>(), {
   confirmText: '',
   cancelText: '',
   hideFooter: false,
+  handleVariant: 'upstream',
   zIndex: 2500,
 })
 

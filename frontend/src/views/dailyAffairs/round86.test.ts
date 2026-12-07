@@ -49,7 +49,8 @@ test('标准详情抽屉：8 种数据类型集中在 StandardDetailForm（87 �
 })
 
 test('抽屉手柄：SettingDrawer 复用上游 PanelResizeHandle，自绘手柄已删', () => {
-  assert.match(SDG, /<PanelResizeHandle class="setting-drawer-panel-handle" edge="left"/)
+  assert.match(SDG, /<PanelResizeHandle v-else class="setting-drawer-panel-handle" edge="left"/)
+  assert.match(SDG, /<DaDrawerResizeHandle v-if="handleVariant === 'da'"/)
   assert.match(SDG, /@start="onResizeStart" @resize="onResizeDelta" @end="onResizeEnd"/)
   assert.doesNotMatch(SDG, /setting-drawer-resize-handle/, '自绘手柄必须删除')
   assert.doesNotMatch(SDG, /setting-drawer-resize-grip/, '自绘抓手必须删除')

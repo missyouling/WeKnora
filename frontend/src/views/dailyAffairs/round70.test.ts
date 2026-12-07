@@ -157,20 +157,25 @@ test('第70轮（第86轮升级）：抽屉拖拽手柄统一由 PanelResizeHand
   const src = readSrc('src/components/settings/SettingDrawer.vue')
   // 第 86 轮：全部抽屉共用一个上游手柄组件，规格（6×56 / 圆角 3px / 悬停显形）
   // 由 PanelResizeHandle 自身维护，SettingDrawer 不再复写任何手柄尺寸。
-  assert.match(src, /<PanelResizeHandle /)
+  assert.match(src, /<PanelResizeHandle v-else /)
+  // 二开分支由 DaDrawerResizeHandle 承接（第 96 轮上游隔离）
+  assert.match(src, /<DaDrawerResizeHandle v-if="handleVariant === 'da'"/)
+  // 上游手柄：6×56 浮动胶囊，静止不可见（还原第 89/90 轮污染）
   const handle = readSrc('src/components/PanelResizeHandle.vue')
   assert.match(handle, /class="panel-resize-handle__grip"/)
-  assert.match(handle, /width: 2px;/);
-  assert.match(handle, /height: 48px;/);
-  assert.match(handle, /border-radius: 1px;/);
-  assert.match(handle, /opacity: 0\.55;/, '默认半透明，悬停才实心');
-  assert.match(handle, /background: var\(--td-brand-color\);/, '悬停/拖拽呈现品牌绿');
-  // 旧「6×56 灰色胶囊 + 外移 ±12px」必须彻底删除
-  assert.doesNotMatch(handle, /width: 6px;/);
-  assert.doesNotMatch(handle, /--grip-offset/);
-  // 不允许再出现二开自绘的通顶竖线 / 短条
+  assert.match(handle, /width: 6px;/)
+  assert.match(handle, /height: 56px;/)
+  assert.match(handle, /--grip-offset: -12px;/, '上游用 grip 偏移，不是热区外移')
+  assert.match(handle, /opacity: 0;/, '上游静止不可见，侧边栏不会再出现灰线')
+  // 二开手柄：知识库抽屉同款 2×48 贴边细线，悬停品牌绿
+  const da = readSrc('src/components/business/DaDrawerResizeHandle.vue')
+  assert.match(da, /width: 2px;/)
+  assert.match(da, /height: 48px;/)
+  assert.match(da, /opacity: 0\.55;/)
+  assert.match(da, /background: var\(--td-brand-color\);/)
+  assert.match(da, /&--left \{ left: -12px; \}/)
+  // 旧自绘抓手不得回流
   assert.ok(!/setting-drawer-resize-grip/.test(src), '不得保留自绘抓手')
-  assert.ok(!/height: 100%;\s*\r?\n\s*background: var\(--td-component-stroke\)/.test(src), '不得保留通顶竖线')
 })
 
 test('第70轮：管理员下拉只取本房源在住人员，空态禁用', () => {

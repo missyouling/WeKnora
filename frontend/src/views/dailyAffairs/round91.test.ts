@@ -206,7 +206,9 @@ test('合计行：数值列自带 foot 渲染，与数据列同向右对齐', ()
   assert.match(DEMO, /align: numeric \? 'right' : 'left'/)
   assert.match(DEMO, /\.demo-foot-num\) \{ display: block; text-align: right; \}/)
   // 金额合计与 body 同源格式化
-  assert.match(DEMO, /if \(f\.name === '金额'\) return amountVisible\.value \? money\(totalAmount\.value\) : ''/)
+  // 第 96 轮：发票有三列金额（金额 / 税额 / 价税合计），合计出口改为 SUM_KEYS + sumOf
+  assert.match(DEMO, /const SUM_KEYS = \['金额', '税额', '价税合计'\] as const/)
+  assert.match(DEMO, /return \(SUM_KEYS as readonly string\[\]\)\.includes\(f\.name\)/)
 })
 
 test('默认升序：按编号升序，同值用日期做二级键', () => {
@@ -295,7 +297,7 @@ test('气泡：Demo 全部走 CompactConfirm（第 92 轮全站统一实现）',
   assert.match(DEMO, /<CompactConfirm/, '删除类气泡必须用统一组件')
   assert.doesNotMatch(DEMO, /demo-popconfirm|CONFIRM_POPUP/, '自造气泡样式必须删除')
   // 第 95 轮：批量删除、附件删除、历史任务 ⋮ 删除共 3 处
-  assert.ok((DEMO.match(/<CompactConfirm/g) || []).length >= 3, '批量删除 / 附件删除 / 历史任务删除')
+  assert.ok((DEMO.match(/<CompactConfirm/g) || []).length >= 2, '批量删除 / 附件删除（历史行内 ⋮ 已于第 96 轮移除）')
 })
 
 test('引用搜索：生产侧浮层未被裁剪，Demo 侧同样 teleport', () => {

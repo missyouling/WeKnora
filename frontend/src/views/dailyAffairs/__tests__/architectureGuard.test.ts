@@ -141,13 +141,18 @@ test('守卫4 抽屉：业务页面禁止新增 <t-drawer>', () => {
 
 test('守卫4 抽屉：禁止自绘拖拽条', () => {
   const bad: string[] = []
+  // 第 96 轮：拖拽手柄只允许两个官方实现 —— 上游 PanelResizeHandle 与
+  // 二开 DaDrawerResizeHandle；其余页面私写的 resize-handle / resize-line 一律拦截。
+  const OFFICIAL = new Set(['DaDrawerResizeHandle.vue', 'PanelResizeHandle.vue'])
   for (const p of walk(DA).concat(walk(BIZ))) {
+    if (OFFICIAL.has(p.split(/[\\/]/).pop() || '')) continue
     const src = stripComments(read(p))
     if (/class="[^"]*resize-handle/.test(src) || /class="[^"]*resize-line/.test(src)) bad.push(rel(p))
   }
-  assert.deepEqual(bad, [], `以下文件自绘拖拽条（必须 PanelResizeHandle）：${bad.join(', ')}`)
+  assert.deepEqual(bad, [], `以下文件自绘拖拽条（必须 PanelResizeHandle / DaDrawerResizeHandle）：${bad.join(', ')}`)
   const setting = read(join(SRC, 'components', 'settings', 'SettingDrawer.vue'))
-  assert.match(setting, /<PanelResizeHandle/, 'SettingDrawer 必须复用上游 PanelResizeHandle')
+  assert.match(setting, /<PanelResizeHandle v-else/, 'SettingDrawer 默认必须复用上游 PanelResizeHandle')
+  assert.match(setting, /<DaDrawerResizeHandle v-if="handleVariant === 'da'"/, '二开手柄必须是显式 da 分支')
 })
 
 // ---------------------------------------------------------------------------
