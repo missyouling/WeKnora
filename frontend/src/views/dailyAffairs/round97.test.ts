@@ -111,8 +111,10 @@ test('R97-6 历史列表：无操作列、无行内 ⋮，状态用 t-tag 语义
   assert.match(HIST, /data-hist-extract/)
 })
 
-test('R97-7 历史列表：左侧搜索 + 上传起止日期 + 状态，右侧字段 + 设置', () => {
-  assert.match(HIST, /key: 'keyword'/)
+test('R97-7 历史列表：上传起止日期 + 来源 + 状态，右侧字段 + 设置', () => {
+  // 第 99 轮：删除搜索框（历史记录只有几十份文件，搜索价值低于占位成本）
+  assert.doesNotMatch(HIST, /key: 'keyword'/, '搜索 spec 已按第 99 轮删除')
+  assert.match(HIST, /:hide-search="true"/, '必须显式隐藏搜索框')
   // 日期占位符必须是数组（单字符串会被 TDesign 渲染成「上传开始 - 上传开始」）
   assert.match(HIST, /key: 'dateRange', type: 'date-range', placeholders: \['上传开始', '上传结束'\]/)
   assert.match(HIST, /key: 'docType', type: 'select'/)
@@ -122,14 +124,16 @@ test('R97-7 历史列表：左侧搜索 + 上传起止日期 + 状态，右侧�
   assert.match(HIST, /scope="invoice-history" title="历史记录设置"[^>]*direct/, '单分类必须直出字段列表')
 })
 
-test('R97-8 历史列表：浮动栏 5 个动作且删除走 CompactConfirm、打印复用统一组件', () => {
-  for (const t of ['重新提取', '重新解析', '打印列表', '导出', '删除']) {
+test('R97-8 历史列表：浮动栏 4 个动作且删除走 CompactConfirm、打印复用统一组件', () => {
+  // 第 99 轮：重新解析与重新提取合并为单一「重新提取」（先解析后提取串联）
+  for (const t of ['重新提取', '打印列表', '导出', '删除']) {
     assert.ok(HIST.includes(t), `浮动栏缺少「${t}」`)
   }
-  assert.ok((HIST.match(/<CompactConfirm/g) || []).length >= 3, '重新提取/重新解析/删除都要二次确认')
+  assert.ok((HIST.match(/<CompactConfirm/g) || []).length >= 2, '重新提取/删除都要二次确认')
   assert.match(HIST, /import PrintPreviewDialog from '\.\/PrintPreviewDialog\.vue'/)
   assert.match(HIST, /generateCatalogPdf\(/, '打印列表复用项目目录 PDF 生成器')
   assert.match(HIST, /useUploadHistoryScope\('invoice'/, '状态沿用共享轮询数据源（原抽屉逻辑）')
+  // 串联流程内部仍调用这两个接口
   assert.match(HIST, /reparseKnowledge/)
   assert.match(HIST, /extractBusinessDocument/)
   assert.match(HIST, /delKnowledgeDetails/)

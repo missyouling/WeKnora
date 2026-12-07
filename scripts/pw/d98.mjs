@@ -138,7 +138,9 @@ async function openSettings(expectTitle = "") {
         activeGroup: (d.querySelector("[data-ics-group].active")?.innerText || "").replace(/\s+/g, " ").trim(),
       } : { open: false };
     });
-    if (st.open && st.fields > 0 && (!expectTitle || st.title === expectTitle)) return st;
+    // 第 99 轮：新建卡片的初始字段为 0（用户自主配置），
+    // 因此不能再要求 fields > 0 —— 只要抽屉打开且标题匹配即可。
+    if (st.open && (!expectTitle || st.title === expectTitle)) return st;
     await sleep(700);
   }
   return { open: false };

@@ -59,7 +59,37 @@ func (h *UtilityHandler) BackfillUtilityBillDetails(ctx context.Context) (int, e
 			continue
 		}
 		text := h.utilityBillSourceText(ctx, rows[i].ID)
-		if !service.NormalizeUtilityBillDetails(&item, text) {
+		changed := false
+		// 第 99 轮：费用明细（fee_items）重建。
+		//
+		// 真机事故 2026-11：fee_items 只落库 19 行，(2)上网环节线损费用 与
+		// (3)输配电量电费 整类缺失 → 详情页两项恒为 0、本期电费少算 89656 元。
+		// 根因是费用行还原（ParseUtilityFeeRows + ApplyParsedUtilityFeeRows）
+		// 只挂在「上传时提取」链路，存量回填从未调用 —— 已入库的账单永久残缺。
+		//
+		// 顺序与提取链路严格一致：重建明细 → 重算费用 → 归一总额。
+		// 任一步失败都不阻断后续（各自幂等，下次启动还会再试）。
+		if len(text) > 0 {
+			if parsedRows := service.ParseUtilityFeeRows(text); len(parsedRows) > 0 {
+				if service.ApplyParsedUtilityFeeRows(&item, parsedRows) {
+					changed = true
+					logger.Infof(ctx, "backfill utility bill fee rows rebuilt: %s (%d rows)",
+						rows[i].FileName, len(parsedRows))
+				}
+			}
+			// 费用重算：重建出来的行带着票面 rate，重算可纠正模型写错的 fee
+			service.RecalculateUtilityBillFees(&item)
+			// 总额归一：把脏 grand_total 纠回分项之和（2026-11: 314854.99 → 404511.28）
+			if service.ReconcileUtilityBillTotals(&item) {
+				changed = true
+				logger.Infof(ctx, "backfill utility bill total reconciled: %s → %.2f",
+					rows[i].FileName, item.GrandTotal)
+			}
+		}
+		if service.NormalizeUtilityBillDetails(&item, text) {
+			changed = true
+		}
+		if !changed {
 			continue
 		}
 		next, err := json.Marshal(item)

@@ -65,7 +65,7 @@ export function iconOfCard(name: string): string {
  */
 export function normalizeCards(rows: readonly InvoiceCardRow[] | undefined | null): InvoiceCard[] {
   const list = Array.isArray(rows) ? rows : []
-  return list.map((r) => {
+  const out = list.map((r) => {
     const system = !!r.system
     const id = String(r.id || r.name || '')
     return {
@@ -81,6 +81,8 @@ export function normalizeCards(rows: readonly InvoiceCardRow[] | undefined | nul
       ),
     }
   })
+  // 历史记录恒置末（见 orderCardsHistoryLast 的注释）
+  return orderCardsHistoryLast(out)
 }
 
 export function cardOfCards(cards: readonly InvoiceCard[], key: string): InvoiceCard | undefined {
@@ -126,6 +128,21 @@ export function categoryNamesOfCards(cards: readonly InvoiceCard[]): string[] {
     else out.push(c.label)
   }
   return out
+}
+
+/**
+ * 卡片顺序兜底：历史记录恒为最后一位（第 99 轮）。
+ *
+ * 后端 `buildInvoiceCardDTOs` 已做同样的事（moveHistoryCardLast），这里是**前端兜底**：
+ *  · 接口缓存 / 旧版本后端返回的顺序可能是「历史记录在中间」；
+ *  · 本地乐观更新（新增卡片后 setInvoiceCards）拿到的数组顺序不一定可靠。
+ * 两处都做是因为卡片栏语义是产品定版的硬约束（`[...业务卡片, 历史记录]`），
+ * 不能因为一次接口异常就错位。
+ */
+export function orderCardsHistoryLast(cards: readonly InvoiceCard[]): InvoiceCard[] {
+  const business = cards.filter((c) => !c.system)
+  const system = cards.filter((c) => c.system)
+  return [...business, ...system]
 }
 
 // ---------------------------------------------------------------------------

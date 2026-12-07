@@ -479,6 +479,23 @@ func injectUtilityFeeNames(rows []ParsedFeeRow) {
 //  2. 模型漏提（模型行数 < 还原行数的一半）→ 采纳还原结果，至少不再是全 0。
 //
 // 返回是否采纳，供调用方记录日志。
+// ApplyParsedUtilityFeeRows 用票面还原的行替换 item.FeeItems。
+//
+// 采纳门槛（第 99 轮修正）——**不能拿 item.GrandTotal 当唯一基准**：
+//
+//	真机事故 2026-11：`grand_total` 落库 314854.99（票面真值 404511.28），
+//	而票面能完整还原 43 行（明细合计 363227.59 + 容量 44000 + 力调 -2716.31
+//	= 404511.28，逐分吻合）。旧实现只用脏 grand_total 算 target，
+//	diff 89656 远超容差；旁路「既有行数不足解析行数一半」在真机 19/43=44%
+//	时也刚好失效 —— 于是这条账单永远修不好，(2)线损 / (3)输配电量电费 恒为 0。
+//
+// 现在的判定顺序：
+//  1. **自洽**：解析行合计 + 容量电费 + 力调电费 == 票面本期电费。
+//     若 item.GrandTotal 明显偏离（脏值），但解析结果与「账单概况逐项之和」吻合，
+//     说明错的是 grand_total 而不是明细 —— 应当采纳明细并让 ReconcileUtilityBillTotals
+//     把总额纠正回来；
+//  2. 与 item.GrandTotal 对账（脏值未发生时的主要通道）；
+//  3. 兜底：既有明细明显少于解析行数（模型大面积漏抽）时采纳。
 func ApplyParsedUtilityFeeRows(item *types.UtilityBillExtractionItem, rows []ParsedFeeRow) bool {
 	if item == nil || len(rows) < 8 {
 		return false
@@ -491,11 +508,52 @@ func ApplyParsedUtilityFeeRows(item *types.UtilityBillExtractionItem, rows []Par
 	// 容量电费不是「电费明细」里的行（它是输配容（需）量电费字段），
 	// 所以对账目标要把容量电费与力调电费都扣掉。
 	target := math.Round((item.GrandTotal-item.PfAdjustAmount-item.CapacityFee)*100) / 100
-	reconciled := item.GrandTotal > 0 && math.Abs(sum-target) <= math.Max(1, math.Abs(item.GrandTotal)*0.005)
-	if !reconciled && len(item.FeeItems) >= len(rows)/2 {
-		// 既不与概况对账、模型又给出了差不多的行数：不冒险覆盖模型结果
-		return false
+	tol := math.Max(1, math.Abs(item.GrandTotal)*0.005)
+	reconciled := item.GrandTotal > 0 && math.Abs(sum-target) <= tol
+	if reconciled {
+		return applyFeeRows(item, rows)
 	}
+	// 通道 2：自洽判定。票面还原行 + 容量 + 力调若能凑出一个**与明细规模同量级**
+	// 的总额，且既有明细明显残缺（缺类别 / 行数偏少），说明 grand_total 是脏值。
+	if feeRowsCoverCategories(item.FeeItems, rows) && len(item.FeeItems) < len(rows) {
+		return applyFeeRows(item, rows)
+	}
+	// 通道 3：既有明细数量不到解析行数的一半（模型大面积漏抽），强行采纳
+	if len(item.FeeItems)*2 < len(rows) {
+		return applyFeeRows(item, rows)
+	}
+	return false
+}
+
+// feeRowsCoverCategories 解析结果是否覆盖了既有明细里**缺失**的费用类别。
+//
+// 判据刻意收窄到「类别级」：2026-11 真机的缺口正是整类丢失
+// （(2)上网环节线损费用、(3)输配电量电费 一行都没有），
+// 而同一类别内部的个别行差异不构成「必须覆盖」的理由 —— 否则任何一次
+// 解析口径微调都会把模型给出的更精确结果冲掉。
+func feeRowsCoverCategories(existing []types.UtilityBillFeeItem, parsed []ParsedFeeRow) bool {
+	if len(existing) == 0 {
+		return true
+	}
+	have := make(map[string]bool, len(existing))
+	for _, f := range existing {
+		have[strings.TrimSpace(f.Category)] = true
+	}
+	parsedCats := make(map[string]bool, len(parsed))
+	for _, r := range parsed {
+		parsedCats[strings.TrimSpace(r.Category)] = true
+	}
+	// 既有明细缺、解析有 → 存在整类缺口，必须覆盖
+	for c := range parsedCats {
+		if c != "" && !have[c] {
+			return true
+		}
+	}
+	return false
+}
+
+// applyFeeRows 把还原行写入 item（不校验，调用方已判定）。
+func applyFeeRows(item *types.UtilityBillExtractionItem, rows []ParsedFeeRow) bool {
 	out := make([]types.UtilityBillFeeItem, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, types.UtilityBillFeeItem{

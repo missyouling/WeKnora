@@ -17,49 +17,59 @@
     <!-- KB 存在：主界面 -->
     <div v-else class="invoice-main biz-main">
       <!-- 概览紧凑卡（中台 DashboardKpiGroup 组件，type-card 范式） -->
-      <!-- 第 98 轮：动态自定义卡片 —— 末尾悬停 3 秒浮现「+ 添加分类」虚线卡，
-           非内置业务卡长按 3 秒进入编辑态（行内改名 + 右上角删除）。 -->
-      <div class="overview-group" @mouseenter="onCardStripEnter" @mouseleave="onCardStripLeave">
+      <!-- 第 99 轮：动态自定义卡片。
+           ① 新增入口改为**常驻轻量虚线卡**（与 KPI 卡同高同圆角），点击展开内联输入，
+              回车/失焦保存、Esc 取消 —— 废除第 98 轮「悬停 3 秒突然冒出巨大虚线框」；
+           ② 非内置卡在右上角提供悬浮操作组（改名 + 删除），比长按更易发现；
+              长按仍保留为兼容入口。 -->
+      <div class="overview-group">
         <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
           :long-press-ms="3000" @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
           <template #card-overlay="{ card }">
-            <template v-if="editingCardKey === card.key">
-              <!-- 编辑态：行内改名输入框 + 右上角删除图标（删除走 CompactConfirm 二次确认） -->
-              <div class="card-edit-mask" data-card-edit-mask @click.stop>
-                <t-input v-model="editingCardName" size="small" class="card-edit-input"
-                  :data-card-rename-input="card.key" @enter="commitCardRename" @blur="commitCardRename" />
-              </div>
-              <CompactConfirm :visible="deleteCardVisible" placement="bottom-right"
+            <!-- 悬浮操作组：仅自定义卡（内置卡不可改名/删除） -->
+            <div v-if="!card.builtin" class="card-hover-ops" data-card-hover-ops @click.stop>
+              <button type="button" class="card-op-btn" data-card-rename-btn
+                :title="`修改「${card.label}」名称`" @click.stop="startRenameCard(card)">
+                <t-icon name="edit" size="12px" />
+              </button>
+              <CompactConfirm :visible="deleteCardVisible && deleteCardTarget?.key === card.key"
+                placement="bottom-right"
                 :content="`确定删除卡片「${card.label}」？该卡片下的分组与字段配置将一并清除。`"
                 @confirm="doDeleteCard" @cancel="deleteCardVisible = false"
                 @update:visible="(v: boolean) => { if (!v) deleteCardVisible = false }">
-                <button type="button" class="card-del-btn" data-card-delete :title="`删除「${card.label}」`"
-                  @click.stop="askDeleteCard(card)">
-                  <t-icon name="delete" size="13px" />
+                <button type="button" class="card-op-btn is-danger" data-card-delete
+                  :title="`删除「${card.label}」`" @click.stop="askDeleteCard(card)">
+                  <t-icon name="delete" size="12px" />
                 </button>
               </CompactConfirm>
-            </template>
+            </div>
+            <!-- 改名态：整卡遮罩 + 行内输入 -->
+            <div v-if="editingCardKey === card.key" class="card-edit-mask" data-card-edit-mask @click.stop>
+              <t-input v-model="editingCardName" size="small" class="card-edit-input"
+                :data-card-rename-input="card.key" @enter="commitCardRename" @blur="commitCardRename" />
+            </div>
           </template>
           <template #after>
-            <!-- 悬停 3 秒后浮现的添加卡（虚线） -->
-            <transition name="card-add-fade">
-              <div v-if="addCardVisible" class="card-add-slot" data-card-add-slot>
-                <t-input v-if="addCardEditing" v-model="addCardName" size="small" class="card-add-input"
-                  data-card-add-input placeholder="分类名称" @enter="commitAddCard" @blur="commitAddCard" />
-                <button v-else type="button" class="card-add-btn" data-card-add-btn @click="startAddCard">
-                  <t-icon name="add" size="16px" />
-                  <span>添加分类</span>
-                </button>
-              </div>
-            </transition>
+            <!-- 常驻轻量新增槽（不再由 hover 计时控制显隐） -->
+            <div class="card-add-slot" data-card-add-slot>
+              <t-input v-if="addCardEditing" v-model="addCardName" size="small" class="card-add-input"
+                data-card-add-input placeholder="分类名称" @enter="commitAddCard" @blur="commitAddCard"
+                @keydown.esc="cancelAddCard" />
+              <button v-else type="button" class="card-add-btn" data-card-add-btn @click="startAddCard">
+                <t-icon name="add" size="15px" />
+                <span>添加分类</span>
+              </button>
+            </div>
           </template>
         </DashboardKpiGroup>
       </div>
 
       <!-- 发票列表 -->
       <div class="invoice-list-view biz-list-view">
-      <!-- 子标签（能耗 4 / 其它 4）：与人事管理 .hr-subview-bar 同款 outline 方块标签 -->
-      <div v-if="subTabOptions.length" class="invoice-subview-bar" data-invoice-subview-bar>
+      <!-- 子标签（能耗 4 / 其它 4）：与人事管理 .hr-subview-bar 同款 outline 方块标签。
+           第 99 轮：只有 1 个分类的卡片（通行费发票 / 新建卡片）不渲染 ——
+           单个标签既不能切换也不能筛选，只是占一行高度。 -->
+      <div v-if="subTabOptions.length >= 2" class="invoice-subview-bar" data-invoice-subview-bar>
         <t-radio-group v-model="activeSubTab" size="small" @change="onSubTabChange">
           <t-radio-button v-for="t in subTabOptions" :key="t" :value="t" :data-invoice-subtab="t">{{ t }}</t-radio-button>
         </t-radio-group>
@@ -622,6 +632,20 @@ const keyword = ref('')
 // 第 98 轮卡片来自后端，首屏尚未就绪时先留空，由 reloadInvoiceCards 校正。
 const filterInvoiceType = ref<string>('')
 
+/**
+ * 当前是否停在「通行费发票」卡片（第 99 轮）。
+ *
+ * 用途：税率筛选只对通行费有意义（同一条高速可能 3%/9% 并存），
+ * 能耗 / 其它票据 / 自定义卡一律不渲染该筛选器。
+ *
+ * 判据取卡片**名称**而不是 id：内置卡的 id 是固定串，但用户新建卡片时
+ * 也可能叫「通行费发票」，按名称判定才符合「这张卡是通行费业务」的语义。
+ */
+const isTollCard = computed(() => {
+  const c = cardOfCards(invoiceCards.value, activeCard.value)
+  return String(c?.label || '').trim() === '通行费发票'
+})
+
 // ---- 台账概览看板（对标车辆档案：档案质量 / 当月看板 / 类型分布） ----
 const overviewStats = ref<any>(null)
 const overviewLoading = ref(false)
@@ -699,6 +723,7 @@ const overviewCards = computed(() => {
       return {
         key: c.key, label: c.label, icon: c.icon, value: `${fileCount}`, unit: '份',
         sub: historySub, cls: failed > 0 ? 'is-warn' : '', action: 'type', typeValue: c.key,
+        builtin: true,
       }
     }
     return {
@@ -711,6 +736,8 @@ const overviewCards = computed(() => {
       cls: 'is-type',
       action: 'type',
       typeValue: c.key,
+      // 第 99 轮：内置卡不渲染悬浮改名/删除（由卡片角标插槽读取）
+      builtin: c.builtin,
     }
   })
 })
@@ -721,6 +748,9 @@ function switchCard(key: string) {
   if (next === activeCard.value) return
   activeCard.value = next
   clearSelectionSafe()
+  // 第 99 轮：税率筛选只服务通行费。切到别的卡片必须清空它的值，
+  // 否则筛选器虽然不再渲染，过滤条件仍在生效（列表被一个看不见的条件过滤）。
+  if (!isTollCard.value) taxRateFilter.value = ''
   if (next === HISTORY_CARD_KEY) {
     // 历史记录没有分类维度：不动 filterInvoiceType，避免无谓的列重建。
     loadInvoiceOverview()
@@ -737,45 +767,32 @@ const onOverviewCardClick = (card: any) => {
 }
 
 // ---------------------------------------------------------------------------
-// 第 98 轮：动态卡片交互（悬停 3 秒新增 / 长按 3 秒编辑 / 删除）
+// 第 99 轮：动态卡片交互（常驻新增槽 / 悬浮改名删除 / 长按兼容）
 // ---------------------------------------------------------------------------
-const addCardVisible = ref(false)
 const addCardEditing = ref(false)
 const addCardName = ref('')
 const editingCardKey = ref('')
 const editingCardName = ref('')
 const deleteCardVisible = ref(false)
 const deleteCardTarget = ref<any>(null)
-let hoverTimer: ReturnType<typeof setTimeout> | null = null
-
-/** 悬停满 3 秒浮现「+ 添加分类」虚线卡；离开立即收起（未进入输入态时）。 */
-function onCardStripEnter() {
-  if (addCardVisible.value) return
-  if (hoverTimer) clearTimeout(hoverTimer)
-  hoverTimer = setTimeout(() => {
-    hoverTimer = null
-    addCardVisible.value = true
-  }, 3000)
-}
-function onCardStripLeave() {
-  if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null }
-  // 已进入输入态时不收起，避免用户输入到一半卡片消失
-  if (!addCardEditing.value) addCardVisible.value = false
-}
 
 function startAddCard() {
   addCardEditing.value = true
   addCardName.value = ''
 }
 
-/** 失焦/回车保存新卡片；后端同事务创建 1 个同名初始分组。 */
+/** Esc 取消新增（不落库、不残留空卡）。 */
+function cancelAddCard() {
+  addCardEditing.value = false
+  addCardName.value = ''
+}
+
+/** 失焦/回车保存新卡片；后端同事务创建 1 个同名初始分组（字段为空）。 */
 async function commitAddCard() {
   const name = addCardName.value.trim()
   if (!addCardEditing.value) return
   if (!name) {
-    addCardEditing.value = false
-    addCardName.value = ''
-    addCardVisible.value = false
+    cancelAddCard()
     return
   }
   addCardEditing.value = false
@@ -784,7 +801,6 @@ async function commitAddCard() {
     const rows = Array.isArray(res?.data) ? res.data : []
     if (rows.length) setInvoiceCards(rows)
     addCardName.value = ''
-    addCardVisible.value = false
     MessagePlugin.success(`已新增分类「${name}」`)
     await reloadInvoiceCards(true)
     // 新增后自动切到新卡，用户可立即配置字段
@@ -795,7 +811,15 @@ async function commitAddCard() {
   }
 }
 
-/** 长按 3 秒进入编辑态（内置卡与系统卡不响应）。 */
+/** 悬浮「改名」入口：直接进入行内编辑（与长按同一编辑态）。 */
+function startRenameCard(card: any) {
+  const target = cardOfCards(invoiceCards.value, String(card?.key || ''))
+  if (!target || target.builtin) return
+  editingCardKey.value = target.key
+  editingCardName.value = target.label
+}
+
+/** 长按 3 秒进入编辑态（兼容入口；内置卡与系统卡不响应）。 */
 function onCardLongPress(card: any) {
   const target = cardOfCards(invoiceCards.value, String(card?.typeValue || card?.key || ''))
   if (!target || target.builtin) return
@@ -924,12 +948,18 @@ const filterState = computed<FilterState>({
   },
 })
 const filterFields = computed<FilterFieldSpec[]>(() => [
-  // 发票类型筛选统一仅由顶部概览卡片（DashboardKpiGroup）承担，工具栏不再重复下拉
   { key: 'keyword', type: 'keyword', placeholder: '搜索全部字段' },
   // 分类专属字段（车牌号 / 车辆类型）：由当前分类的列定义派生，六同步第 ② 环。
   // 顺序放在关键词之后、税率之前 —— 视觉上是「搜索｜分类字段｜税率｜日期」。
   ...buildInvoiceFieldFilterSpecs(customColumns.value),
-  { key: 'taxRate', type: 'select', placeholder: '税率筛选', icon: 'percent', options: taxRateOptions.value },
+  // 第 99 轮：税率筛选**仅通行费发票**保留。
+  //
+  // 理由：税率是通行费票据的核心对账维度（同一条高速可能 3%/9% 并存），
+  // 而能耗（电/水/气/油）与其它票据（办公/快递/收据）的税率几乎恒定，
+  // 留着只占宽度、制造「筛选了却什么都筛不掉」的困惑。
+  ...(isTollCard.value
+    ? [{ key: 'taxRate', type: 'select' as const, placeholder: '税率筛选', icon: 'percent', options: taxRateOptions.value }]
+    : []),
   { key: 'dateRange', type: 'date-range', placeholders: ['开票开始', '开票结束'], icon: 'time' },
 ])
 const onVisibleColKeysChange = (keys: string[]) => { visibleColKeys.value = keys }
@@ -2678,16 +2708,16 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
   margin-bottom: var(--td-comp-margin-m);
 }
 
-/* ---- 第 98 轮：动态卡片（添加位 / 编辑态 / 删除按钮） ---- */
-/* 添加卡：与业务卡同尺寸的虚线占位，悬停 3 秒后浮现 */
+/* ---- 第 99 轮：动态卡片（常驻新增槽 / 悬浮操作组 / 编辑态） ---- */
+/* 新增槽：与业务卡同尺寸的虚线占位，常驻显示，样式与 KPI 卡和谐统一 */
 .card-add-slot {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 220px;
+  width: 132px;
   height: 96px;
-  min-width: 220px;
+  min-width: 132px;
   box-sizing: border-box;
   border: 1px dashed var(--td-component-border);
   border-radius: var(--td-radius-large);
@@ -2708,15 +2738,41 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
   border: none;
   background: transparent;
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
 }
 .card-add-slot:hover .card-add-btn { color: var(--td-brand-color); }
-.card-add-input { width: 160px; }
-.card-add-fade-enter-active,
-.card-add-fade-leave-active { transition: opacity 0.2s ease, transform 0.2s ease; }
-.card-add-fade-enter-from,
-.card-add-fade-leave-to { opacity: 0; transform: scale(0.96); }
+.card-add-input { width: 112px; }
+
+/* 悬浮操作组：右上角两个小图标，默认透明，hover 卡片才浮现 */
+.card-hover-ops {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  z-index: 3;
+}
+.dash-kpi-card:hover .card-hover-ops { opacity: 1; }
+.card-op-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  box-shadow: var(--td-shadow-1);
+  cursor: pointer;
+}
+.card-op-btn:hover { color: var(--td-brand-color); }
+.card-op-btn.is-danger:hover { color: var(--td-error-color); }
 
 /* 编辑态：整卡轻微高亮 + 晃动一次，提示「已进入可编辑」 */
 .card-edit-mask {
@@ -2730,7 +2786,7 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
   background: var(--td-bg-color-container);
   box-shadow: inset 0 0 0 1.5px var(--td-brand-color);
   animation: card-wiggle 0.36s ease;
-  z-index: 2;
+  z-index: 4;
 }
 .card-edit-input { width: 100%; }
 @keyframes card-wiggle {
@@ -2738,23 +2794,6 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
   25% { transform: rotate(-0.6deg); }
   75% { transform: rotate(0.6deg); }
 }
-.card-del-btn {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 50%;
-  background: var(--td-error-color);
-  color: #fff;
-  cursor: pointer;
-  z-index: 3;
-}
-.card-del-btn:hover { opacity: 0.85; }
 
 
 /* ---- 发票列表视图 ---- */

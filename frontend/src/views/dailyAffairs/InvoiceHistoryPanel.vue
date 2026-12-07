@@ -12,28 +12,28 @@
 -->
 <template>
   <div class="invoice-history-panel" data-invoice-history-panel>
-    <BusinessFilterBar v-model="filterState" :fields="filterFields" search-placeholder="搜索文件名或归属分类"
+    <!-- 第 99 轮：删除搜索框（历史记录只有几十份文件，搜索价值低于占位成本），
+         并把日期 / 归属分类 / 状态三个控件全部加宽，确保文案 100% 完整显示。 -->
+    <BusinessFilterBar v-model="filterState" :fields="filterFields" :hide-search="true"
       :columns="columnDefs" :visible-keys="visibleKeys" :selected-count="selectedKeys.length"
-      :show-refresh="false" settings-text="设置" @columns-change="onVisibleKeysChange"
-      @reset-columns="resetColumns" @select-all-columns="selectAllColumns" @filter-change="applyFilter"
+      :show-refresh="false" settings-text="设置" class="hist-filter-bar"
+      @columns-change="onVisibleKeysChange" @reset-columns="resetColumns"
+      @select-all-columns="selectAllColumns" @filter-change="applyFilter"
       @settings="settingsVisible = true" @clear-selection="clearSelection">
       <template #batch-actions>
-        <!-- 重新提取：失败/待提取的文件按最新规则重跑 -->
-        <CompactConfirm content="确定对所选记录重新提取？已有提取结果将被覆盖" @confirm="retryExtract">
+        <!-- 第 99 轮：合并「重新解析 + 重新提取」为单一「重新提取」。
+             用户视角只有一个动作（让这份文件重新出结果），内部分两段：
+             解析 → 等解析完成 → 自动提取业务字段。 -->
+        <CompactConfirm content="确定对所选记录重新提取？将先重新解析源文件，再提取业务字段，已有结果会被覆盖"
+          @confirm="retryReparseThenExtract">
           <t-button theme="default" variant="outline" size="small" :loading="extractBusy"
             :disabled="!selectedKeys.length" data-hist-batch-reextract>重新提取</t-button>
-        </CompactConfirm>
-        <!-- 重新解析：物理文件重新拆页/解析（失败文件可重跑） -->
-        <CompactConfirm content="确定对所选记录重新解析？" @confirm="retryParse">
-          <t-button theme="default" variant="outline" size="small" :loading="reparseBusy"
-            :disabled="!selectedKeys.length" data-hist-batch-reparse>重新解析</t-button>
         </CompactConfirm>
         <t-button theme="default" variant="outline" size="small" :loading="printBusy"
           :disabled="!selectedKeys.length" data-hist-batch-print @click="printList">打印列表</t-button>
         <t-button theme="default" variant="outline" size="small" :disabled="!selectedKeys.length"
           data-hist-batch-export @click="exportCsv">导出</t-button>
-        <CompactConfirm :content="`确定删除所选 ${selectedKeys.length} 个文件？已解析记录一并清除`"
-          @confirm="removeSelected">
+        <CompactConfirm :content="deleteConfirmText" @confirm="removeSelected">
           <t-button theme="danger" variant="outline" size="small" :disabled="!selectedKeys.length"
             data-hist-batch-delete>删除</t-button>
         </CompactConfirm>
@@ -89,6 +89,36 @@
       :kb-id="kbId" :show-rules="false" :show-extract-rule="false" direct initial-category="历史记录"
       storage-key="weknora-invoice-history-settings-width" @saved="reloadFieldConfig" />
 
+    <!-- 第 99 轮：行点击 → 标准详情抽屉（与其它分类完全同款）。
+         底部集成可展开的「源文件预览」，复用中台 FilePreviewDialog 做真实 PDF/图片渲染，
+         取代第 97 轮「双击文件名才预览」的隐藏交互。 -->
+    <StandardDetailDrawer :visible="detailVisible" :title="detailTitle" readonly
+      :fields="detailFields" :form="detailForm" storage-key="weknora-invoice-history-detail-width"
+      data-hist-detail-drawer @update:visible="(v: boolean) => { if (!v) closeDetail() }">
+      <div class="hist-detail" data-hist-detail>
+        <StandardDetailForm :fields="detailFields" :form="detailForm" readonly :two-column="true" />
+        <div class="hist-preview-block">
+          <button type="button" class="hist-preview-toggle" data-hist-preview-toggle
+            :aria-expanded="previewOpen" @click="togglePreview">
+            <t-icon :name="previewOpen ? 'chevron-down' : 'chevron-right'" size="14px" />
+            <span>源文件预览</span>
+            <span class="hist-preview-hint">{{ detailRow?.fileName }}</span>
+          </button>
+          <div v-if="previewOpen" class="hist-preview-body" data-hist-preview-body>
+            <div v-if="previewLoading" class="hist-preview-loading">正在加载源文件…</div>
+            <div v-else-if="previewError" class="hist-preview-error">{{ previewError }}</div>
+            <FilePreviewDialog v-else :visible="previewDialogVisible" :src="previewSrc"
+              :file-name="detailRow?.fileName || ''" title="源文件预览"
+              @update:visible="(v: boolean) => { if (!v) previewDialogVisible = false }" />
+            <div v-if="!previewLoading && !previewError" class="hist-preview-inline">
+              <t-button theme="default" variant="outline" size="small" data-hist-preview-open
+                @click="previewDialogVisible = true">全屏查看</t-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </StandardDetailDrawer>
+
     <!-- 打印列表：复用项目统一 PDF 预览弹窗（与发票「列表打印」同一实现） -->
     <PrintPreviewDialog v-model:visible="printVisible" :title="printTitle" :url="printUrl" :data="printData"
       download-name="发票历史记录.pdf" />
@@ -98,12 +128,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { delKnowledgeDetails, reparseKnowledge } from '@/api/knowledge-base'
+import { delKnowledgeDetails, reparseKnowledge, getKnowledgePreviewUrl } from '@/api/knowledge-base'
 import { extractBusinessDocument } from '@/api/fleet'
 import { listFleetCategories } from '@/api/fleet'
 import BusinessFilterBar from './BusinessFilterBar.vue'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import StandardSettingDrawer from '@/components/business/StandardSettingDrawer.vue'
+import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
+import StandardDetailForm from '@/components/business/StandardDetailForm.vue'
+import FilePreviewDialog from '@/components/business/FilePreviewDialog.vue'
 import PrintPreviewDialog from './PrintPreviewDialog.vue'
 import { generateCatalogPdf } from './useCatalogPdf'
 import { isExtractInProgress } from '@/composables/extractConflict'
@@ -182,8 +215,12 @@ const rows = computed<HistRow[]>(() => (uploadHistoryFiles.value || []).map((r: 
   }
 }).sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
 
-// ---- 状态文案 / 语义色（与抽屉、主列表同一口径） ----
+// ---- 状态文案 / 语义色（与抽屉、主列表同一口径；第 99 轮叠加串联任务的阶段态） ----
 const parseLabel = (row: HistRow) => {
+  // 串联任务进行中：阶段态优先于后端状态（后端要等下一次轮询才更新）
+  const p = phase.value[row.id]
+  if (p === 'parsing') return '解析中'
+  if (p === 'extracting' || p === 'done') return '已完成'
   const s = row.parseStatus
   if (s === 'completed') return '已完成'
   if (s === 'failed') return '解析失败'
@@ -191,6 +228,10 @@ const parseLabel = (row: HistRow) => {
   return '待解析'
 }
 const parseTheme = (row: HistRow) => {
+  const p = phase.value[row.id]
+  if (p === 'parsing') return 'warning'
+  if (p === 'extracting' || p === 'done') return 'success'
+  if (p === 'failed') return 'danger'
   const s = row.parseStatus
   if (s === 'completed') return 'success'
   if (s === 'failed') return 'danger'
@@ -198,6 +239,12 @@ const parseTheme = (row: HistRow) => {
   return 'default'
 }
 const extractLabel = (row: HistRow) => {
+  const p = phase.value[row.id]
+  if (p === 'parsing') return '待提取'
+  if (p === 'parsed') return '待提取'
+  if (p === 'extracting') return '提取中'
+  if (p === 'done') return '提取成功'
+  if (p === 'failed') return '提取失败'
   const s = row.extractStatus
   if (s === 'success' || s === 'completed') return '提取成功'
   if (s === 'failed') return '提取失败'
@@ -205,6 +252,10 @@ const extractLabel = (row: HistRow) => {
   return '待提取'
 }
 const extractTheme = (row: HistRow) => {
+  const p = phase.value[row.id]
+  if (p === 'extracting' || p === 'parsed') return 'warning'
+  if (p === 'done') return 'success'
+  if (p === 'failed') return 'danger'
   const s = row.extractStatus
   if (s === 'success' || s === 'completed') return 'success'
   if (s === 'failed') return 'danger'
@@ -284,11 +335,16 @@ const docTypeOptions = computed(() => {
   return [{ label: '全部来源', value: '' }, ...rest]
 })
 const filterFields = computed<FilterFieldSpec[]>(() => [
-  { key: 'keyword', type: 'keyword', placeholder: '搜索文件名或归属分类' },
+  // 第 99 轮：删除搜索框。历史记录只有几十份文件，搜索价值低于占位成本；
+  // 需要精确定位时用归属分类 / 状态筛选更快。
   { key: 'dateRange', type: 'date-range', placeholders: ['上传开始', '上传结束'] },
-  { key: 'docType', type: 'select', placeholder: '全部来源', options: docTypeOptions.value, clearable: true },
   {
-    key: 'status', type: 'select', placeholder: '全部状态', clearable: false,
+    // wide：选项是「通行费发票（1616）」这类长文案，140px 会截成「通行费发...」
+    key: 'docType', type: 'select', placeholder: '全部来源', options: docTypeOptions.value,
+    clearable: true, wide: true,
+  },
+  {
+    key: 'status', type: 'select', placeholder: '全部状态', clearable: false, wide: true,
     options: [
       { label: '全部状态', value: '__all__' },
       { label: '解析失败', value: 'parse_failed' },
@@ -336,66 +392,211 @@ const rowClassOf = ({ row }: any) => (selectedKeys.value.includes(row.id) ? 'is-
 const onRowClick = ({ row, e }: any) => {
   const t = e?.target as HTMLElement | null
   if (t?.closest('.t-table__cell-check') || t?.closest('.t-checkbox')) return
-  // 行点击只切换选中：历史记录没有详情抽屉（源文件预览走整行多选 + 打印/导出）
-  const next = new Set(selectedKeys.value)
-  if (next.has(row.id)) next.delete(row.id)
-  else next.add(row.id)
-  selectedKeys.value = [...next]
+  // 第 99 轮：行点击打开标准详情抽屉（与其它分类同款），
+  // 取代第 97 轮「只切换选中、双击文件名才预览」的隐藏交互。
+  openDetail(row)
 }
 
-// ---- 重新解析 / 重新提取（批量） ----
-const reparseBusy = ref(false)
-const extractBusy = ref(false)
-/** 后端 reparse 是异步任务：接口 200 只代表入队，乐观置 pending 后由共享轮询接管。 */
-const retryParse = async () => {
-  const targets = selectedRows.value
-  if (!targets.length) return
-  reparseBusy.value = true
+// ---- 第 99 轮：详情抽屉 + 源文件预览 ----
+const detailVisible = ref(false)
+const detailRow = ref<HistRow | null>(null)
+const previewOpen = ref(false)
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewSrc = ref('')
+const previewDialogVisible = ref(false)
+
+const detailTitle = computed(() => detailRow.value?.title || detailRow.value?.fileName || '文件详情')
+
+/** 详情字段：与列表列同源（六同步），只读展示。 */
+const detailFields = computed(() => visibleFields.value.map((f) => ({
+  name: f.key,
+  label: f.label,
+  dataType: 'text' as const,
+})))
+
+const detailForm = computed<Record<string, any>>(() => {
+  const r = detailRow.value
+  if (!r) return {}
+  const out: Record<string, any> = {}
+  for (const f of visibleFields.value) out[f.key] = valueOf(r, f.key)
+  return out
+})
+
+function openDetail(row: HistRow) {
+  detailRow.value = row
+  detailVisible.value = true
+  previewOpen.value = false
+  previewError.value = ''
+  previewLoading.value = false
+  previewSrc.value = ''
+}
+
+function closeDetail() {
+  detailVisible.value = false
+  detailRow.value = null
+  previewOpen.value = false
+  previewDialogVisible.value = false
+  revokePreview()
+}
+
+function revokePreview() {
+  // blob URL 必须显式回收：详情抽屉是 destroy-on-close，不回收会常驻到页面卸载
+  if (previewSrc.value.startsWith('blob:')) URL.revokeObjectURL(previewSrc.value)
+  previewSrc.value = ''
+}
+
+/** 展开「源文件预览」：懒加载预签名 URL（COS 直连 / 本地 /r/ 授权）。 */
+async function togglePreview() {
+  if (previewOpen.value) { previewOpen.value = false; return }
+  previewOpen.value = true
+  const row = detailRow.value
+  if (!row) return
+  if (previewSrc.value) return
+  previewLoading.value = true
+  previewError.value = ''
   try {
-    await Promise.all(targets.map((r) => reparseKnowledge(r.id)))
-    MessagePlugin.success(`已提交重新解析（${targets.length} 个文件）`)
-    emit('changed')
-    await refresh()
+    const res: any = await getKnowledgePreviewUrl(row.id)
+    const url = String(res?.data?.url || res?.url || '')
+    if (!url) throw new Error('源文件地址为空')
+    previewSrc.value = url
   } catch (e: any) {
-    MessagePlugin.error(e?.message || '重新解析失败')
+    previewError.value = e?.message || '源文件预览加载失败'
   } finally {
-    reparseBusy.value = false
+    previewLoading.value = false
   }
 }
-const retryExtract = async () => {
+
+// ---- 第 99 轮：单一「重新提取」= 先重新解析 → 再提取业务字段 ----
+//
+// 为什么合并：用户视角只有一个意图「让这份文件重新出结果」。
+// 拆成两个按钮的后果是真机上大量「点了重新提取但解析状态还是旧的」——
+// 因为提取读的是已解析的 chunk，源文件换了内容也不会重解析。
+//
+// 阶段状态（用于状态列实时渲染）：
+//   parsing    → 解析中…（解析状态列显示「解析中」）
+//   parsed     → 已完成（解析列显示「已完成」，提取列显示「待提取」）
+//   extracting → 提取中…（提取列显示「提取中」）
+//   done       → 提取成功
+const phase = ref<Record<string, 'parsing' | 'parsed' | 'extracting' | 'done' | 'failed'>>({})
+const extractBusy = ref(false)
+/** 轮询间隔：解析是异步任务，只能靠轮询 parse_status 判断完成。 */
+const PHASE_POLL_MS = 2500
+/** 单个文件等待解析完成的超时（真机大 PDF 解析约 40~90s）。 */
+const PHASE_TIMEOUT_MS = 240000
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** 从共享轮询数据里读某文件的实时 parse_status。 */
+function liveParseStatus(id: string): string {
+  const hit = (uploadHistoryFiles.value || []).find((r: any) => String(r.id) === id)
+  return String((hit as any)?.parse_status || '')
+}
+
+/** 等某个文件解析完成（success/completed 返回 true；failed 返回 false；超时 false）。 */
+async function waitParseDone(id: string): Promise<boolean> {
+  const deadline = Date.now() + PHASE_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    await sleep(PHASE_POLL_MS)
+    await refresh()
+    const st = liveParseStatus(id)
+    if (st === 'completed' || st === 'success') return true
+    if (st === 'failed') return false
+  }
+  return false
+}
+
+async function retryReparseThenExtract() {
   const targets = selectedRows.value
   if (!targets.length) return
-  // 解析失败的文件没有正文可提取，必须先重新解析
-  const blocked = targets.filter((r) => r.parseStatus === 'failed')
-  if (blocked.length === targets.length) {
-    MessagePlugin.warning('所选文件解析失败，请先「重新解析」后再提取')
-    return
-  }
   extractBusy.value = true
+  const next: Record<string, 'parsing' | 'parsed' | 'extracting' | 'done' | 'failed'> = {}
+  for (const r of targets) next[r.id] = 'parsing'
+  phase.value = { ...phase.value, ...next }
+  let okCount = 0
+  let failCount = 0
   try {
     for (const r of targets) {
-      if (r.parseStatus === 'failed') continue
+      // ① 重新解析
+      try {
+        await reparseKnowledge(r.id)
+      } catch {
+        // 入队失败（权限/文件已被删）：直接标记该文件失败，继续处理其余文件
+        phase.value = { ...phase.value, [r.id]: 'failed' }
+        failCount++
+        continue
+      }
+      const parsed = await waitParseDone(r.id)
+      if (!parsed) {
+        phase.value = { ...phase.value, [r.id]: 'failed' }
+        failCount++
+        continue
+      }
+      // ② 解析完成 → 自动衔接提取
+      phase.value = { ...phase.value, [r.id]: 'extracting' }
       try {
         await extractBusinessDocument(props.kbId, r.id, { scope: 'invoice', cert_type: r.docType || undefined })
+        phase.value = { ...phase.value, [r.id]: 'done' }
+        okCount++
       } catch (e: any) {
         // 409 = 已有提取任务在途，属重复提交而非失败
-        if (!isExtractInProgress(e)) throw e
+        if (isExtractInProgress(e)) {
+          phase.value = { ...phase.value, [r.id]: 'done' }
+          okCount++
+        } else {
+          phase.value = { ...phase.value, [r.id]: 'failed' }
+          failCount++
+        }
       }
     }
-    MessagePlugin.success(`已提交重新提取（${targets.length} 个文件）`)
+    if (failCount === 0) MessagePlugin.success(`已重新提取 ${okCount} 个文件`)
+    else if (okCount === 0) MessagePlugin.error(`重新提取失败（${failCount} 个文件）`)
+    else MessagePlugin.warning(`完成 ${okCount} 个，失败 ${failCount} 个`)
     emit('changed')
     await refresh()
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || '重新提取失败')
   } finally {
     extractBusy.value = false
+    // 3 秒后清空阶段态，让状态列回到后端真实状态
+    setTimeout(() => { phase.value = {} }, 3000)
   }
 }
 
 // ---- 删除（真删：从知识库移除，联动清理已解析记录） ----
+//
+// 第 99 轮安全守卫：**仍有关联发票记录的源文件严禁删除**。
+//
+// 为什么必须挡：源文件是发票记录的唯一溯源凭据（详情页「源文件预览」、
+// 打印清单的原文核对都指向它）。先删文件再删记录会让记录变成孤儿 ——
+// 详情页预览空白、无法核对原文，且用户无法自行恢复。
+const linkedRecordCount = (r: HistRow): number => {
+  const m = (r.raw?.custom_metadata || {}) as Record<string, any>
+  const invs = Array.isArray(m.invoices) ? m.invoices : []
+  // 发票记录数：优先按 invoices 数组长度；老数据可能只有单张票字段
+  if (invs.length) return invs.length
+  return m.invoice_no || m.invoice_number || m.kind === 'invoice' ? 1 : 0
+}
+
+const deleteConfirmText = computed(() => {
+  const blocked = selectedRows.value.filter((r) => linkedRecordCount(r) > 0)
+  if (blocked.length) {
+    const n = blocked.reduce((s, r) => s + linkedRecordCount(r), 0)
+    return `所选文件中有 ${blocked.length} 个仍关联 ${n} 条发票记录，无法删除。请先清空对应发票记录后再删除源文件`
+  }
+  return `确定删除所选 ${selectedKeys.value.length} 个文件？已解析记录一并清除`
+})
+
 const removeSelected = async () => {
   const targets = selectedRows.value
   if (!targets.length) return
+  // 守卫：仍有关联发票记录的源文件一律拦截，一个都不删
+  const blocked = targets.filter((r) => linkedRecordCount(r) > 0)
+  if (blocked.length) {
+    const n = blocked.reduce((s, r) => s + linkedRecordCount(r), 0)
+    MessagePlugin.warning(
+      `该源文件仍关联 ${n} 条发票记录，请先清空对应发票记录后再删除源文件`,
+    )
+    return
+  }
   const deleted: string[] = []
   try {
     for (const r of targets) {
@@ -508,4 +709,52 @@ watch(() => props.visible, async (v) => {
 .hist-file-size { flex: 0 0 auto; font-size: 12px; color: var(--td-text-color-secondary); }
 .hist-text { font-size: 13px; color: var(--td-text-color-primary); }
 .hist-mono { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--td-text-color-secondary); }
+
+/* ---- 第 99 轮：筛选控件加宽 ----
+   归属分类 / 状态下拉的选项是「通行费发票（1616）」这类长文案，
+   全局 `.bfs-select` 固定 140px 会截成 `通行费发...`。
+   加宽走 BusinessFilterBar 已有的 `.bfs-select.is-wide`（190px，由 spec.wide 驱动），
+   不在这里用 :deep 覆盖固定宽度 —— 那要靠样式特异性竞争，既脆弱又容易在构建后失效。 */
+
+/* ---- 第 99 轮：详情抽屉内的源文件预览 ---- */
+.hist-detail { display: flex; flex-direction: column; gap: 14px; }
+.hist-preview-block {
+  border-top: 1px solid var(--td-component-stroke);
+  padding-top: 12px;
+}
+.hist-preview-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.hist-preview-toggle:hover { color: var(--td-brand-color); }
+.hist-preview-hint {
+  flex: 1;
+  min-width: 0;
+  font-weight: 400;
+  color: var(--td-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hist-preview-body { margin-top: 10px; }
+.hist-preview-loading,
+.hist-preview-error {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+}
+.hist-preview-error { color: var(--td-error-color); }
+.hist-preview-inline { display: flex; justify-content: flex-end; margin-top: 8px; }
 </style>

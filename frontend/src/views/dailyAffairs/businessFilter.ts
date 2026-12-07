@@ -25,6 +25,15 @@ export interface FilterFieldSpec {
   icon?: string
   /** 变更立即派发 filter-change；缺省交给父级防抖 */
   immediate?: boolean
+  /**
+   * 第 99 轮：加宽下拉（190px）。
+   *
+   * 全局 `.bfs-select` 是固定 140px，装不下「通行费发票（1616）」这类
+   * 「名称 + 计数」长选项，会被 TDesign 截成 `通行费发...`。
+   * 复用 BusinessFilterBar 已有的 `.bfs-select.is-wide`（190px），
+   * 比在页面里用 `:deep` 覆盖固定宽度更稳（不依赖样式特异性竞争）。
+   */
+  wide?: boolean
 }
 
 export type FilterState = Record<string, any>

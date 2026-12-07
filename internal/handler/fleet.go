@@ -1556,9 +1556,20 @@ func (h *FleetHandler) countFleetCategoryRefs(ctx context.Context, scope, name s
 		}
 		count := 0
 		for i := range rows {
+			// 第 99 轮：分类归属的判定必须覆盖**全部四个分类键**。
+			//
+			// 真机事故：新建卡下挂「通行费发票」分类后，删除该卡竟然成功 ——
+			// 因为旧实现只比对 `invoices[].invoice_type`，而通行费记录的
+			// invoice_type 常是「通行费发票」以外的值（票据类型 vs 业务分类），
+			// 真正的归属写在 `invoice_category` / `fleet_cert_type` / `category` 上。
+			// 与 LockInvoiceCategory、invoice_cards 迁移、列表分组用的是同一套键。
 			var meta struct {
-				Invoices []struct {
+				InvoiceCategory string `json:"invoice_category"`
+				FleetCertType   string `json:"fleet_cert_type"`
+				DocType         string `json:"doc_type"`
+				Invoices        []struct {
 					InvoiceType string `json:"invoice_type"`
+					Category    string `json:"category"`
 				} `json:"invoices"`
 			}
 			if len(rows[i].CustomMetadata) == 0 {
@@ -1567,10 +1578,21 @@ func (h *FleetHandler) countFleetCategoryRefs(ctx context.Context, scope, name s
 			if err := json.Unmarshal(rows[i].CustomMetadata, &meta); err != nil {
 				continue
 			}
+			hit := meta.InvoiceCategory == name || meta.FleetCertType == name || meta.DocType == name
 			for _, inv := range meta.Invoices {
-				if inv.InvoiceType == name {
-					count++
+				if inv.InvoiceType == name || inv.Category == name {
+					hit = true
+					break
 				}
+			}
+			if !hit {
+				continue
+			}
+			// 一条 knowledge 可能含多张票：按票数累加，最少记 1
+			if n := len(meta.Invoices); n > 0 {
+				count += n
+			} else {
+				count++
 			}
 		}
 		return count, nil

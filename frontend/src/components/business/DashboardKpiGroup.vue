@@ -87,6 +87,11 @@ export interface KpiCard {
   typeValue?: string
   /** 纯展示卡：不可点击、无 hover 上浮、不参与激活态 */
   static?: boolean
+  /**
+   * 第 99 轮：内置卡标记。内置卡不渲染调用方的悬浮操作组
+   * （发票卡片栏的改名/删除按钮），也不响应长按编辑。
+   */
+  builtin?: boolean
 }
 
 // activeType：父组件当前筛选的分类值（如 filterInvoiceType/filterContractType）。

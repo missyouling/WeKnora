@@ -26,7 +26,7 @@
         <!-- 下拉筛选（类型/税率…）：宽度随选项自适应，禁止收缩避免截断 -->
         <div v-if="f.type === 'select'" class="bfs-field">
           <t-select :value="state[f.key]" :options="f.options || []" :placeholder="f.placeholder || '筛选'"
-            :clearable="f.clearable === true" class="bfs-select"
+            :clearable="f.clearable === true" class="bfs-select" :class="{ 'is-wide': f.wide }"
             @update:value="(v: any) => patch(f, v)">
             <template #prefixIcon><t-icon :name="f.icon || DEFAULT_FILTER_ICONS.select" size="16px" /></template>
           </t-select>
@@ -194,7 +194,11 @@ function patchRange(spec: FilterFieldSpec, v: any, idx: 0 | 1) {
 .bfs-select { width: 140px; flex-shrink: 0; }
 /* 使用单位 / 部门这类长选项给 190px，避免文字被截断（需求 8②） */
 .bfs-select.is-wide { width: 190px; }
-.bfs-date-range { width: 240px; flex-shrink: 0; }
+/* 第 99 轮：日期区间 268px。
+   240px 时 TDesign 的 range-input 会把 `2026-12-01 - 2026-12-31` 截成 `2026-12-...`，
+   真机 1920×1080 下肉眼可见省略号。268px 是「两个 10 字符日期 + 分隔符 + 两侧图标」
+   的实测最小完整宽度；min-width 同步锁死，避免 flex 收缩又把宽度压回去。 */
+.bfs-date-range { width: 268px; min-width: 268px; flex-shrink: 0; }
 /* 账期选择器：与 date-range 同宽，避免两页工具栏像素不对齐 */
 .bfs-month { width: 140px; flex-shrink: 0; }
 .bfs-num { width: 96px; flex-shrink: 0; }

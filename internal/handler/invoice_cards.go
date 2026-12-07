@@ -281,7 +281,34 @@ func (h *FleetHandler) buildInvoiceCardDTOs(ctx context.Context, groups []types.
 		}
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].SortOrder < out[b].SortOrder })
+	// 第 99 轮：历史记录卡强制置末。
+	//
+	// 它是「已上传文件台账」，语义上不属于业务分类，永远排在卡片栏最后一位
+	// （产品定版：`[...业务卡片, 新增业务卡片, 历史记录]`）。
+	// 只靠 sort_order 不足以保证：新建卡的 sort_order 由历史版本写成 max+1、
+	// 或用户手工调整过顺序时，历史记录都会被挤到中间（真机：体检发票在最右，
+	// 历史记录跑到第 4 位之前）。因此排序后再显式移到末尾一次。
+	out = moveHistoryCardLast(out)
 	return out
+}
+
+// moveHistoryCardLast 把历史记录卡移到切片末尾（不存在时原样返回）。
+func moveHistoryCardLast(cards []invoiceCardDTO) []invoiceCardDTO {
+	idx := -1
+	for i := range cards {
+		if cards[i].ID == InvoiceCardHistoryID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || idx == len(cards)-1 {
+		return cards
+	}
+	hist := cards[idx]
+	out := make([]invoiceCardDTO, 0, len(cards))
+	out = append(out, cards[:idx]...)
+	out = append(out, cards[idx+1:]...)
+	return append(out, hist)
 }
 
 // ListInvoiceCards 发票卡片列表（含每张卡的胶囊分组与记录数）。
@@ -342,24 +369,63 @@ func (h *FleetHandler) CreateInvoiceCard(c *gin.Context) {
 		c.Error(errors.NewConflictError("已存在同名分类，请换一个名称"))
 		return
 	}
+	if _, err := h.createInvoiceCardWithCategory(ctx, name); err != nil {
+		logger.Errorf(ctx, "create invoice card failed: %v", err)
+		c.Error(errors.NewInternalServerError("create invoice card failed: " + err.Error()))
+		return
+	}
+	groups, _ := h.invoiceCardRows(ctx)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": h.buildInvoiceCardDTOs(ctx, groups)})
+}
+
+// createInvoiceCardWithCategory 建卡 + 建同名初始分类（同事务），返回卡片分组 id。
+//
+// 两个业务约束（第 99 轮）：
+//  1. **初始字段为空**：用户要求「新建卡片默认字段为 []，完全自主配置」。
+//     旧实现塞了 invoiceDefaultStandardSubs（17 个预设字段），新卡片一建出来就带着
+//     一堆用户没选过的列，与「自主配置」直接冲突。
+//  2. **排在历史记录之前**：sort_order 取「历史记录卡的 sort_order」而不是 max+1 ——
+//     否则新卡永远排到历史记录后面（真机：体检发票出现在最右侧，历史记录被挤到中间）。
+func (h *FleetHandler) createInvoiceCardWithCategory(ctx context.Context, name string) (string, error) {
 	now := timeNowUTC()
-	var maxOrder int
-	h.db.WithContext(ctx).Model(&types.FleetCertGroup{}).
-		Where("tenant_id = 0 AND parent_scope = ? AND deleted_at IS NULL", InvoiceCardParentScope).
-		Select("COALESCE(MAX(sort_order), 0)").Scan(&maxOrder)
+	// 历史记录卡的排序位：新卡必须插在它前面，留 1 的间隔避免并列
+	var histOrder int
+	if err := h.db.WithContext(ctx).Model(&types.FleetCertGroup{}).
+		Where("id = ? AND deleted_at IS NULL", InvoiceCardHistoryID).
+		Select("COALESCE(sort_order, 0)").Scan(&histOrder).Error; err != nil {
+		histOrder = 0
+	}
+	sortOrder := histOrder
+	if sortOrder <= 0 {
+		// 历史记录卡尚未迁移（首次启动前）：退化为「当前最大值 + 10」
+		var maxOrder int
+		h.db.WithContext(ctx).Model(&types.FleetCertGroup{}).
+			Where("tenant_id = 0 AND parent_scope = ? AND deleted_at IS NULL", InvoiceCardParentScope).
+			Select("COALESCE(MAX(sort_order), 0)").Scan(&maxOrder)
+		sortOrder = maxOrder + 10
+	} else {
+		// 插在历史记录之前：取「历史记录前一张卡」与历史记录的中点；
+		// 没有前一张卡时直接用 histOrder-1。
+		var prevOrder int
+		h.db.WithContext(ctx).Model(&types.FleetCertGroup{}).
+			Where("tenant_id = 0 AND parent_scope = ? AND deleted_at IS NULL AND id <> ? AND sort_order < ?",
+				InvoiceCardParentScope, InvoiceCardHistoryID, histOrder).
+			Select("COALESCE(MAX(sort_order), 0)").Scan(&prevOrder)
+		if prevOrder > 0 && histOrder-prevOrder > 1 {
+			sortOrder = (prevOrder + histOrder) / 2
+		} else if histOrder > 1 {
+			sortOrder = histOrder - 1
+		}
+	}
 	groupID := invoiceCardGroupIDPrefix + strings.ReplaceAll(uuid.New().String(), "-", "")[:12]
 	grp := types.FleetCertGroup{
 		ID: groupID, TenantID: 0, ParentScope: InvoiceCardParentScope,
-		Name: name, SortOrder: maxOrder + 1, Builtin: false,
+		Name: name, SortOrder: sortOrder, Builtin: false,
 		CreatedAt: now, UpdatedAt: now,
-	}
-	subs := ensureInvoiceSystemFields(invoiceDefaultStandardSubs())
-	if normalized, _ := normalizeInvoiceCategorySubs("invoice", subs); normalized != nil {
-		subs = normalized
 	}
 	cat := types.FleetCategory{
 		ID: uuid.NewString(), TenantID: 0, Scope: "invoice", GroupID: groupID,
-		Name: name, Subs: subs, SortOrder: 1, Enabled: true,
+		Name: name, Subs: []types.FleetCategorySub{}, SortOrder: 1, Enabled: true,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -369,12 +435,9 @@ func (h *FleetHandler) CreateInvoiceCard(c *gin.Context) {
 		return tx.Create(&cat).Error
 	})
 	if err != nil {
-		logger.Errorf(ctx, "create invoice card failed: %v", err)
-		c.Error(errors.NewInternalServerError("create invoice card failed: " + err.Error()))
-		return
+		return "", err
 	}
-	groups, _ := h.invoiceCardRows(ctx)
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": h.buildInvoiceCardDTOs(ctx, groups)})
+	return groupID, nil
 }
 
 // UpdateInvoiceCard 重命名自定义卡片。

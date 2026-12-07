@@ -148,27 +148,31 @@ test('R98-9 内置态：名称/类型灰显只读，删除置灰；取消内置�
 // ---------------------------------------------------------------------------
 // ④ 动态卡片交互
 
-test('R98-10 悬停 3 秒浮现 + 添加分类卡；失焦/回车落库', () => {
-  assert.match(INV, /@mouseenter="onCardStripEnter" @mouseleave="onCardStripLeave"/)
-  assert.match(INV, /hoverTimer = setTimeout\(\(\) => \{[\s\S]{0,120}addCardVisible\.value = true/)
-  assert.match(INV, /\}, 3000\)/)
-  assert.match(INV, /data-card-add-slot/)
+test('R98-10 常驻轻量新增卡；失焦/回车落库（第 99 轮改为常驻，不再悬停触发）', () => {
+  // 第 99 轮：废除「悬停 3 秒突然冒出巨大虚线框」，改为常驻紧凑新增槽
+  assert.doesNotMatch(INV, /onCardStripEnter/, '悬停计时入口已删除')
+  assert.match(INV, /class="card-add-slot" data-card-add-slot/, '新增槽必须常驻渲染')
   assert.match(INV, /data-card-add-input/)
   assert.match(INV, /@enter="commitAddCard" @blur="commitAddCard"/)
   assert.match(INV, /await createInvoiceCard\(\{ name \}\)/)
+  // Esc 取消
+  assert.match(INV, /@keydown\.esc="cancelAddCard"/, 'Esc 必须能取消新增')
 })
 
-test('R98-11 长按 3 秒进入编辑态：行内改名 + 右上角删除（CompactConfirm）', () => {
+test('R98-11 编辑态：行内改名 + 右上角删除（CompactConfirm）；长按为兼容入口', () => {
   assert.match(INV, /:long-press-ms="3000"/)
   assert.match(INV, /@card-long-press="onCardLongPress"/)
   assert.match(INV, /if \(!target \|\| target\.builtin\) return/, '内置卡不响应长按')
   assert.match(INV, /data-card-rename-input/)
   assert.match(INV, /@enter="commitCardRename" @blur="commitCardRename"/)
   assert.match(INV, /data-card-delete/)
-  // 删除按钮包裹在 CompactConfirm 内（trigger 就是按钮，气泡不会错位到页面左上角）
-  assert.match(INV, /<CompactConfirm :visible="deleteCardVisible" placement="bottom-right"/)
+  // 第 99 轮：删除按钮改挂到悬浮操作组，仍在 CompactConfirm 内
+  assert.match(INV, /<CompactConfirm :visible="deleteCardVisible && deleteCardTarget\?\.key === card\.key"/)
   assert.match(INV, /@confirm="doDeleteCard"/)
   assert.match(INV, /await deleteInvoiceCard\(target\.key\)/)
+  // 第 99 轮：新增悬浮改名入口
+  assert.match(INV, /data-card-rename-btn/)
+  assert.match(INV, /function startRenameCard\(/)
   // KPI 组件：pointerdown 计时 + 达成后吞掉 click
   assert.match(KPI, /longPressMs\?: number/)
   assert.match(KPI, /emit\('card-long-press', card\)/)
