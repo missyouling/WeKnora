@@ -96,9 +96,9 @@ test('R102-6 状态为语义彩色纯文本，归属分类是下拉，只读项�
   assert.doesNotMatch(HIST, /#field-extractStatus>[\s\S]{0,200}<t-input/, '提取状态不得用输入框')
   // 归属分类：t-select
   assert.match(HIST, /<template #field-docType>[\s\S]{0,200}<t-select v-model="detailForm\.data\.docType"/)
-  // 4 个内置只读项：纯文本
-  for (const k of ['fileFormat', 'fileSize', 'linkedCount', 'createdAt']) {
-    assert.match(HIST, new RegExp(`<template #field-${k}>[\\s\\S]{0,160}class="hist-ro`),
+  // 5 个内置只读项：纯文本（异常说明也必须只读，否则改了不会被保存 = 假可编辑）
+  for (const k of ['fileFormat', 'fileSize', 'linkedCount', 'createdAt', 'errorNote']) {
+    assert.match(HIST, new RegExp(`<template #field-${k}>[\\s\\S]{0,200}class="hist-ro`),
       `${k} 必须是只读纯文本`)
   }
 })

@@ -118,12 +118,19 @@ const histReady = () => p.evaluate(() => {
 await goto(`${APP}/platform/daily-affairs/invoices`, invoiceReady)
 let cardFileCount = 0
 {
-  const hist = await p.evaluate(() => {
-    const el = document.querySelector('.dash-kpi-card[data-kpi-key="history"]')
-    if (!el) return null
-    const txt = (el.innerText || '').replace(/\s+/g, ' ').trim()
-    return { txt, n: Number((txt.match(/(\d+)\s*份/) || [])[1] || 0) }
-  })
+  // 概览统计（file_count）晚于卡片骨架到达：必须等卡片数字真正落在 > 0，
+  // 否则断言会拿「0 份」当基线（真机偶发：卡片先渲染 0 再被真实值替换）。
+  let hist = null
+  for (let i = 0; i < 40; i++) {
+    hist = await p.evaluate(() => {
+      const el = document.querySelector('.dash-kpi-card[data-kpi-key="history"]')
+      if (!el) return null
+      const txt = (el.innerText || '').replace(/\s+/g, ' ').trim()
+      return { txt, n: Number((txt.match(/(\d+)\s*份/) || [])[1] || 0) }
+    })
+    if (hist && hist.n > 0) break
+    await sleep(1000)
+  }
   cardFileCount = hist?.n || 0
   ok('Z1-1 历史记录卡不出现「无异常文件」文案',
     !!hist && !hist.txt.includes('无异常文件'), JSON.stringify(hist))

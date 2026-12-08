@@ -140,6 +140,12 @@
       <template #field-createdAt>
         <span class="hist-ro hist-mono">{{ detailRow?.createdAt || '' }}</span>
       </template>
+      <!-- 异常说明：只在存在异常时出现，且**只读**。
+           若不接管，抽屉会按 dataType=textarea 渲染可编辑文本域 ——
+           用户改了却不会被保存（保存链路只写 title 与归属分类），属于假可编辑。 -->
+      <template #field-errorNote>
+        <span class="hist-ro hist-error-note">{{ detailRow?.errorNote || '' }}</span>
+      </template>
       <!-- 归属分类：动态读取当前发票全部有效分类 -->
       <template #field-docType>
         <t-select v-model="detailForm.data.docType" :options="docTypeSelectOptions" clearable
@@ -935,6 +941,15 @@ watch(() => props.visible, async (v) => {
   white-space: nowrap;
 }
 .hist-status { display: inline-block; line-height: 32px; font-size: 13px; font-weight: 500; }
+/* 异常说明可能很长：允许换行，不用 32px 行高硬撑成单行 */
+.hist-error-note {
+  min-height: 32px;
+  line-height: 22px;
+  padding: 5px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--td-error-color);
+}
 .hist-status.is-success { color: var(--td-success-color); }
 .hist-status.is-danger { color: var(--td-error-color); }
 .hist-status.is-warning { color: var(--td-warning-color); }
