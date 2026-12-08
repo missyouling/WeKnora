@@ -217,8 +217,9 @@ watch(tasks, (list) => {
 }, { deep: true })
 
 function onClose() {
-  // 关闭时清理已结束（成功/失败）的上传记录，再次打开不残留；进行中的任务保留后台继续
-  tasks.value = tasks.value.filter((t) => t.status === 'uploading' || t.status === 'parsing' || t.status === 'extracting')
+  // 关闭时也清一次已结束任务（进行中的保留后台继续）—— 与 watch(visible) 的
+  // 打开侧清理构成双保险，任何关闭路径都不会把「提取完成」带到下次打开。
+  clearFinishedTasks()
   emit('update:visible', false)
 }
 function pickFiles() { fileInputRef.value?.click() }
@@ -628,20 +629,38 @@ function resolveDefaultType(): string {
   return want.includes('__') ? want : `${props.scope}__${want}`
 }
 
+/**
+ * 任务是否仍在进行中（未到终态）。
+ *
+ * 第 104 轮：终态判定改为「**非**在途」，而不是逐个列举 success/failed/
+ * duplicate/recovered。旧写法每加一种终态（如 recovered）就要记得同步一处，
+ * 漏一处就会让那类任务永远留在列表里 —— 用户看到「提取完成」重开弹窗还在，
+ * 以为文件又被传了一遍。
+ */
+const inFlight = (t: UpTask) => t.status === 'queued' || t.status === 'uploading'
+  || t.status === 'parsing' || t.status === 'extracting'
+
+/**
+ * 清除所有已结束的任务，只保留在途任务继续显示进度。
+ *
+ * 关闭与打开**两侧都调用**（幂等）：只在打开时清理时，一旦某条关闭路径没走到
+ * （自动关闭 / 点遮罩 / Esc / 父级直接改 visible），残留就跨会话留下来了；
+ * 关闭时清一次，重开时再兜一次，任何路径都不会漏。
+ */
+function clearFinishedTasks() {
+  const next = tasks.value.filter(inFlight)
+  if (next.length === tasks.value.length) return
+  tasks.value = next
+  emitProgress()
+}
+
 // 打开时：车队按当前筛选证照类型默认选中（防漏选）；发票 scope 类型必须手动选择（防误分类），不自动注入
 watch(() => props.visible, (v) => {
-  // 第 103 轮：**每次打开**都先清掉上一批已结束（完成/重复/失败/已恢复）的条目。
+  // 第 103 轮引入、第 104 轮加固：**每次打开**都先清掉上一批已结束的条目。
   // 旧的清理只挂在 onClose（用户点右上角关闭）上 —— 父级把 visible 置 false
   // （上传完成自动关闭、Esc、点遮罩）都不会走到那里，再打开时上一批的
-  // 「提取完成」仍挂在列表里，用户以为文件又被传了一遍。
-  if (v) {
-    const inFlight = (t: UpTask) => t.status === 'queued' || t.status === 'uploading'
-      || t.status === 'parsing' || t.status === 'extracting'
-    if (tasks.value.some((t) => !inFlight(t))) {
-      tasks.value = tasks.value.filter(inFlight)
-      emitProgress()
-    }
-  }
+  // 「提取完成」仍挂在列表里。
+  if (v) clearFinishedTasks()
   if (v && !selectedType.value && props.defaultType && (!isInvoice.value || props.lockType)) {
     selectedType.value = resolveDefaultType()
   }

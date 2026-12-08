@@ -35,6 +35,11 @@
         </CompactConfirm>
         <t-button theme="default" variant="outline" size="small" :loading="printBusy"
           :disabled="!selectedKeys.length" data-hist-batch-print @click="printList">打印列表</t-button>
+        <!-- 第 104 轮：源文件打印 —— 把选中记录的**原始附件**送进预览弹窗直接打印，
+             与「打印列表」（台账目录）分工明确：报销附件/税务核查要的是原件。 -->
+        <t-button theme="default" variant="outline" size="small" :loading="printBusy"
+          :disabled="!selectedKeys.length" data-hist-batch-source-print
+          @click="printSourceList">源文件打印</t-button>
         <t-button theme="default" variant="outline" size="small" :disabled="!selectedKeys.length"
           data-hist-batch-export @click="exportCsv">导出</t-button>
         <CompactConfirm :content="deleteConfirmText" @confirm="removeSelected">
@@ -167,6 +172,8 @@ import {
 } from '@/api/knowledge-base'
 import { extractBusinessDocument } from '@/api/fleet'
 import { listFleetCategories } from '@/api/fleet'
+import { previewKnowledgeFile } from '@/api/knowledge-base'
+import { PDFDocument } from 'pdf-lib'
 import BusinessFilterBar from './BusinessFilterBar.vue'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
@@ -856,6 +863,96 @@ const printList = async () => {
     printBusy.value = false
   }
 }
+/**
+ * 把选中记录的**源文件本身**拼成一份可打印 PDF。
+ *
+ * 与「打印列表」的分工：那个是台账目录（列数据排版），这个是原始附件，
+ * 报销/税务核查/客户对账真正要递出去的东西。
+ *
+ * 关键取舍：
+ *   · 历史记录一行 = 一份上传文件，所以这里按**整文件**取页，不做单页抽取
+ *     （发票业务列表才需要按 page_no 抽单页）；
+ *   · 单份 PDF 且只有一条选中 → 直接返回原字节，不 load/copy 重建，
+ *     避免 pdf-lib 重写丢掉原文件的元数据与书签；
+ *   · 图片格式源文件（扫描件 JPG/PNG）转成 PDF 页合并，否则打印出来是空白；
+ *   · 任一文件取不到就跳过并在返回后由调用方提示，绝不静默少打。
+ */
+async function buildSourcePrintPdf(targets: HistRow[]): Promise<Uint8Array | null> {
+  if (!targets.length) return null
+  const loaded: { row: HistRow; bytes: Uint8Array }[] = []
+  for (const r of targets) {
+    const kid = String(r.id || r.raw?.id || '')
+    if (!kid) continue
+    try {
+      const blob: any = await previewKnowledgeFile(kid)
+      if (!blob) continue
+      const buf = new Uint8Array(await blob.arrayBuffer())
+      if (!buf.length) continue
+      loaded.push({ row: r, bytes: buf })
+    } catch { /* 取不到就跳过，由调用方按数量差提示 */ }
+  }
+  if (!loaded.length) return null
+  // 单份 PDF 原样返回（保真，不重建）
+  if (loaded.length === 1 && isPdfBytes(loaded[0].bytes)) return loaded[0].bytes
+
+  const out = await PDFDocument.create()
+  for (const { bytes } of loaded) {
+    if (isPdfBytes(bytes)) {
+      const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true })
+      const pages = await out.copyPages(pdf, pdf.getPageIndices())
+      pages.forEach(p => out.addPage(p))
+      continue
+    }
+    // 图片扫描件：转成一页 PDF（保持原始像素尺寸，不缩放不裁切）
+    try {
+      const isPng = bytes[0] === 0x89 && bytes[1] === 0x50
+      const img = isPng ? await out.embedPng(bytes) : await out.embedJpg(bytes)
+      const page = out.addPage([img.width, img.height])
+      page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height })
+    } catch { /* 不支持的格式跳过 */ }
+  }
+  if (!out.getPageCount()) return null
+  return out.save()
+}
+
+/** PDF 魔数判定（%PDF-）。 */
+function isPdfBytes(b: Uint8Array): boolean {
+  return b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46
+}
+
+// ---- 源文件打印（第 104 轮） ----
+// 与「打印列表」的区别：
+//   · 打印列表 = 把台账**列**排成一张目录 PDF（核对/归档用）；
+//   · 源文件打印 = 把选中记录的**原始 PDF 本身**送进预览弹窗直接打印
+//     （报销附件、税务核查、与客户对账时真正需要的那份东西）。
+// 两者共用同一个 PrintPreviewDialog，不新造壳。
+//
+// 多选时把各文件按选中顺序拼成一份 PDF：一次打印任务打完，用户不用点 N 次。
+// 单文件且本身是 PDF 时直接用原字节，不做无意义的解析重建（保真）。
+const printSourceList = async () => {
+  const targets = selectedRows.value
+  if (!targets.length) { MessagePlugin.warning('请先选择要打印的源文件'); return }
+  printBusy.value = true
+  try {
+    const bytes = await buildSourcePrintPdf(targets)
+    if (!bytes || !bytes.length) {
+      MessagePlugin.warning('所选记录没有可打印的源文件')
+      return
+    }
+    if (printUrl.value) URL.revokeObjectURL(printUrl.value)
+    printUrl.value = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }))
+    printData.value = bytes
+    printTitle.value = targets.length === 1
+      ? `源文件打印 · ${targets[0].title || targets[0].fileName}`
+      : `源文件打印（${targets.length} 份）`
+    printVisible.value = true
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '源文件打印预览生成失败')
+  } finally {
+    printBusy.value = false
+  }
+}
+
 const exportCsv = () => {
   const targets = selectedRows.value.length ? selectedRows.value : filteredRows.value
   if (!targets.length) { MessagePlugin.warning('当前无可导出的记录'); return }

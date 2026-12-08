@@ -84,7 +84,8 @@
 
     <template #right-extra>
       <slot name="right-extra" />
-      <t-button v-if="settingsText" variant="outline" size="small" @click="emit('settings')">
+      <t-button v-if="settingsText" variant="outline" size="small" data-biz-settings
+        @click="emit('settings')">
         <template #icon><t-icon name="setting" size="14px" /></template>
         {{ settingsText }}
       </t-button>

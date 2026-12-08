@@ -72,8 +72,9 @@ test('R99-6 卡片右上角悬浮提供「改名 / 删除」两个操作', () =>
   assert.match(INV, /data-card-rename-btn/, '必须有改名图标按钮')
   assert.match(INV, /data-card-delete/, '必须有删除图标按钮')
   assert.match(INV, /class="card-hover-ops"/, '两个操作必须收在同一个悬浮操作组里')
-  // 内置卡不显示悬浮操作
-  assert.match(INV, /v-if="!card\.builtin"[\s\S]{0,80}class="card-hover-ops"/,
+  // 内置卡不显示悬浮操作（第 104 轮起显隐条件还叠了「悬停满 3s / 删除气泡打开中」，
+  // 因此这里只锁「内置卡被排除」这一条不变量，不锁条件的具体写法）
+  assert.match(INV, /v-if="!card\.builtin[^"]*"[\s\S]{0,120}class="card-hover-ops"/,
     '内置卡不得渲染悬浮操作组')
 })
 

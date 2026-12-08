@@ -1704,6 +1704,13 @@ func NormalizeInvoiceExtractionResult(res *InvoiceExtractionResult) {
 	kept := res.Invoices[:0]
 	page := 0
 	for _, inv := range res.Invoices {
+		// 第 104 轮：票号守卫 —— 模型在多票文件里漏填第 2 张的 invoice_no 时，
+		// 会把它填成文件名（`2026.11月电费发票.pdf`）或"第一张的号"。
+		// 前者看着像真数据、实则是垃圾值（按票号搜索/打印/核对全失效），
+		// 后者更危险（两票同号 → 去重逻辑会把其中一张**整条丢掉**）。
+		// 判据：票号必须是纯数字；任何带字母/点号/扩展名的值一律清空，
+		// 交给后置正则补洞或前端占位，绝不把文件名当票号用。
+		inv.InvoiceNo = guardInvoiceNoShape(inv.InvoiceNo)
 		key := inv.InvoiceNo
 		if key != "" {
 			if _, seen := dedup[key]; seen {
@@ -1735,6 +1742,45 @@ func NormalizeInvoiceExtractionResult(res *InvoiceExtractionResult) {
 	// 放在这里而不是各规则内部，是因为规则（Line/MarkdownTable/FlatLayout/HTMLTable）
 	// 与 LLM 四条路径、以及存量重提都必经本函数 —— 收口一次，全部受益。
 	normalizeInvoiceExtras(res)
+}
+
+// guardInvoiceNoShape 校验票号形状，只放行纯数字的 8 位 / 20 位票号。
+//
+// 与 cleanInvoiceNoValue 的分工：后者是「与文件名/中文描述词比对」的语义清洗
+// （需要 fileName 上下文），本函数是**纯形状守卫**，在 Normalize 阶段无条件执行，
+// 兜住它覆盖不到的情形 —— 例如模型把票号填成 `2026.11月电费发票`（去扩展名的
+// 主干，cleanInvoiceNoValue 能命中）或 `P1`、`第2张`、`见附件`（命中不了）。
+//
+// 事故形态（第 104 轮）：`2026.11月电费发票.pdf` 同文件 2 张票，P1 正确为
+// 20 位全电票号，P2 的 invoice_no 落成空串 → 前端 `invoiceNo || fileName`
+// 把**文件名**显示成发票号码。用户按票号搜索、打印、核对全部失效，
+// 而且它看起来"像真数据"，比留空更有害。
+//
+// 判据是**形状**而不是黑名单：真实票号只有两种（20 位全电 / 8 位纸票），
+// 全是数字。带扩展名、空格、字母、横线的值一律不是票号，直接清空，
+// 让后置正则补洞或前端占位接手 —— 绝不伪造、也绝不留垃圾。
+func guardInvoiceNoShape(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// 去掉票面常见分隔（`2650 7000 0003 5196 2606`、`2650-7000-...`）
+	s = strings.NewReplacer(" ", "", "\u00a0", "", "\u3000", "", "-", "", "—", "").Replace(s)
+	if s == "" {
+		return ""
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			// 含非数字 → 不是票号（文件名/备注/占位符），清空交由后续补洞
+			return ""
+		}
+	}
+	// 长度守卫：真实票号 8 位（纸票）或 20 位（全电）；其它长度多为误抓的
+	// 日期/税号片段，留着会串号。
+	if len(s) != 8 && len(s) != 20 {
+		return ""
+	}
+	return s
 }
 
 // cleanInvoiceItemSpec 清理明细行规格型号：规格型号（spec）与单位（unit）

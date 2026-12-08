@@ -24,10 +24,17 @@
               长按仍保留为兼容入口。 -->
       <div class="overview-group">
         <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
-          :long-press-ms="3000" @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
-          <template #card-overlay="{ card }">
-            <!-- 悬浮操作组：仅自定义卡（内置卡不可改名/删除） -->
-            <div v-if="!card.builtin" class="card-hover-ops" data-card-hover-ops @click.stop>
+          :long-press-ms="3000" :hover-reveal-ms="CARD_HOVER_REVEAL_MS"
+          :pinned-key="deleteCardVisible ? String(deleteCardTarget?.key || '') : ''"
+          @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
+          <template #card-overlay="{ card, hoverRevealed }">
+            <!-- 悬浮操作组：仅自定义卡（内置卡不可改名/删除）。
+                 第 104 轮：**不再一移入就浮现** —— 只有指针持续悬停满 3 秒
+                 （hoverRevealed）或该卡的删除气泡正打开（pinnedKey 锁定）时才显示。
+                 锁定这一条是「删除气泡一闪而逝」的根治点：鼠标移向气泡会离开卡片，
+                 若此刻收起操作组，气泡锚点被卸载 → 气泡立即消失。 -->
+            <div v-if="!card.builtin && (hoverRevealed || deleteCardVisible)"
+              class="card-hover-ops" data-card-hover-ops @click.stop>
               <button type="button" class="card-op-btn" data-card-rename-btn
                 :title="`修改「${card.label}」名称`" @click.stop="startRenameCard(card)">
                 <t-icon name="edit" size="12px" />
@@ -35,18 +42,23 @@
               <CompactConfirm :visible="deleteCardVisible && deleteCardTarget?.key === card.key"
                 placement="bottom-right"
                 :content="`确定删除卡片「${card.label}」？该卡片下的分组与字段配置将一并清除。`"
-                @confirm="doDeleteCard" @cancel="deleteCardVisible = false"
-                @update:visible="(v: boolean) => { if (!v) deleteCardVisible = false }">
+                @confirm="doDeleteCard" @cancel="closeDeleteCard"
+                @update:visible="(v: boolean) => { if (!v) closeDeleteCard() }">
                 <button type="button" class="card-op-btn is-danger" data-card-delete
                   :title="`删除「${card.label}」`" @click.stop="askDeleteCard(card)">
                   <t-icon name="delete" size="12px" />
                 </button>
               </CompactConfirm>
             </div>
-            <!-- 改名态：整卡遮罩 + 行内输入 -->
-            <div v-if="editingCardKey === card.key" class="card-edit-mask" data-card-edit-mask @click.stop>
-              <t-input v-model="editingCardName" size="small" class="card-edit-input"
-                :data-card-rename-input="card.key" @enter="commitCardRename" @blur="commitCardRename" />
+            <!-- 改名态：整卡遮罩 + 行内输入。失焦 / 回车保存并退出，Esc 取消。
+                 两个事件都 .stop：避免冒泡到卡片触发切卡。 -->
+            <div v-if="editingCardKey === card.key" class="card-edit-mask" data-card-edit-mask
+              @click.stop @pointerdown.stop>
+              <t-input :ref="(el: any) => setCardRenameInput(String(card.key || ''), el)" v-model="editingCardName"
+                size="small" class="card-edit-input"
+                :data-card-rename-input="card.key"
+                @enter="commitCardRename" @blur="commitCardRename"
+                @keydown.esc.stop="cancelCardRename" />
             </div>
           </template>
           <template #after>
@@ -192,7 +204,13 @@
           <span v-if="row.isPlaceholder" class="row-placeholder-badge" :title="row.placeholderReason">
             <t-tag size="small" theme="warning" variant="light-outline">{{ row.placeholderReason || '未提取出票据' }}</t-tag>
           </span>
-          <span v-else class="row-invoice-no" :title="row.invoiceNo || row.fileName">{{ row.invoiceNo || row.fileName }}</span>
+          <!-- 第 104 轮：票号为空时显示占位，**绝不回退文件名**。
+               旧实现 `invoiceNo || fileName` 会让一张没提出票号的票显示成
+               「2026.11月电费发票.pdf」—— 看起来像真数据，用户按票号搜索、
+               打印核对、导出对账全部失效，而且根本看不出这是个缺口。
+               占位符 + 悬停提示能明确区分「票号缺失」与「票号就是这个」。 -->
+          <span v-else class="row-invoice-no" :class="{ 'is-missing': !row.invoiceNo }"
+            :title="row.invoiceNo || `未提取到票号（源文件：${row.fileName || '--'}）`">{{ row.invoiceNo || '--' }}</span>
           <span v-if="pageBadgeOf(row)" class="row-page-badge">{{ pageBadgeOf(row) }}</span>
         </template>
         <template #invoiceDate="{ row }: any">
@@ -401,6 +419,7 @@ import {
   shallowRef,
   computed,
   watch,
+  nextTick,
   onMounted,
   onBeforeUnmount,
 } from 'vue'
@@ -731,18 +750,15 @@ const overviewCards = computed(() => {
   const extractFailedFiles = Number(st.extract_failed_files || 0)
   const parseFailed = Number(st.parse_failed || 0)
   const failed = extractFailedFiles + parseFailed
-  // 第 102 轮：没有异常时**不再显示「无异常文件」**。
-  // 卡片底部的副文案只有两种状态：有异常写数量，无异常留空 ——
-  // 「无异常文件」是一句没有信息量的自我确认，还占掉了卡片最后一行。
+  // 第 104 轮：历史记录卡片**不再输出任何异常副文案**。
   //
-  // 有异常时也不再依赖副文案提示：改由卡片整体语义变色（浅橙描边 + 柔和底色 +
-  // 图标与数字变色）。纯文字提示需要用户读完才知道「这跟我有关系」，
-  // 整体变色在第一眼就能把注意力引过去。
-  const historySub = extractFailedFiles > 0
-    ? `${extractFailedFiles} 份提取失败`
-    : parseFailed > 0
-      ? `${parseFailed} 份解析失败`
-      : ''
+  // 为什么删掉：卡片副文案的位置在语义上是「这张卡的补充说明」，而
+  // 「N 份解析失败」既不是分类口径（它数的是文件），也与卡片主数值
+  // （已上传份数）不成比例；用户看到「268 份 · 1 份解析失败」时第一反应是
+  // 「哪 1 份？」，点进去却没有任何定位入口 —— 提示变成了负担。
+  // 异常提示改由**卡片整体语义变色**承担（浅橙描边 + 柔和底色 + 图标数字同色），
+  // 第一眼即可感知「这张卡有情况」，细节交给历史记录列表里的状态标签。
+  const historySub = ''
   return invoiceCards.value.map((c) => {
     if (c.system) {
       // 历史记录卡：计数是已上传文件数（含解析失败），点击切到页面内文件台账
@@ -850,6 +866,43 @@ const editingCardName = ref('')
 const deleteCardVisible = ref(false)
 const deleteCardTarget = ref<any>(null)
 
+/**
+ * 第 104 轮：卡片操作图标的悬停达显阈值（3 秒）。
+ *
+ * 编辑/删除是低频且不可逆的操作。此前鼠标一移入卡片就浮现两个图标，
+ * 整排卡片在浏览时持续闪烁，误点概率也高。改为「指针停留满 3 秒」后，
+ * 日常点击切卡完全不受影响，只有真正停下来想改卡的用户才会看到入口。
+ */
+const CARD_HOVER_REVEAL_MS = 3000
+
+/** 卡片改名输入框实例（进入编辑态后自动聚焦，用户无需再点一次）。 */
+const cardRenameInputs = new Map<string, any>()
+function setCardRenameInput(key: string, el: any) {
+  if (el) cardRenameInputs.set(key, el)
+  else cardRenameInputs.delete(key)
+}
+async function focusCardRenameInput(key: string) {
+  await nextTick()
+  const inst = cardRenameInputs.get(key)
+  // TDesign Input 暴露 focus()；原生 input 走 el.focus()
+  const fn = inst?.focus || inst?.$el?.focus
+  if (typeof fn === 'function') {
+    try { fn.call(inst) } catch { /* 聚焦失败不影响编辑态 */ }
+  }
+}
+
+/** 关闭删除气泡（同时解除卡片操作区的锁定）。 */
+function closeDeleteCard() {
+  deleteCardVisible.value = false
+  deleteCardTarget.value = null
+}
+
+/** Esc 取消改名：丢弃草稿并恢复原卡片展示。 */
+function cancelCardRename() {
+  editingCardKey.value = ''
+  editingCardName.value = ''
+}
+
 function startAddCard() {
   addCardEditing.value = true
   addCardName.value = ''
@@ -894,6 +947,7 @@ function startRenameCard(card: any) {
   if (!target || target.system) return
   editingCardKey.value = target.key
   editingCardName.value = target.label
+  focusCardRenameInput(target.key)
 }
 
 /** 长按 3 秒进入编辑态（兼容入口；仅系统卡不响应）。 */
@@ -902,14 +956,26 @@ function onCardLongPress(card: any) {
   if (!target || target.system) return
   editingCardKey.value = target.key
   editingCardName.value = target.label
+  focusCardRenameInput(target.key)
 }
 
+/**
+ * 提交改名：失焦 / 回车都会走到这里。
+ *
+ * 第 104 轮修复的关键点是**无条件先退出编辑态**：旧实现把「清空 editingCardKey」
+ * 写在请求之后，一旦 updateInvoiceCard 抛错（名称重复/网络抖动），编辑遮罩
+ * 就一直盖在卡片上，用户点哪都没反应 —— 表现为「点了编辑就再也退不出去」。
+ * 现在先退出、再落库，失败只弹提示，卡片恢复原样。
+ * 名称未变则直接退出，不发多余请求。
+ */
 async function commitCardRename() {
   const key = editingCardKey.value
   const name = editingCardName.value.trim()
   if (!key) return
   const card = cardOfCards(invoiceCards.value, key)
+  // 先退出编辑态（无论后面成功或失败）
   editingCardKey.value = ''
+  editingCardName.value = ''
   if (!card || !name || name === card.label) return
   try {
     const res: any = await updateInvoiceCard(key, { name })
@@ -942,8 +1008,7 @@ function askDeleteCard(card: any) {
 
 async function doDeleteCard() {
   const target = deleteCardTarget.value
-  deleteCardVisible.value = false
-  deleteCardTarget.value = null
+  closeDeleteCard()
   if (!target) return
   try {
     const res: any = await deleteInvoiceCard(target.key)
@@ -1614,21 +1679,33 @@ const fileInvoiceCounts = computed(() => {
   }
   return map
 })
-// 仅同一文件含多张发票时显示：有真实页码显示 P{n}，否则显示"第n张/共m张"
+// 仅同一文件含多张完整发票时显示：序号 = 该发票在同文件内的**完整发票次序**
+//
+// 第 104 轮语义校准：分页标的语义是「这是这份文件里的第几张发票」，
+// 不是「这张发票落在 PDF 第几页」。
+//   ① 一张发票的项目明细多到跨 2~3 页 PDF 时，它仍是**一张完整发票**、
+//      仍只占 1 个序号 —— 旧实现用物理页码会显示成 P1、P2、P3 三张假票；
+//   ② 反过来，同一页上贴了两张发票时，旧实现会给两行都挂 P1（看起来像重复行）；
+//   ③ 整份文件只有 1 张完整发票时，即使它跨多页也**不挂** P1。
+// 物理起始页仍然保留在 row.pdfPage / page_no 上，供预览与单页打印精准定位。
+const invoiceOrdinalOf = (row: InvoiceRow): number => {
+  // 后端 page 字段 = 完整发票序号（NormalizeInvoiceExtractionResult 赋值）；
+  // 老数据缺失时才回落到同文件内的行序。
+  const p = Number(row.page || 0)
+  if (p > 0) return p
+  if (!row.knowledgeId) return 0
+  const same = invoiceRows.value.filter(r => r.knowledgeId === row.knowledgeId)
+  const idx = same.findIndex(r => r.rowKey === row.rowKey)
+  return idx >= 0 ? idx + 1 : 0
+}
 const pageBadgeOf = (row: InvoiceRow): string => {
   if (!row.knowledgeId) return ''
   const count = fileInvoiceCounts.value.get(row.knowledgeId) || 0
-  // 物理页码优先（与预览/打印同一判据 pdfPageOf）；没有物理页的老数据
-  // （page_no 缺失）回落序号。同页两票显示同一 P 号是正确的。
-  const physical = pdfPageOf(row)
-  // 物理页码 ≥2 时**无条件**展示：用户按票号搜索时列表只剩这一行，
-  // 若按「同文件多张才显示」判断，页码就会消失，而此刻恰恰最需要它去翻 PDF。
-  if (physical >= 2) return `P${physical}`
+  // 整份文件仅 1 张完整发票（即使跨多页）→ 不挂分页标
   if (count <= 1) return ''
-  if (physical >= 1) return `P${physical}`
-  const same = invoiceRows.value.filter(r => r.knowledgeId === row.knowledgeId)
-  const idx = same.findIndex(r => r.rowKey === row.rowKey)
-  return idx >= 0 ? `${idx + 1}/${count}` : ''
+  const ordinal = invoiceOrdinalOf(row)
+  if (ordinal <= 0) return ''
+  return `P${ordinal}`
 }
 
 const invoiceTypeOptions = computed(() => {
@@ -1918,10 +1995,12 @@ const {
 })
 
 // 上传任务实时进度（来自上传弹窗 @progress，车队同款）：多文件同时进行时轮播展示
-const uploadProgress = ref<{ name: string; stage: 'uploading' | 'parsing' | 'extracting'; percent: number }[]>([])
+// percent 允许 null：解析/提取阶段后端只给状态枚举，没有真实百分比，
+// 状态条据此只显示阶段与文件名（不编造假进度）。
+const uploadProgress = ref<{ name: string; stage: 'uploading' | 'parsing' | 'extracting'; percent: number | null }[]>([])
 const progressIndex = ref(0)
 let progressTimer: ReturnType<typeof setInterval> | null = null
-function onUploadProgress(items: { name: string; stage: 'uploading' | 'parsing' | 'extracting'; percent: number }[]) {
+function onUploadProgress(items: { name: string; stage: 'uploading' | 'parsing' | 'extracting'; percent: number | null }[]) {
   uploadProgress.value = filterLiveProgress(items)
   if (uploadProgress.value.length <= 1) {
     progressIndex.value = 0
@@ -2399,7 +2478,26 @@ const handleReExtract = async () => {
     return
   }
   extractBusy.value = true
-  uploadProgress.value = []
+  // 第 104 轮：点击确认的**瞬间**就把目标文件写进与上传共用的进度源，
+  // 状态条立刻亮起（<=200ms），不再只剩底栏按钮干转圈。
+  //
+  // 旧实现是 `uploadProgress.value = []` 先清空，然后等 settleInBatches 的
+  // 第一个 await 与下一轮 scanOnce 轮询（2.5~3s）才重新有内容 —— 中间这几秒
+  // 用户完全看不到「我点的操作到底有没有生效」。
+  // 现在先按「解析中」占位（阶段与 percent 口径与上传弹窗一致：
+  // 后端只给状态枚举，没有真实百分比，因此 percent 传 null，只显示阶段与文件名）。
+  const nameOfKid = (kid: string) => {
+    const row = invoiceRows.value.find(r => String(r.knowledgeId) === kid)
+    const hit = getUploadHistoryFiles('invoice').find((r: any) => String(r.id) === kid)
+    return String(row?.fileName || (hit as any)?.file_name || (hit as any)?.title || kid)
+  }
+  uploadProgress.value = ids.map(kid => ({
+    name: nameOfKid(kid),
+    stage: 'parsing' as const,
+    percent: null,
+  }))
+  // 标记为在途：让 displayProgress 优先展示这份本地进度，而不是等轮询派生
+  for (const kid of ids) extractInFlight.value.add(kid)
   let ok = 0
   let conflict = 0
   let parseFail = 0
@@ -2446,6 +2544,10 @@ const handleReExtract = async () => {
     MessagePlugin.error(e?.message || '重新提取失败')
   } finally {
     extractBusy.value = false
+    // 第 104 轮：本地占位进度必须在本轮结束时撤掉，否则状态条会一直停在
+    // 「正在解析…」——后续真实进度由 displayProgress 的轮询派生分支接手
+    // （pendingFiles 里仍有在途文件时状态条自然继续显示）。
+    uploadProgress.value = []
   }
 }
 
@@ -2887,7 +2989,11 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
   .card-add-slot { transition: none; }
 }
 
-/* 悬浮操作组：右上角两个小图标，默认透明，hover 卡片才浮现 */
+/* 悬浮操作组：右上角两个小图标。
+   第 104 轮：显隐**完全由 v-if 控制**（悬停满 3 秒 / 删除气泡打开中），
+   这里不再写 `opacity: 0` + `:hover` —— 那套写法会让「元素在但看不见」，
+   与 JS 的悬停判定叠加后表现为「等 3 秒也不出现」。
+   只保留一段轻量淡入，尊重减少动效偏好。 */
 .card-hover-ops {
   position: absolute;
   top: 5px;
@@ -2895,11 +3001,16 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
   display: flex;
   align-items: center;
   gap: 2px;
-  opacity: 0;
-  transition: opacity 0.16s ease;
   z-index: 3;
+  animation: card-ops-in 0.16s ease both;
 }
-.dash-kpi-card:hover .card-hover-ops { opacity: 1; }
+@keyframes card-ops-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-hover-ops { animation: none; }
+}
 .card-op-btn {
   display: flex;
   align-items: center;
@@ -3043,6 +3154,12 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 .row-invoice-no {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: 13px; font-weight: 600; color: var(--td-text-color-primary);
+}
+/* 票号缺失：用弱化的占位色，与「真票号」在视觉上明确区分开
+   （第 104 轮：绝不能再拿文件名顶替，那会让缺口看起来像数据） */
+.row-invoice-no.is-missing {
+  color: var(--td-text-color-placeholder);
+  font-weight: 400;
 }
 /* 文件级占位行徽章：源文件仍在库但未提取出票据，提示用户可重新提取/删除 */
 .row-placeholder-badge {

@@ -17,8 +17,9 @@
         @pointerdown="onPointerDown(card, $event)"
         @pointermove="onPointerMove"
         @pointerup="clearLongPress"
-        @pointerleave="clearLongPress"
-        @pointercancel="clearLongPress"
+        @pointerleave="onCardHoverLeave(card, $event)"
+        @pointercancel="onCardHoverLeave(card, $event)"
+        @pointerenter="onCardHoverEnter(card)"
       >
         <div class="dash-kpi-card__icon">
           <t-icon :name="card.icon" size="22px" />
@@ -31,8 +32,9 @@
           <div v-if="card.sub" class="dash-kpi-card__sub" :class="card.subCls">{{ card.sub }}</div>
         </div>
         <!-- 第 98 轮：卡片角标插槽（发票长按编辑态的删除按钮 / 行内改名输入框）。
-             其它模块不传插槽时 DOM 完全不变。 -->
-        <slot name="card-overlay" :card="card" />
+             其它模块不传插槽时 DOM 完全不变。
+             第 104 轮：额外透出 hoverRevealed（悬停满阈值）供调用方决定操作组显隐。 -->
+        <slot name="card-overlay" :card="card" :hover-revealed="isHoverRevealed(card)" />
       </div>
       <!-- 第 98 轮：卡片末尾的追加位（发票「+ 添加分类」虚线卡）。 -->
       <slot name="after" />
@@ -108,13 +110,32 @@ const props = withDefaults(
      * 发票页传 3000，长按进入卡片编辑态（改名 / 删除）。
      */
     longPressMs?: number
+    /**
+     * 第 104 轮：悬停达显阈值（毫秒）。0 = 关闭（默认，其它模块零行为变化）。
+     *
+     * 为什么不再用 CSS `:hover`：鼠标一移入就浮现编辑/删除图标，卡片上任何
+     * 位置的滑动都会误触，用户还会以为「这张卡随时可编辑」。改为**持续悬停满**
+     * 阈值才显示，达成后通过 `card-hover-reveal` 事件与 `hover-revealed`
+     * 插槽参数告知调用方；离开立即收起并清计时器。
+     */
+    hoverRevealMs?: number
+    /**
+     * 第 104 轮：强制保持某张卡的操作区可见（key）。
+     *
+     * 删除二次确认气泡打开时必须锁定：鼠标移向气泡会离开卡片 → hover 收起 →
+     * 操作组被卸载 → 气泡锚点消失 → 「气泡一闪而逝」。调用方把正在确认的
+     * 卡片 key 传进来，本组件就对该卡恒视为已达成。
+     */
+    pinnedKey?: string
   }>(),
-  { skeleton: true, longPressMs: 0 },
+  { skeleton: true, longPressMs: 0, hoverRevealMs: 0, pinnedKey: '' },
 )
 const emit = defineEmits<{
   (e: 'card-click', card: KpiCard): void
   /** 长按达成（仅 longPressMs > 0 时可能触发）。 */
   (e: 'card-long-press', card: KpiCard): void
+  /** 第 104 轮：悬停达显达成（仅 hoverRevealMs > 0 时可能触发）。 */
+  (e: 'card-hover-reveal', card: KpiCard): void
 }>()
 
 // ---- 第 98 轮：长按（3 秒）识别 ----
@@ -150,6 +171,60 @@ const onPointerMove = (e: PointerEvent) => {
   const dy = Math.abs(e.clientY - longPressStart.y)
   if (dx > 6 || dy > 6) clearLongPress()
 }
+
+// ---- 第 104 轮：悬停达显（持续悬停满 hoverRevealMs 才浮现操作组） ----
+//
+// 与长按的区别：长按要求「按住不动」，悬停只要求「指针停留在卡上」。
+// 编辑/删除是低频且危险的操作，一移入就浮现会让整排卡片始终闪烁图标，
+// 也让误点概率大幅上升；改为「停留 3 秒」后，日常点击切卡完全不受影响。
+const hoverRevealedKey = ref('')
+let hoverTimer: ReturnType<typeof setTimeout> | null = null
+let hoverKey = ''
+
+const clearHoverTimer = () => {
+  if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null }
+}
+
+const onCardHoverEnter = (card: KpiCard) => {
+  if (!props.hoverRevealMs || card.static) return
+  if (card.key === hoverRevealedKey.value) return
+  hoverKey = card.key
+  clearHoverTimer()
+  hoverTimer = setTimeout(() => {
+    hoverTimer = null
+    // 期间已离开 / 已换成别的卡 → 不达成
+    if (hoverKey !== card.key) return
+    hoverRevealedKey.value = card.key
+    emit('card-hover-reveal', card)
+  }, props.hoverRevealMs)
+}
+
+/** 指针离开卡片：立即收起并清计时器（pinnedKey 锁定的除外）。 */
+const onCardHoverLeave = (card: KpiCard, e?: PointerEvent) => {
+  clearLongPress()
+  // 指针在同一张卡内部移动时 pointerleave 不会触发；但子元素间的
+  // relatedTarget 仍在卡内时要忽略（避免图标自身引起的抖动）
+  if (e?.relatedTarget) {
+    const root = (e.currentTarget as HTMLElement | null)
+    if (root && root.contains(e.relatedTarget as Node)) return
+  }
+  hoverKey = ''
+  clearHoverTimer()
+  if (props.pinnedKey && props.pinnedKey === card.key) return
+  if (hoverRevealedKey.value === card.key) hoverRevealedKey.value = ''
+}
+
+/** 该卡的操作区是否应可见：悬停达成，或被调用方锁定（删除气泡打开中）。 */
+const isHoverRevealed = (card: KpiCard): boolean =>
+  !!props.pinnedKey && props.pinnedKey === card.key
+    ? true
+    : hoverRevealedKey.value === card.key
+
+// pinnedKey 变化（气泡关闭）后，若指针已不在卡上则收起
+watch(() => props.pinnedKey, (v) => {
+  if (!v) return
+  hoverRevealedKey.value = v
+})
 
 // 纯展示卡直接吞掉点击：父级不收到事件，列表不会切到汇总视图
 const onCardClick = (card: KpiCard) => {
@@ -196,11 +271,43 @@ const unbindGroup = () => {
   boundEl = null
 }
 
-// 滚轮横向滚动（第 32 轮）：
+// 滚轮横向滚动（第 32 轮 / 第 104 轮平滑化）：
 // 卡片溢出时（scrollWidth > clientWidth），鼠标滚轮 / 触控板的纵向增量转成横向滚动，
 // 否则用户会以为右侧卡片「被截断」且不知道有箭头。未溢出时什么都不做，
 // 页面纵向滚动保持原样（不能让整页在卡片区卡住）。
 // passive:false 是必须的 —— preventDefault 在 passive 监听里无效。
+//
+// 第 104 轮改造：旧实现是 `scrollLeft += delta` 瞬时跳变，与左右箭头的
+// easeInOutQuad 平滑滚动**观感割裂**（箭头滑、滚轮跳），连续滚轮还会互相打断。
+// 现在两者共用同一条 rAF 缓动：滚轮只累加**目标位**，由同一条动画追过去，
+// 因此连续滚动是连续加速而不是一顿一顿；触边时改为轻量回弹位移。
+const BOUNCE_LIMIT = 18
+const BOUNCE_DAMPING = 0.35
+const BOUNCE_RELEASE_MS = 90
+const bounceOffset = ref(0)
+let bounceTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 系统要求减少动效时不做回弹（也不做缓动，直接定位）。 */
+const motionAllowed = () =>
+  typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+/** 把回弹位移画到卡片组上（translate 不触发布局，弱机也不掉帧）。 */
+const paintBounce = (px: number) => {
+  const el = groupRef.value
+  if (!el) return
+  el.style.transform = px ? `translateX(${px}px)` : ''
+}
+
+const releaseBounce = () => {
+  if (bounceTimer) { clearTimeout(bounceTimer); bounceTimer = null }
+  if (!bounceOffset.value) return
+  bounceOffset.value = 0
+  paintBounce(0)
+}
+
+// 平滑滚动的目标位：滚轮与箭头共用
+let scrollTarget = 0
+
 const onWheel = (e: WheelEvent) => {
   const el = groupRef.value
   if (!el) return
@@ -208,9 +315,62 @@ const onWheel = (e: WheelEvent) => {
   const delta = e.deltaY || e.deltaX
   if (!delta) return
   e.preventDefault()
-  if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0 }
-  el.scrollLeft += delta
-  updateArrows()
+
+  const max = el.scrollWidth - el.clientWidth
+  // 目标位以「当前动画目标」为基准，连续滚轮才是累加而非重置
+  const base = scrollRaf ? scrollTarget : el.scrollLeft
+  const next = Math.max(0, Math.min(max, base + delta))
+  const pushingOut = (el.scrollLeft <= 0 && delta < 0)
+    || (el.scrollLeft >= max - 1 && delta > 0)
+
+  if (pushingOut && motionAllowed()) {
+    // 已到边界仍继续推 → 轻量回弹（阻尼累加，限幅 18px）
+    bounceOffset.value = Math.max(-BOUNCE_LIMIT, Math.min(BOUNCE_LIMIT, bounceOffset.value + delta * BOUNCE_DAMPING))
+    paintBounce(bounceOffset.value)
+    if (bounceTimer) clearTimeout(bounceTimer)
+    bounceTimer = setTimeout(releaseBounce, BOUNCE_RELEASE_MS)
+    return
+  }
+
+  releaseBounce()
+  scrollTarget = next
+  if (!motionAllowed()) {
+    el.scrollLeft = next
+    updateArrows()
+    return
+  }
+  animateTo(next)
+}
+
+/** 从当前位置缓动到 target（与箭头共用；scrollRaf 非 0 表示动画进行中）。 */
+const animateTo = (target: number) => {
+  const el = groupRef.value
+  if (!el) return
+  if (scrollRaf) cancelAnimationFrame(scrollRaf)
+  const start = el.scrollLeft
+  const delta = target - start
+  if (Math.abs(delta) < 1) {
+    updateArrows()
+    scrollRaf = 0
+    return
+  }
+  // 时长随距离自适应：滚轮小步长（~100px）用 180ms，箭头 260px 用 260ms，
+  // 避免「滚一格要等 260ms」的黏滞感。
+  const dur = Math.max(120, Math.min(260, Math.abs(delta) * 0.9))
+  const t0 = performance.now()
+  const tick = (now: number) => {
+    const p = Math.min(1, (now - t0) / dur)
+    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2
+    el.scrollLeft = start + delta * eased
+    updateArrows()
+    if (p < 1) {
+      scrollRaf = requestAnimationFrame(tick)
+    } else {
+      scrollRaf = 0
+      scrollTarget = el.scrollLeft
+    }
+  }
+  scrollRaf = requestAnimationFrame(tick)
 }
 
 const bindGroup = (el?: HTMLElement | null) => {
@@ -241,20 +401,13 @@ const scrollByStep = (dir: -1 | 1) => {
     updateArrows()
     return
   }
-  if (scrollRaf) cancelAnimationFrame(scrollRaf)
-  const start = el.scrollLeft
-  const delta = target - start
-  const dur = 260
-  const t0 = performance.now()
-  const tick = (now: number) => {
-    const p = Math.min(1, (now - t0) / dur)
-    // easeInOutQuad：匀速中段快、两端缓，观感与原生 smooth 一致
-    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2
-    el.scrollLeft = start + delta * eased
+  scrollTarget = target
+  if (!motionAllowed()) {
+    el.scrollLeft = target
     updateArrows()
-    if (p < 1) scrollRaf = requestAnimationFrame(tick)
+    return
   }
-  scrollRaf = requestAnimationFrame(tick)
+  animateTo(target)
 }
 
 // ref 就绪 / 卡片增减 / loading 结束，三处都要重新绑定 + 重算（含字体加载后的抖动兜底）
@@ -266,6 +419,8 @@ onMounted(() => { nextTick(() => bindGroup(groupRef.value)) })
 
 onBeforeUnmount(() => {
   if (scrollRaf) cancelAnimationFrame(scrollRaf)
+  clearHoverTimer()
+  if (bounceTimer) clearTimeout(bounceTimer)
   unbindGroup()
 })
 </script>
@@ -326,8 +481,13 @@ onBeforeUnmount(() => {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
-.dash-kpi-group::-webkit-scrollbar {
-  display: none;
+/* 第 104 轮：卡片组回弹位移用 translate，不触发布局；不加 transition，
+   位移由 rAF/定时器驱动（加 transition 会让阻尼累加变成迟钝的拖影）。 */
+.dash-kpi-group {
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-kpi-group { will-change: auto; }
 }
 /* 左右溢出导航箭头：仅在内容溢出时浮现，半透明不遮卡片主体，hover 强化为主题色 */
 .dash-kpi-arrow {

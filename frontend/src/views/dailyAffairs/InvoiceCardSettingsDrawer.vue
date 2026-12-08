@@ -86,7 +86,8 @@
               <t-input :model-value="row.label" size="small" placeholder="显示名称"
                 @update:model-value="(v: string) => onLabelChange(row, v)" />
             </div>
-            <t-input v-else :model-value="row.label" size="small" placeholder="字段名"
+            <t-input v-else :ref="(el: any) => setFieldInput(String(row.name || ''), el)" :model-value="row.label"
+              size="small" placeholder="字段名"
               :disabled="row.locked" @update:model-value="(v: string) => onLabelChange(row, v)" />
           </template>
 
@@ -145,6 +146,19 @@
               </div>
               <div v-else class="ics-sub-empty">暂无子字段，点右上角「新增子字段」添加</div>
             </div>
+          </template>
+
+          <!-- 第 104 轮：「+ 新增字段」入口。
+               解决 0 字段死锁 —— 新建卡片/新分组初始没有字段时，旧实现只能靠
+               行内 `⋮ → 复制` 造新字段，而「没有行」时根本无处可点，用户被卡死。
+               克制的轻量文本触发位（无描边大按钮、无底部输入栏），点一下在列表
+               末尾插入一行可编辑新字段并自动聚焦。 -->
+          <template #add-extra>
+            <button v-if="!advancedMode" type="button" class="ics-add-field"
+              data-ics-add-field @click="addField">
+              <t-icon name="add" size="14px" />
+              新增字段
+            </button>
           </template>
         </StandardFieldConfigList>
 
@@ -344,6 +358,33 @@ function releaseBounce() {
   snapTimer = setTimeout(() => { paintBounce(0, false) }, 220)
 }
 
+// 胶囊栏的平滑滚动（第 104 轮）：与卡片栏共用同一套 rAF 缓动口径。
+let groupsRaf = 0
+let groupsTarget = 0
+/** 从当前位置缓动到 target；时长随距离自适应（小步长不黏滞）。 */
+function animateGroupsTo(target: number) {
+  const el = groupsEl.value
+  if (!el) return
+  if (groupsRaf) cancelAnimationFrame(groupsRaf)
+  const start = el.scrollLeft
+  const dist = target - start
+  if (Math.abs(dist) < 1) { groupsRaf = 0; return }
+  const dur = Math.max(120, Math.min(260, Math.abs(dist) * 0.9))
+  const t0 = performance.now()
+  const tick = (now: number) => {
+    const p = Math.min(1, (now - t0) / dur)
+    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2
+    el.scrollLeft = start + dist * eased
+    if (p < 1) {
+      groupsRaf = requestAnimationFrame(tick)
+    } else {
+      groupsRaf = 0
+      groupsTarget = el.scrollLeft
+    }
+  }
+  groupsRaf = requestAnimationFrame(tick)
+}
+
 function onGroupsWheel(e: WheelEvent) {
   const el = groupsEl.value
   if (!el) return
@@ -361,7 +402,16 @@ function onGroupsWheel(e: WheelEvent) {
     bounceOffset = Math.max(-BOUNCE_LIMIT, Math.min(BOUNCE_LIMIT, bounceOffset + delta * BOUNCE_DAMPING))
     paintBounce(bounceOffset, false)
   } else {
-    el.scrollLeft += delta
+    // 第 104 轮：与卡片栏同口径 —— 滚轮只累加**目标位**，由 rAF 缓动追过去。
+    // 旧实现 `scrollLeft += delta` 是瞬时跳变，与左侧卡片栏（已是缓动）观感割裂，
+    // 连续滚轮还会互相打断。目标位以「动画目标」为基准才能连续累加。
+    const base = groupsRaf ? groupsTarget : el.scrollLeft
+    groupsTarget = Math.max(0, Math.min(max, base + delta))
+    if (!motionAllowed()) {
+      el.scrollLeft = groupsTarget
+    } else {
+      animateGroupsTo(groupsTarget)
+    }
     if (bounceOffset) releaseBounce()
   }
 
@@ -373,6 +423,7 @@ function onGroupsWheel(e: WheelEvent) {
 onBeforeUnmount(() => {
   if (bounceTimer) clearTimeout(bounceTimer)
   if (snapTimer) clearTimeout(snapTimer)
+  if (groupsRaf) cancelAnimationFrame(groupsRaf)
 })
 
 const promptWrapEls = ref<Record<string, HTMLElement | null>>({})
@@ -421,13 +472,53 @@ function missingOf(name: string): string[] {
   return missingPromptSlots(promptOf(name))
 }
 
-/** 引用候选：模块内其它分类（排除当前分类自身）。 */
+/**
+ * 父卡片名（卡片级名字，不是具体分类）。
+ *
+ * 第 104 轮修复：引用下拉里出现「能耗发票 发票号码」的根因 —— 库里存在一条
+ * `name=能耗发票、group_id=空` 的历史残留分类（第 97 轮迁移前的父级桶），
+ * 它既不是任何卡片下的子分类，也不该被当作可引用来源。用户引用后取到的是
+ * 一张早已废弃的桶字段，六同步链路上完全对不上。
+ *
+ * 判据：与当前发票卡片 label 同名（能耗发票/通行费发票/其它票据/历史记录），
+ * 或落在已知卡片级名字集合里。**通行费发票是例外**：它自己就是唯一分类
+ * （没有子分类），此时显示 `通行费发票` 是正确的，因此只排除「卡片下有子分类
+ * 但分类名等于卡片名」的那种幽灵行。
+ */
+const CARD_LEVEL_NAMES = new Set(['能耗发票', '其它票据', '历史记录'])
+
+/**
+ * 引用候选：模块内**具体子分类**（胶囊分组 = 方块标签），排除父卡片名与孤儿桶。
+ *
+ * 判定要点（第 104 轮踩过）：同名分类在库里可能并存多条历史行 ——
+ * 一条挂在卡片下（有 group_id），一条是迁移前的孤儿桶（group_id 为空）。
+ * 因此「是否有归属」必须看**该名字下任一行为有归属**，不能用
+ * `find(同名).group_id` 取第一条：那会把真正的子分类（电费发票）连带排除掉，
+ * 表现为「引用候选列表一条都没有」。
+ */
 const refCategories = computed(() => {
+  // 先算出「哪些名字至少有一行挂在卡片下」—— 这才是有效的子分类
+  const ownedNames = new Set<string>()
+  for (const c of allCats.value) {
+    const n = String(c?.name || '').trim()
+    if (!n) continue
+    if (!String(c?.group_id || '').trim()) continue
+    ownedNames.add(n)
+  }
   const names = allCats.value
     .filter((c: any) => c.enabled !== false)
-    .map((c: any) => String(c.name || ''))
-    .filter((n) => n && n !== activeGroup.value)
-  return names
+    .map((c: any) => String(c.name || '').trim())
+    .filter((n) => {
+      if (!n) return false
+      if (n === activeGroup.value) return false
+      // 卡片级名字一律排除（能耗发票 / 其它票据 / 历史记录）
+      if (CARD_LEVEL_NAMES.has(n)) return false
+      // 只保留真正挂在卡片下的子分类（孤儿桶即便有同名有效行也由上面的
+      // ownedNames 判定 —— 有归属就保留，没有就排除）
+      return ownedNames.has(n)
+    })
+  // 去重（同名分类可能并存多条历史行）
+  return Array.from(new Set(names))
 })
 const refExclude = computed(() => activeDraft.value
   .filter((f) => f.source)
@@ -697,6 +788,60 @@ function onRuleChange(row: any, v: string) {
   const cat = activeGroup.value
   rules.value = { ...rules.value, [cat]: { ...(rules.value[cat] || {}), [row.name]: v } }
 }
+/**
+ * 新增字段（第 104 轮）。
+ *
+ * 解决的问题：新建卡片 / 新分组初始 0 字段时，旧实现只能通过行内
+ * `⋮ → 复制` 造字段 —— 但「没有行」就无处可点，用户彻底卡死。
+ * 现在提供显式的「+ 新增字段」入口，点一下在列表末尾插入一行可编辑字段。
+ *
+ * 默认值遵循中台口径：类型 `单行文本`、列宽 `0`（= 自适应，不是 160）。
+ * 字段名生成 `field1/field2…` 唯一键（用户看到的是 label，可随时改名），
+ * 保证六同步链路上 name 不撞。
+ */
+const addFieldSeq = ref(0)
+async function addField() {
+  const cat = activeGroup.value
+  if (!cat) {
+    MessagePlugin.warning('请先选择要配置的分类')
+    return
+  }
+  const taken = activeDraft.value.flatMap((x) => [x.name, x.label || ''])
+  addFieldSeq.value += 1
+  let name = `field${addFieldSeq.value}`
+  while (taken.includes(name)) {
+    addFieldSeq.value += 1
+    name = `field${addFieldSeq.value}`
+  }
+  const draft: EditableField = {
+    name,
+    label: '',
+    enabled: true,
+    isDefault: false,
+    dataType: 'text',
+    width: 0,
+  }
+  drafts.value = { ...drafts.value, [cat]: [...activeDraft.value, draft] }
+  // 自动聚焦新行的字段名输入（用户可立即打字，不必再点一次）
+  await nextTick()
+  focusNewFieldRow(name)
+}
+
+/** 新行字段名输入框实例（按 name 索引）。 */
+const fieldInputEls = ref<Record<string, any>>({})
+function setFieldInput(name: string, el: any) {
+  if (el) fieldInputEls.value[name] = el
+  else delete fieldInputEls.value[name]
+}
+async function focusNewFieldRow(name: string) {
+  await nextTick()
+  const inst = fieldInputEls.value[name]
+  const fn = inst?.focus || inst?.$el?.querySelector?.('input')?.focus
+  if (typeof fn === 'function') {
+    try { fn.call(inst) } catch { /* 聚焦失败不影响新增 */ }
+  }
+}
+
 function onFieldMenu(row: any, value: string) {
   const f = findField(row.name)
   if (!f) return
@@ -1316,5 +1461,34 @@ defineExpose({ saveAll, activeGroup })
   font-size: 12px;
   color: var(--td-text-color-placeholder);
   text-align: center;
+}
+
+/* 第 104 轮：「+ 新增字段」轻量文本触发位。
+   克制到只有图标 + 文字 + 一条 hover 底色，不做描边大按钮 ——
+   字段配置抽屉里已经有「保存」一个主操作，这里再加实心按钮会抢焦点。 */
+.ics-add-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--td-radius-small, 4px);
+  background: transparent;
+  font-size: 13px;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.ics-add-field:hover {
+  background: var(--td-bg-color-container-hover);
+  color: var(--td-brand-color);
+}
+.ics-add-field:focus-visible {
+  outline: 2px solid var(--td-brand-color);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ics-add-field { transition: none; }
 }
 </style>

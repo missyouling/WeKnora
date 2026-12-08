@@ -148,8 +148,26 @@ func validateExtractScope(scope string) bool {
 		// energy：能耗设置抽屉的 scope（市电账单/光伏账单/能耗单三类共用）。
 		// 漏了它会让「提取规则」页能读不能存——点保存报「scope 必须是 …」，
 		// 用户配的规则全部丢失（真机踩过）。
-		scope == EnergyScope
+		scope == EnergyScope ||
+		// 第 104 轮：历史记录列表的字段配置（scope=invoice-history）。
+		// 与上面 energy 完全同型的坑：读取路径（isBusinessCategoryScope /
+		// businessScopes）早已放行，写入侧却漏了 —— 「历史记录设置 → 高级模式 →
+		// 恢复默认模板 → 保存」直接 400，用户改的规则与 Prompt 全部丢失且重启不可恢复。
+		scope == InvoiceHistoryScope
 }
+
+// InvoiceHistoryScope 是发票「历史记录」列表的字段配置 scope。
+//
+// 它不是发票分类（没有证照类型维度），而是「已上传文件台账」的列配置，
+// 读写两条路径必须用同一个常量，避免再次出现「读放行、写不放行」的口径分裂。
+const InvoiceHistoryScope = "invoice-history"
+
+// invalidExtractScopeMessage 是 scope 校验失败时的统一提示。
+//
+// 必须与 validateExtractScope 的白名单逐项对应：提示里没列出的合法值会让用户
+// 以为「这个 scope 不支持」（第 104 轮 energy / invoice-history 都踩过这个坑）。
+const invalidExtractScopeMessage = "scope 必须是 vehicle|driver|maintain|invoice|invoice-history|" +
+	"contract|regulation|award_punish|energy"
 
 func normalizeExtractFields(fields []types.ExtractFieldConfig) []types.ExtractFieldConfig {
 	seen := map[string]bool{}
@@ -422,7 +440,7 @@ func (h *BusinessExtractHandler) SaveExtractConfig(c *gin.Context) {
 		scope = types.FleetCategoryScopeVehicle
 	}
 	if !validateExtractScope(scope) {
-		c.Error(errors.NewBadRequestError("scope 必须是 vehicle|driver|maintain|invoice|contract|regulation|award_punish"))
+		c.Error(errors.NewBadRequestError(invalidExtractScopeMessage))
 		return
 	}
 	certType := strings.TrimSpace(req.CertType)
@@ -575,7 +593,7 @@ func (h *BusinessExtractHandler) TestExtractConfig(c *gin.Context) {
 		scope = types.FleetCategoryScopeVehicle
 	}
 	if !validateExtractScope(scope) {
-		c.Error(errors.NewBadRequestError("scope 必须是 vehicle|driver|maintain|invoice|contract|regulation|award_punish"))
+		c.Error(errors.NewBadRequestError(invalidExtractScopeMessage))
 		return
 	}
 	certType := strings.TrimSpace(req.CertType)

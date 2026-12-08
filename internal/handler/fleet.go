@@ -1061,7 +1061,7 @@ func (h *FleetHandler) GetFleetSummary(c *gin.Context) {
 // isBusinessCategoryScope 判断是否为日常事务业务 scope（分类配置全局 tenant_id=0，不按 tenant 隔离）
 func isBusinessCategoryScope(scope string) bool {
 	return scope == "contract" || scope == "invoice" || scope == "regulation" ||
-		scope == "award_punish" || scope == "energy" || scope == "invoice-history"
+		scope == "award_punish" || scope == "energy" || scope == InvoiceHistoryScope
 }
 
 // invoice 系统字段：列表/编辑抽屉/六同步依赖的列（提取状态、标签、票据类型）。
@@ -1137,7 +1137,7 @@ var fleetCategoryScopes = map[string]bool{
 	"award_punish": true,
 	"energy":       true,
 	// 第 97 轮：历史记录列表的字段配置（单一分类，非发票分类）
-	"invoice-history": true,
+	InvoiceHistoryScope: true,
 }
 
 // ListFleetCategories godoc

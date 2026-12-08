@@ -171,7 +171,7 @@ func (h *BusinessExtractHandler) AISuggestRules(c *gin.Context) {
 		scope = types.FleetCategoryScopeInvoice
 	}
 	if !validateExtractScope(scope) {
-		c.Error(errors.NewBadRequestError("scope 必须是 vehicle|driver|maintain|invoice|contract|regulation|award_punish"))
+		c.Error(errors.NewBadRequestError(invalidExtractScopeMessage))
 		return
 	}
 	certType := strings.TrimSpace(req.CertType)

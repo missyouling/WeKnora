@@ -154,7 +154,10 @@
         </div>
       </template>
 
-      <div v-if="!fields.length" class="sfcf-empty">暂无字段</div>
+      <div v-if="!fields.length" class="sfcf-empty" data-sfcf-empty>
+        暂无字段
+        <span class="sfcf-empty-hint">用下方「新增字段」从零创建</span>
+      </div>
 
       <slot name="add-extra" />
     </div>
@@ -547,6 +550,14 @@ function deletableOf(row: StandardFieldRow): boolean {
   padding: 14px 4px;
   color: var(--td-text-color-placeholder);
   font-size: var(--td-font-size-body-small);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+/* 空态补充说明：告诉用户「从哪创建」而不是只留一句「暂无字段」 */
+.sfcf-empty-hint {
+  color: var(--td-text-color-placeholder);
+  opacity: 0.75;
 }
 
 /* 行下方展开区容器：不产生盒子，只作为调用方样式的祖先锚点 */

@@ -78,14 +78,17 @@ test('R103-3 子字段随底部「保存」落库（toSubsPayload 带 sub_fields
 // ===========================================================================
 
 test('R103-4 再次打开自动清理已结束任务，仅保留进行中', () => {
-  // 清理发生在 visible 变 true 时（旧实现只挂在 onClose，父级关闭就会漏）
+  // 第 104 轮：清理逻辑抽成 clearFinishedTasks()，打开与关闭两侧都调用。
+  // 因此断言改为「watch(visible) 里调用了它」+「清理函数本身只保留在途状态」。
   const block = DIALOG.slice(DIALOG.indexOf("watch(() => props.visible"), DIALOG.indexOf("watch(() => props.defaultType"))
-  assert.match(block, /if \(v\) \{[\s\S]{0,400}filter\(inFlight\)/, '打开时必须过滤掉已结束项')
+  assert.match(block, /if \(v\) clearFinishedTasks\(\)/, '打开时必须清理已结束项')
+  const fn = DIALOG.slice(DIALOG.indexOf('function clearFinishedTasks'), DIALOG.indexOf('watch(() => props.visible'))
+  assert.match(fn, /filter\(inFlight\)/, '清理必须只保留在途任务')
   for (const st of ['queued', 'uploading', 'parsing', 'extracting']) {
-    assert.ok(block.includes(`'${st}'`), `进行中状态 ${st} 必须保留`)
+    assert.ok(DIALOG.includes(`'${st}'`), `进行中状态 ${st} 必须保留`)
   }
   // 清理后要立刻重算上报，避免父级状态条残留
-  assert.match(block, /emitProgress\(\)/)
+  assert.match(fn, /emitProgress\(\)/)
 })
 
 test('R103-5 上传启动瞬间即上报（queued 也算进行中，状态条零延迟）', () => {

@@ -433,17 +433,27 @@ let cardFileCount = 0
   await p.screenshot({ path: `${SHOTS}/d102-c-addcard.png` })
 
   // 全业务卡改名/删除入口（含内置 能耗/通行费/其它）
-  const ops = await p.evaluate(() => {
-    const cards = Array.from(document.querySelectorAll('.dash-kpi-card'))
-    const detail = cards.map((el) => ({
-      key: el.getAttribute('data-kpi-key'),
-      rename: !!el.querySelector('[data-card-rename-btn]'),
-      del: !!el.querySelector('[data-card-delete]'),
-    }))
-    return { total: cards.length, withOps: detail.filter((x) => x.rename && x.del).length, detail }
-  })
-  ok('Z3-4 所有非历史记录卡片都有改名/删除入口',
-    ops.withOps === ops.total - 1, JSON.stringify({ total: ops.total, withOps: ops.withOps }))
+  //
+  // 第 104 轮语义变更：操作图标不再「一移入就浮现」，改为**持续悬停满 3 秒**
+  // 才显示（低频危险操作的防误触）。因此这里逐个卡片真实悬停 3.2 秒后再断言，
+  // 而不是直接查 DOM —— 直接查会得到 withOps=0（元素根本还没挂载）。
+  const cardCount = await p.locator('.dash-kpi-card').count()
+  let withOps = 0
+  for (let i = 0; i < cardCount; i++) {
+    const card = p.locator('.dash-kpi-card').nth(i)
+    const text = (await card.innerText().catch(() => '')) || ''
+    if (text.includes('历史记录')) continue
+    await card.hover({ force: true }).catch(() => {})
+    await sleep(3300)
+    const hasOps = await card.locator('[data-card-rename-btn]').count() > 0
+      && await card.locator('[data-card-delete]').count() > 0
+    if (hasOps) withOps++
+    // 移到别处，让下一张卡的悬停计时从头开始
+    await p.mouse.move(0, 0)
+    await sleep(300)
+  }
+  ok('Z3-4 所有非历史记录卡片悬停满 3 秒后都有改名/删除入口',
+    withOps === cardCount - 1, JSON.stringify({ total: cardCount, withOps }))
 
   // 有记录时删除被拦截（后端 409）
   const del = await p.evaluate(async () => {
