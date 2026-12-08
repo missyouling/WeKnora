@@ -659,8 +659,32 @@ func (h *BusinessExtractHandler) AwardPunishOverviewStats(c *gin.Context) {
 //
 // 纯函数，便于单测（月初/月末/闰年 2 月/12 月跨年）。用 AddDate(0,1,-1) 而不是
 // 硬编码 28/30/31：跨月天数交给 time 包，闰年 2 月自动 29 天。
+// defaultInvoiceMonthRange 返回发票列表的默认日期区间。
+//
+// 第 101 轮：从「当前自然月（月初~月末）」改为**滚动最近一个月**（今天往前推
+// 一个自然月 ~ 今天）。理由：发票核对天然按滚动窗口进行，而自然月口径会让
+// 月初打开页面只剩一两天数据，用户以为票丢了。
+//
+// 跨月边界按「目标月的最大天数」收敛：3-31 → 2-28（闰年 2-29），
+// 1-15 → 上年 12-15。Go 的 AddDate 对 3-31 减一个月会得到 3-03（2 月没有 31 日，
+// 归一化进位），因此不能直接用 AddDate(0,-1,0)。
 func defaultInvoiceMonthRange(now time.Time) (string, string) {
-	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-	last := first.AddDate(0, 1, -1)
-	return first.Format("2006-01-02"), last.Format("2006-01-02")
+	loc := now.Location()
+	y, m, d := now.Date()
+	// m 是 time.Month（1-12）；上月
+	fromYear := y
+	fromMonth := m - 1
+	if fromMonth == 0 {
+		fromMonth = 12
+		fromYear = y - 1
+	}
+	// 目标月最大天数：下月第 0 天
+	daysInFromMonth := time.Date(fromYear, fromMonth+1, 0, 0, 0, 0, 0, loc).Day()
+	fromDay := d
+	if fromDay > daysInFromMonth {
+		fromDay = daysInFromMonth
+	}
+	from := time.Date(fromYear, fromMonth, fromDay, 0, 0, 0, 0, loc)
+	to := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	return from.Format("2006-01-02"), to.Format("2006-01-02")
 }

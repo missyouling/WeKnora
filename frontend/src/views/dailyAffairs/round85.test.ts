@@ -70,7 +70,8 @@ test('全站收口：人事 / 车队 / 能耗 / 发票的设置面板共用同�
 
 // ---------- ③ 提取规则合并入列 ----------
 test('提取规则：同一卡片行内正则列，不再有独立标签页', () => {
-  assert.match(SFCL, /v-if="showExtractRule" class="sfcf-h-rule">提取规则</)
+  // 第 101 轮：列头文案改为「正则表达式」
+  assert.match(SFCL, /v-if="showExtractRule" class="sfcf-h-rule">正则表达式</)
   assert.match(SFCL, /data-sfcf-rule/, '正则输入必须有 e2e 锚点')
   assert.match(SFCL, /has-rule/, '有规则列时网格必须多一列')
 })

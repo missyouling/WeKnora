@@ -77,6 +77,15 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 		if err := h.DaMigrateInvoiceCards98(ctx); err != nil {
 			logger.Warnf(ctx, "invoice cards migrate98 failed: %v", err)
 		}
+		// 第 101 轮（P0）：恢复被误归为「其它发票」的通行费票据。
+		// 必须在子分类迁移之后：97 迁移对已是「其它发票」的记录走 AlreadyDone 跳过，
+		// 不会自行纠错；本迁移按强特征把四键改回「通行费发票」，幂等可重跑。
+		if st, err := h.DaFixTollCategory101(ctx); err != nil {
+			logger.Warnf(ctx, "toll fix101 failed: %v", err)
+		} else if st.Restored > 0 {
+			logger.Infof(ctx, "toll fix101: scanned=%d restored=%d already_toll=%d",
+				st.Scanned, st.Restored, st.AlreadyToll)
+		}
 		// 第 100 轮：清理同名「历史记录」分类重复行。
 		// 必须在字段配置读取之前：前端按 sort_order 取第一条，双行并存时
 		// 「设置里改字段名/列宽 → 列表没反应」的根因就在这里。

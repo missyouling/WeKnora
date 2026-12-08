@@ -58,14 +58,14 @@ test('R99-4 单分类卡片隐藏方块标签栏（>= 2 才显示）', () => {
 // ③ 卡片新增入口 + 悬浮改名/删除
 // ---------------------------------------------------------------------------
 
-test('R99-5 废除悬停 3 秒，改为常驻轻量新增槽', () => {
-  assert.doesNotMatch(INV, /hoverTimer = setTimeout\([\s\S]{0,120}\}, 3000\)/,
-    '悬停 3 秒才出现新增卡的交互必须删除')
+test('R99-5 新增卡：第 101 轮恢复「悬停 3 秒渐显」，但不再常驻虚线框', () => {
+  // 第 101 轮明确反转：用户要求「默认隐藏、悬停任意卡片满 3 秒渐进浮现」，
+  // 但必须保留 e2e 锚点与样式类，且默认不占位。
+  assert.match(INV, /ADD_CARD_HOVER_MS = 3000/, '必须有 3000ms 阈值')
   assert.match(INV, /data-card-add-slot/, '必须保留新增槽锚点')
-  assert.match(INV, /class="card-add-slot"/, '新增槽必须是常驻元素（不再由 hover 计时控制）')
-  // 常驻 = 不挂在 v-if="addCardVisible" 上
-  assert.doesNotMatch(INV, /<div v-if="addCardVisible" class="card-add-slot"/,
-    '新增槽不得再由 addCardVisible 控制显隐')
+  assert.match(INV, /class="card-add-slot"/, '新增槽样式类必须保留')
+  assert.match(INV, /<div v-if="addCardVisible" class="card-add-slot"/,
+    '默认隐藏：由 addCardVisible 控制显隐，不常驻')
 })
 
 test('R99-6 卡片右上角悬浮提供「改名 / 删除」两个操作', () => {

@@ -71,9 +71,11 @@ test('开关两列：定宽壳居中，开关本体不参与拉伸，规则列�
   assert.match(SFCL, /\.sfcf-swcell \{[\s\S]{0,160}justify-content: center;/)
   assert.match(SFCL, /\.sfcf-sw \{[\s\S]{0,140}flex: 0 0 auto;[\s\S]{0,80}max-width: 44px;/)
   // 开启规则列只增加列，不改开关列宽定义
+  // 第 101 轮：开规则列时隐藏 列宽/表头/字段 三列 → 5 列网格，
+  // 正则列 minmax(160px, 2.4fr) 吃满省出的空间。
   const ruleGrid = SFCL.slice(SFCL.indexOf('&.has-rule {'))
-  assert.match(ruleGrid, /grid-template-columns: 24px minmax\(92px, 1fr\) 96px 52px 52px 52px minmax\(88px, 1fr\) 56px;/,
-    '开规则列时 8 列网格：24+96+52+52+52+56 固定 + 名称/规则两列弹性')
+  assert.match(ruleGrid, /grid-template-columns: 24px minmax\(92px, 1fr\) 96px minmax\(160px, 2\.4fr\) 56px;/,
+    '开规则列时 5 列网格：24+96+56 固定 + 名称/正则两列弹性')
 })
 
 // ---------------------------------------------------------------------------

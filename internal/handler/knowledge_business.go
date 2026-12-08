@@ -1477,7 +1477,13 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	}
 	// 自定义识别规则：类型归类（用户可配置关键词/正则 → 发票类型），
 	// 按模型提取出的发票类型字段匹配，命中则覆盖内置关键字判定。
-	if recCfg, rerr := h.kgService.GetRecognitionConfig(extractCtx, kbID); rerr == nil {
+	//
+	// 第 101 轮（P0 上传归属强一致）：**仅在有权威分类缺失时才允许推断**。
+	// ruleCertType 非空 = 用户在某个具体卡片/子分类点击上传（或该文件已被权威打标），
+	// 此时分类由 `applyInvoiceUserCategoryPrecedence` 无条件锁定，任何关键词/正则/
+	// 模型输出都不得改写 —— 这里直接跳过，既省一次全文匹配，也让语义显式化，
+	// 不再依赖「下游覆盖」这种隐式保证。
+	if recCfg, rerr := h.kgService.GetRecognitionConfig(extractCtx, kbID); rerr == nil && strings.TrimSpace(ruleCertType) == "" {
 		fullText := invoiceBatchesFullText(batches)
 		for i := range meta.Invoices {
 			if t := service.ClassifyTypeFromRules(meta.Invoices[i].InvoiceType, recCfg); t != "" {

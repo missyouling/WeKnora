@@ -115,6 +115,35 @@ export function defaultMonthRange(now: Date = new Date()): [string, string] {
 }
 
 /**
+ * 滚动最近一个月：今天往前推 1 个自然月 ~ 今天（YYYY-MM-DD）。
+ *
+ * 第 101 轮替代「当前自然月」：发票核对天然按滚动窗口进行（近一个月），
+ * 而「月初至月末」会让月初打开页面只剩一两天数据，用户以为票丢了。
+ *
+ * 边界处理（实测口径）：
+ *   - 跨年：1-15 → 上年 12-15 ~ 今年 1-15；
+ *   - 大月推小月：3-31 → 2-28（闰年 2-29），按**目标月最大天数**收敛，
+ *     绝不让 Date 自动进位到 3-03（那会把窗口起点推到未来）；
+ *   - 不使用 `toISOString()`（会转 UTC，月初可能退回上个月）。
+ */
+export function defaultRollingMonthRange(now: Date = new Date()): [string, string] {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const y = now.getFullYear()
+  const m = now.getMonth() // 0-based
+  const d = now.getDate()
+
+  const fromYear = m === 0 ? y - 1 : y
+  const fromMonth = m === 0 ? 11 : m - 1
+  const daysInFromMonth = new Date(fromYear, fromMonth + 1, 0).getDate()
+  const fromDay = Math.min(d, daysInFromMonth)
+
+  return [
+    `${fromYear}-${pad(fromMonth + 1)}-${pad(fromDay)}`,
+    `${y}-${pad(m + 1)}-${pad(d)}`,
+  ]
+}
+
+/**
  * 卡片计数：有子标签的卡片是各子标签之和，无子标签的卡片取自身。
  * `countOf` 由调用方注入（概览接口的 by_category 聚合）。
  */

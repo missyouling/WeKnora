@@ -143,21 +143,30 @@ func TestRound97SubTabSets(t *testing.T) {
 	}
 }
 
+// TestRound97DefaultMonthRange 第 101 轮契约变更：默认区间由「当前自然月」改为
+// 「滚动最近一个月」（今天往前推 1 个自然月 ~ 今天）。
+//
+// 保留本测试（而非删除）是为了守住边界：跨年、大月推小月、闰年 2 月都必须按
+// **目标月最大天数**收敛，绝不能因 AddDate 归一化进位把起点推到未来。
 func TestRound97DefaultMonthRange(t *testing.T) {
 	cases := []struct {
 		now      time.Time
 		from, to string
+		why      string
 	}{
-		{time.Date(2026, 12, 7, 15, 4, 5, 0, time.Local), "2026-12-01", "2026-12-31"},
-		{time.Date(2026, 2, 10, 0, 0, 0, 0, time.Local), "2026-02-01", "2026-02-28"},
-		{time.Date(2028, 2, 1, 0, 0, 0, 0, time.Local), "2028-02-01", "2028-02-29"},
-		{time.Date(2026, 4, 30, 23, 59, 59, 0, time.Local), "2026-04-01", "2026-04-30"},
-		{time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), "2026-01-01", "2026-01-31"},
+		{time.Date(2026, 12, 7, 15, 4, 5, 0, time.Local), "2026-11-07", "2026-12-07", "常规跨月（保留时分不参与计算）"},
+		{time.Date(2026, 2, 10, 0, 0, 0, 0, time.Local), "2026-01-10", "2026-02-10", "跨年跨月"},
+		{time.Date(2028, 2, 1, 0, 0, 0, 0, time.Local), "2028-01-01", "2028-02-01", "年初起点"},
+		{time.Date(2026, 4, 30, 23, 59, 59, 0, time.Local), "2026-03-30", "2026-04-30", "日末不影响日期"},
+		{time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), "2025-12-01", "2026-01-01", "跨年首日"},
+		{time.Date(2026, 3, 31, 0, 0, 0, 0, time.Local), "2026-02-28", "2026-03-31", "大月推非闰年 2 月"},
+		{time.Date(2024, 3, 31, 0, 0, 0, 0, time.Local), "2024-02-29", "2024-03-31", "大月推闰年 2 月"},
 	}
 	for _, c := range cases {
 		from, to := defaultInvoiceMonthRange(c.now)
 		if from != c.from || to != c.to {
-			t.Fatalf("%s: got %s ~ %s, want %s ~ %s", c.now.Format("2006-01-02"), from, to, c.from, c.to)
+			t.Fatalf("%s（%s）: got %s ~ %s, want %s ~ %s",
+				c.now.Format("2006-01-02"), c.why, from, to, c.from, c.to)
 		}
 	}
 }

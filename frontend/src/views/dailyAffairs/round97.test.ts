@@ -79,14 +79,22 @@ test('R97-4 默认选中与反查：能耗默认电费、其它默认办公费�
 // ---------------------------------------------------------------------------
 // ③ 默认当月
 
-test('R97-5 默认当月：前端区间计算正确（含月末/闰年），后端提供全量逃生口', () => {
+test('R97-5 默认区间：前后端均为滚动最近一个月，清空可看全量', () => {
+  // 第 101 轮：默认改为滚动最近一个月；defaultMonthRange 保留供其它模块
   assert.match(TABS, /export function defaultMonthRange/)
+  assert.match(TABS, /export function defaultRollingMonthRange/)
   // 用「下月第 0 天」取月末，闰年 2 月自动 29 天；禁止 toISOString（UTC 偏移会退回上月）
   assert.match(TABS, /new Date\(y, m \+ 1, 0\)\.getDate\(\)/)
-  const monthFn = TABS.slice(TABS.indexOf('export function defaultMonthRange'), TABS.indexOf('export function cardCountOf'))
-  assert.doesNotMatch(monthFn, /toISOString\(\)/, '区间必须按本地日历算，不能被 UTC 偏移推回上月')
-  assert.match(INV, /const dateRange = ref<Array<string>>\(defaultMonthRange\(\)\)/)
-  assert.match(INV, /dateRange\.value = defaultMonthRange\(\)/, '切卡片回到当月')
+  // 只取 defaultRollingMonthRange 函数体（其后的注释里提到 toISOString 是反例说明，
+  // 不能把注释算进断言范围）。用 cardCountOf 之前、新函数起点之后切片。
+  const monthFn = TABS.slice(
+    TABS.indexOf('export function defaultRollingMonthRange'),
+    TABS.indexOf('export function cardCountOf'),
+  )
+  assert.doesNotMatch(monthFn, /\.toISOString\(/, '区间必须按本地日历算，不能被 UTC 偏移推回上月')
+  // 第 101 轮：默认区间改为「滚动最近一个月」
+  assert.match(INV, /const dateRange = ref<Array<string>>\(defaultRollingMonthRange\(\)\)/)
+  assert.match(INV, /dateRange\.value = defaultRollingMonthRange\(\)/, '切卡片回到滚动最近一个月')
   // 切子标签**不**重置日期：同一卡片内四个标签是同一批数据的分区，用户常清空后逐个对账
   const subTabFn = INV.slice(INV.indexOf('function onSubTabChange'), INV.indexOf('const onOverviewCardClick'))
   assert.doesNotMatch(subTabFn, /dateRange\.value =/, '切子标签不得重置日期区间')

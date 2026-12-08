@@ -59,15 +59,16 @@ test('手柄分流：默认上游，二开抽屉壳显式 handle-variant="da"', 
 // ---------------------------------------------------------------------------
 // ② 明细行网格对齐
 // ---------------------------------------------------------------------------
-test('明细行：占位格落在「默认表头」轨道，⋮ 不再折行', () => {
+test('明细行：表头开关落在「表头」轨道，⋮ 不再折行（第 101 轮补回真实开关）', () => {
   const iWidth = SFCL.indexOf('class="sfcf-width"')
-  const iBlank = SFCL.indexOf('<span v-if="row.itemsToggle" class="sfcf-blank"></span>')
-  const iElse = SFCL.indexOf('<span v-else class="sfcf-swcell">')
-  assert.ok(iWidth > 0 && iBlank > iWidth, '占位格必须在列宽之后（默认表头位置）')
-  assert.ok(iElse > iBlank, '默认表头开关与占位格必须互斥（v-if / v-else 相邻）')
-  // 全文件只能有一个占位格：旧实现把它插在必填之前，会多出一格
-  assert.equal((SFCL.match(/class="sfcf-blank"/g) || []).length, 1)
-  assert.doesNotMatch(SFCL, /<span v-if="row.itemsToggle" class="sfcf-blank"><\/span>\r?\n\s*<!-- 第 91 轮/, '占位格不得插在开关列之前')
+  const iSwitch = SFCL.indexOf('data-sfcf-default-switch')
+  assert.ok(iWidth > 0 && iSwitch > iWidth, '表头开关必须在列宽之后（表头列位置）')
+  // 第 101 轮：items 行不再是空白占位，改为真实可切换的表头开关
+  assert.doesNotMatch(SFCL, /class="sfcf-blank"/, '不得再保留空白占位格')
+  // 表头开关必须对**所有**行渲染（含 items），只有 showExtractRule 时才隐藏
+  assert.match(SFCL, /<span v-if="!showExtractRule" class="sfcf-swcell">[\s\S]{0,300}data-sfcf-default-switch/,
+    '表头开关必须由 showExtractRule 控制，而不是 itemsToggle')
+  assert.doesNotMatch(SFCL, /v-if="row\.itemsToggle"[\s\S]{0,80}sfcf-blank/, '不得再按 itemsToggle 分叉占位')
 })
 
 test('Demo 字段配置：明细类型进入下拉并驱动 itemsToggle', () => {

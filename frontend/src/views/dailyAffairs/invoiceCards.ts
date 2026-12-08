@@ -42,7 +42,7 @@ export const HISTORY_CARD_KEY = 'history'
 export const DEFAULT_CARD_KEY = 'invoice-card-energy'
 
 /** 当前自然月首末日（YYYY-MM-DD）。 */
-export { defaultMonthRange } from './invoiceSubTabs'
+export { defaultMonthRange, defaultRollingMonthRange } from './invoiceSubTabs'
 
 /** 卡片图标：按名称推断，自定义卡回落到通用文件图标。 */
 const CARD_ICONS: Record<string, string> = {

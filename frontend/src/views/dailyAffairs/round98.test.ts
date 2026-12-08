@@ -88,10 +88,11 @@ test('R98-4 抽屉标题 = `{卡片名}设置`，内容区由 #content 接管', 
   assert.doesNotMatch(INV, /<StandardSettingDrawer[^>]*invoiceSettingsVisible/)
 })
 
-test('R98-5 抽屉不渲染「必填」列，表头顺序为 字段名/数据类型/列宽/默认表头/启用/操作', () => {
+test('R98-5 抽屉不渲染「必填」列，表头顺序为 字段名/数据类型/列宽/表头/字段/操作', () => {
   const head = SFCL.slice(SFCL.indexOf('sfcf-head'), SFCL.indexOf('sfcf-list'))
   assert.doesNotMatch(head, /必填/)
-  const order = ['字段名', '数据类型', '列宽(px)', '默认表头', '启用字段', '操作']
+  // 第 101 轮文案精简：默认表头→表头、启用字段→字段
+  const order = ['字段名', '数据类型', '列宽(px)', '>表头<', '>字段<', '操作']
     .map((t) => head.indexOf(t))
   assert.ok(order.every((i) => i >= 0), '表头六列必须齐全')
   assert.deepEqual([...order].sort((a, b) => a - b), order, '表头顺序必须与需求一致')

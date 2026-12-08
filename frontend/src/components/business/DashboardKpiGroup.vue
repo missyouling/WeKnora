@@ -271,17 +271,34 @@ onBeforeUnmount(() => {
 </script>
 
 <style lang="less" scoped>
+/* 加载骨架（第 101 轮重做）：
+   与真实卡片**同尺寸同底色**（220×96 / var(--wk-kpi-bg)），只降低不透明度做柔和过渡，
+   不再用「flex:1 撑满 + 100px + 纯灰 component 色」—— 那会在数据到达瞬间
+   从 5 块远景灰砖跳变成 4 张 220 宽卡片，产生明显跳动与突兀灰影。 */
 .dash-kpi-skeleton {
   display: flex;
   gap: 14px;
-  padding: 12px 8px;
+  padding: 0;
 }
 .dash-kpi-skeleton__card {
-  flex: 1 1 0;
-  min-width: 0;
-  height: 100px;
+  flex: 0 0 auto;
+  width: 220px;
+  min-width: 220px;
+  height: 96px;
+  box-sizing: border-box;
   border-radius: var(--td-radius-large);
-  background: var(--td-bg-color-component);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--wk-kpi-bg, var(--td-bg-color-container));
+  opacity: 0.55;
+  animation: dash-kpi-breathe 1.4s ease-in-out infinite;
+}
+@keyframes dash-kpi-breathe {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.32; }
+}
+/* 尊重系统的减少动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  .dash-kpi-skeleton__card { animation: none; }
 }
 .dash-kpi-wrapper {
   position: relative;

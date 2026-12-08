@@ -25,19 +25,12 @@
     <template #content>
       <div class="ics" data-invoice-card-settings :data-ics-card="cardLabel">
         <!-- 第 100 轮：抽屉顶部改「上下两层」——
-             第一层模式控制栏（右侧两开关，永不换行、永不被胶囊挤压）；
-             第二层全宽胶囊分组栏（flex-wrap 换行，10+ 胶囊也完整可见）。
+             第 101 轮上下对调：第一层胶囊分组栏（单行 + 滚轮横滚），
+             第二层模式控制栏（提取规则 / 高级模式两开关，右对齐）。
              旧实现把两者塞进同一行 nowrap + overflow-x:hidden 滚动条，
              真机 6 个胶囊就开始被裁切，10 个必然横向溢出。 -->
-        <div class="ics-modebar" data-ics-modebar>
-          <span class="ics-switch-label">提取规则</span>
-          <t-switch v-model="extractMode" size="small" data-ics-extract-toggle />
-          <span class="ics-switch-label ics-switch-label--gap">高级模式</span>
-          <t-switch v-model="advancedMode" size="small" data-ics-advanced-toggle />
-        </div>
-
         <div class="ics-groupbar demo-groups" data-ics-groupbar>
-          <div class="ics-groups" data-ics-groups>
+          <div ref="groupsEl" class="ics-groups" data-ics-groups @wheel="onGroupsWheel">
             <template v-for="g in groups" :key="g.id">
               <span v-if="renamingId === g.id" class="ics-rename-wrap">
                 <t-input v-model="renameValue" size="small" class="ics-rename-input"
@@ -64,6 +57,16 @@
                 placeholder="分组名称" @enter="confirmAddGroup" @blur="confirmAddGroup" />
             </span>
           </div>
+        </div>
+
+        <!-- 第 101 轮：两层上下对调 —— 胶囊分组栏在上（单行可滚轮横滚），
+             提取规则/高级模式开关栏在下（精简紧凑）。理由：胶囊是「选择在哪一类
+             上工作」的主语义，应最靠近标题；开关是模式修饰，放次行更符合阅读顺序。 -->
+        <div class="ics-modebar" data-ics-modebar>
+          <span class="ics-switch-label">提取规则</span>
+          <t-switch v-model="extractMode" size="small" data-ics-extract-toggle />
+          <span class="ics-switch-label ics-switch-label--gap">高级模式</span>
+          <t-switch v-model="advancedMode" size="small" data-ics-advanced-toggle />
         </div>
 
         <!-- 字段列表：生产组件，无「必填」列 -->
@@ -93,7 +96,6 @@
         <div v-else class="ics-advanced" data-ics-advanced>
           <div class="ics-advanced-title">
             高级 Prompt 模板
-            <span class="ics-advanced-scope">按分类配置 · 默认折叠</span>
           </div>
           <div class="ics-accordion" data-ics-accordion>
             <div v-for="g in groups" :key="`acc-${g.id}`" class="ics-acc-item"
@@ -119,7 +121,10 @@
                     :data-ics-prompt="g.name"
                     @update:model-value="(v: string) => onPromptInput(g.name, v)" />
                 </div>
-                <div v-if="missingOf(g.name).length" class="ics-prompt-warn" data-ics-prompt-warn>
+                <!-- 第 101 轮：必须等该分类 Prompt **加载完成**才判缺失。
+                     旧实现直接用 prompts[name]（尚未加载 → 空串）计算缺失，
+                     展开瞬间必然先闪一条「缺少必需变量」，等接口返回才消失。 -->
+                <div v-if="promptLoaded[g.name] && missingOf(g.name).length" class="ics-prompt-warn" data-ics-prompt-warn>
                   <t-icon name="error-circle-filled" size="14px" />
                   模板缺少必需变量 {{ missingOf(g.name).join(' / ') }}，保存后该部分内容不会注入提示词
                 </div>
@@ -242,6 +247,25 @@ const deleteTarget = ref<GroupDef | null>(null)
  * 第 100 轮：手风琴各分类的 textarea 挂载点（按分类名索引）。
  * insertSlot 需要拿到**当前展开分类**的 textarea 才能把变量插到光标处。
  */
+/** 胶囊栏 DOM（滚轮横滚用）。 */
+const groupsEl = ref<HTMLElement | null>(null)
+
+/**
+ * 第 101 轮：胶囊栏滚轮横滚。
+ *
+ * 只在**内容溢出**时把纵向滚轮增量转成横向平移（同 DashboardKpiGroup 的既有口径），
+ * 未溢出时不拦截，页面纵向滚动保持原样 —— 否则抽屉里滚动会被胶囊栏「吃掉」。
+ */
+function onGroupsWheel(e: WheelEvent) {
+  const el = groupsEl.value
+  if (!el) return
+  if (el.scrollWidth <= el.clientWidth + 1) return
+  const delta = e.deltaY || e.deltaX
+  if (!delta) return
+  e.preventDefault()
+  el.scrollLeft += delta
+}
+
 const promptWrapEls = ref<Record<string, HTMLElement | null>>({})
 function setPromptWrap(name: string, el: any) {
   promptWrapEls.value[name] = (el as HTMLElement) || null
@@ -260,6 +284,15 @@ const draftRules = computed<Record<string, string>>(() => rules.value[activeGrou
 const expandedPromptCat = ref('')
 /** 各分类 Prompt 是否被改过（用于标题行「已修改」标记，提示未保存）。 */
 const promptEdited = ref<Record<string, boolean>>({})
+
+/**
+ * 各分类 Prompt **是否已完成首轮加载**。
+ *
+ * 第 101 轮：缺口校验必须以此为前提。旧实现拿「尚未加载的空串」去算缺失，
+ * 展开手风琴时会先闪一条「模板缺少必需变量」，等接口返回才消失 —— 用户看到
+ * 的就是「每次展开都闪一下红条」。
+ */
+const promptLoaded = ref<Record<string, boolean>>({})
 
 function togglePromptCat(name: string) {
   // 互斥：展开一个即收起其它
@@ -384,10 +417,13 @@ async function loadRules(category: string) {
     advancedFlags.value = { ...advancedFlags.value, [category]: !!data.advanced_enabled }
     prompts.value = { ...prompts.value, [category]: String(data.prompt_template || '') }
     ruleBaseline.value = { ...ruleBaseline.value, [category]: ruleSnapOf(category) }
+    promptLoaded.value = { ...promptLoaded.value, [category]: true }
   } catch {
     rules.value = { ...rules.value, [category]: {} }
     prompts.value = { ...prompts.value, [category]: '' }
     ruleBaseline.value = { ...ruleBaseline.value, [category]: ruleSnapOf(category) }
+    // 加载失败也置位：宁可对空模板报缺失，也不让校验永久沉默
+    promptLoaded.value = { ...promptLoaded.value, [category]: true }
   }
 }
 
@@ -408,6 +444,7 @@ watch(() => props.visible, (v) => {
   advancedMode.value = false
   expandedPromptCat.value = ''
   promptEdited.value = {}
+  promptLoaded.value = {}
   addingGroup.value = false
   renamingId.value = ''
   deleteGroupVisible.value = false
@@ -694,8 +731,39 @@ function resetPrompt(category?: string) {
 // 保存 / 取消
 // ---------------------------------------------------------------------------
 const saving = ref(false)
+/**
+ * 第 101 轮：保存前的必需变量强校验。
+ *
+ * 必须拦在**落库之前**：缺 {{fields_schema}} 或 {{document_text}} 的模板会被
+ * 后端幂等补插槽（EnsureFieldsSchemaSlot），但用户看不到自己写的口径到底生效没有；
+ * 更糟的是缺 document_text 时整段文档不会进提示词，提取必然退化。与其静默降级，
+ * 不如拦住并让用户补齐 —— 同时自动展开缺失的分类，不让用户自己去翻。
+ *
+ * 仅在**高级模式开启**时校验：未开高级模式不写 prompt_template，不存在该风险。
+ */
+function firstInvalidPromptCategory(): string {
+  if (!advancedMode.value) return ''
+  for (const g of groups.value) {
+    // 只校验已加载完成的分类：未加载的空串不是「用户写错」，是「还没读到」
+    if (!promptLoaded.value[g.name]) continue
+    const tpl = String(prompts.value[g.name] || '')
+    if (!tpl.trim()) continue
+    if (missingPromptSlots(tpl).length > 0) return g.name
+  }
+  return ''
+}
+
 async function saveAll(): Promise<boolean> {
   if (saving.value) return false
+
+  const badCat = firstInvalidPromptCategory()
+  if (badCat) {
+    expandedPromptCat.value = badCat
+    const miss = missingPromptSlots(String(prompts.value[badCat] || '')).join(' / ')
+    MessagePlugin.error(`「${badCat}」的高级 Prompt 缺少必需变量 ${miss}，已定位到该分类，请补齐后再保存`)
+    return false
+  }
+
   saving.value = true
   try {
     for (const g of groups.value) {
@@ -793,14 +861,27 @@ defineExpose({ saveAll, activeGroup })
   width: 100%;
   min-width: 0;
 }
+/* 第 101 轮：胶囊**单行**展示，超宽时用滚轮横向滚动（隐藏原生粗滚动条）。
+   旧实现 flex-wrap: wrap 会在 6 个胶囊后换行，抽屉头部被撑成两层，
+   把下方的字段表头挤下去；改成单行后头部高度恒定。 */
 .ics-groups {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   width: 100%;
   min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;      /* Firefox */
+  -ms-overflow-style: none;   /* 旧 Edge */
+  /* 左右极淡渐隐，暗示「还有更多胶囊」，避免内容硬切。
+     说明：这是 **mask 的 alpha 通道**（决定显隐，不参与主题配色），
+     不属于 unslop 禁止的「色相渐变」；用 black 关键字而非 hex，
+     避免被 Design Token 检查误判为硬编码色值。 */
+  mask-image: linear-gradient(to right, transparent 0, black 12px, black calc(100% - 12px), transparent 100%);
 }
+.ics-groups::-webkit-scrollbar { display: none; }  /* Chrome / Safari */
 .ics-groups .sfcf-group-tab { flex: 0 0 auto; }
 .ics-group-add { padding: 0 8px; color: var(--td-text-color-secondary); }
 .ics-group-del {

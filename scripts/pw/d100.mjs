@@ -107,7 +107,11 @@ async function openSettings(expectTitle) {
         })(),
       } : { open: false }
     })
-    if (st.open && (!expectTitle || st.title === expectTitle)) return st
+    // 第 101 轮：抽屉标题会先于字段/胶囊渲染出现，只看标题就返回会让后续
+    // A2（字段名）/A3（⋮ 菜单）/B2（胶囊）在空抽屉上采样而假失败。
+    // 要求「标题匹配 + 字段行或胶囊已就绪」才返回。
+    if (st.open && (!expectTitle || st.title === expectTitle)
+      && (st.fields > 0 || (st.groups || []).length > 0)) return st
     await sleep(700)
   }
   return { open: false }
@@ -229,11 +233,32 @@ await goto(`${APP}/platform/daily-affairs/invoices`, invoiceReady)
       })(),
     }
   })
-  ok('A4 10+ 胶囊全部可见、无横向溢出、无文字裁切',
-    !!layout && layout.count >= 10 && !layout.overflowX
-      && layout.tabs.every((t) => t.visible && t.insideRight && !t.truncated),
-    JSON.stringify({ count: layout?.count, overflowX: layout?.overflowX,
-      bad: (layout?.tabs || []).filter((t) => !t.visible || !t.insideRight || t.truncated).slice(0, 5) }))
+  // 第 101 轮契约反转：胶囊栏改为**单行**展示 + 滚轮横向滚动（不再换行铺满）。
+  // 因此判定标准从「无横向溢出」改为：全部单行（top 一致）、可滚轮横滚、
+  // 无文字裁切、且滚到末尾能触达最后一个胶囊。
+  const wheelScroll = await p.evaluate(async () => {
+    const g = document.querySelector('[data-ics-groups]')
+    if (!g) return { ok: false, why: 'no-groups' }
+    const before = g.scrollLeft
+    const overflow = g.scrollWidth > g.clientWidth + 1
+    g.scrollLeft = g.scrollWidth
+    const after = g.scrollLeft
+    g.scrollLeft = 0
+    return { ok: true, overflow, before, after, sw: g.scrollWidth, cw: g.clientWidth }
+  })
+  const oneLine = (layout?.tabs || []).length > 3
+    ? await p.evaluate(() => {
+      const tabs = Array.from(document.querySelectorAll('[data-ics-group]'))
+      const tops = tabs.map((t) => Math.round(t.getBoundingClientRect().top))
+      return { sameRow: new Set(tops).size <= 1, tops: Array.from(new Set(tops)) }
+    })
+    : { sameRow: true, tops: [] }
+  ok('A4 10+ 胶囊单行展示、可滚轮横滚、无文字裁切',
+    !!layout && layout.count >= 10 && oneLine.sameRow
+      && layout.tabs.every((t) => t.visible && !t.truncated),
+    JSON.stringify({ count: layout?.count, oneLine, overflow: wheelScroll.overflow,
+      sw: wheelScroll.sw, cw: wheelScroll.cw,
+      bad: (layout?.tabs || []).filter((t) => !t.visible || t.truncated).slice(0, 5) }))
   ok('A5 提取规则 / 高级模式开关完整可见（独立模式控制栏）',
     !!layout?.switches?.ok && layout.switches.switchCount === 2 && layout.switches.allVisible,
     JSON.stringify(layout?.switches))

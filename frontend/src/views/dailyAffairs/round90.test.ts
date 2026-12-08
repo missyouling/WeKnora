@@ -57,14 +57,19 @@ test('字段行开关：定宽壳居中 + width:auto，禁止被网格横向拉�
   assert.equal((SFCL.match(/class="sfcf-sw"/g) || []).length, 2, '两个开关本体都要带 sfcf-sw')
 })
 
-test('字段表头：开关壳只保留「默认表头 / 启用字段」两列（第 98 轮删除必填列）', () => {
+test('字段表头：开关壳保留「表头 / 字段」两列（第 101 轮改名）', () => {
   const head = SFCL.slice(SFCL.indexOf('sfcf-head'), SFCL.indexOf('sfcf-list'))
   assert.doesNotMatch(head, /必填/, '第 98 轮：必填列已整体移除（发票设置抽屉口径统一）')
   assert.doesNotMatch(SFCL, /showRequired|required-change|data-sfcf-required/, 'showRequired 相关 props/事件/标记一并删除')
   assert.doesNotMatch(SFCL, /has-required/, 'has-required 网格分支一并删除')
-  // 两个开关列仍在，且表头顺序为「列宽 → 默认表头 → 启用字段 → 操作」
-  assert.ok(head.indexOf('默认表头') < head.indexOf('启用字段'), '默认表头必须在启用字段之前')
-  assert.ok(head.indexOf('启用字段') < head.indexOf('操作'), '操作列必须最后')
+  // 两个开关列仍在，且表头顺序为「列宽 → 表头 → 字段 → 操作」
+  // 第 101 轮文案精简：默认表头→表头、启用字段→字段
+  // 用带 > 的精确标签匹配：避免「字段名」里的「字段」抢占索引
+  const iHead = head.indexOf('>表头<')
+  const iField = head.indexOf('>字段<')
+  const iOp = head.indexOf('>操作<')
+  assert.ok(iHead > 0 && iField > iHead, '表头必须在字段之前')
+  assert.ok(iOp > iField, '操作列必须最后')
 })
 
 test('分组胶囊：样式全局化，与生产同值（避免 Demo 出现第二种绿）', () => {

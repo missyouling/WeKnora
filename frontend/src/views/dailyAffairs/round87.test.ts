@@ -72,7 +72,9 @@ test('附件字段：中台控件替换原生 file input', () => {
 
 // ---------- ④ 规则列 0 裁切 ----------
 test('字段配置：showExtractRule 网格末列 56px，最小宽度不裁切 ⋮', () => {
-  assert.match(SFCL, /&\.has-rule \{[\s\S]{0,400}grid-template-columns: 24px minmax\(92px, 1fr\) 96px 52px 52px 52px minmax\(88px, 1fr\) 56px/)
+  // 第 101 轮：开启提取规则时隐藏 列宽/表头/字段 三列 → 网格收缩为 5 列，
+  // 正则列吃满省出的空间（minmax(160px, 2.4fr)），末列仍保底 56px 容纳锁标+⋮。
+  assert.match(SFCL, /&\.has-rule \{[\s\S]{0,400}grid-template-columns: 24px minmax\(92px, 1fr\) 96px minmax\(160px, 2\.4fr\) 56px/)
   assert.match(SFCL, /&\.has-rule \{[\s\S]{0,500}gap: 6px/)
   // 末列必须容纳 锁标 15 + 间距 2 + ⋮ 32 = 49 < 56
   assert.match(SFCL, /\.sfcf-op \{[\s\S]{0,160}flex-wrap: nowrap/)

@@ -136,12 +136,20 @@ func ClassifyEnergyInvoice(in invoiceClassifyInput) string {
 	return ""
 }
 
-// miscRules 是其它票据四分类的判定规则，顺序即优先级（快递 → 收据 → 办公）。
-// 未命中一律兜底「其它发票」，保证 0 条记录丢失。
+// miscRules 是「非能耗票」的判定规则，顺序即优先级。
+//
+// 第 101 轮根因修复：本表原先只有 快递 / 收据 / 办公 三组，**没有通行费**，
+// 于是 `ClassifyMiscInvoice` 对通行费汇总单一律兜底 `InvoiceSubOtherInvoice`——
+// 真机实测 131 个「通行费电子票据汇总单(发票).pdf」被改写成「其它发票」，
+// 通行费卡片归零（0 文件 / 0 张），「其它票据」暴涨到 1655 张。
+//
+// 通行费必须**排在最前**：它的特征词（「通行费」「高速」「汇总单」）与其它三组
+// 无重叠，但一旦被后面任何规则先命中就会错判，因此优先级最高。
 var miscRules = []struct {
 	target   string
 	keywords []string
 }{
+	{InvoiceCatToll, []string{"通行费", "高速公路", "高速费", "通行日期", "汇总单"}},
 	{InvoiceSubExpress, []string{"快递", "邮寄", "顺丰", "中通", "圆通", "申通", "韵达", "邮政", "EMS", "邮费", "运单"}},
 	{InvoiceSubReceipt, []string{"收据"}},
 	{InvoiceSubOffice, []string{

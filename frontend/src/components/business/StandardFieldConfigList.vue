@@ -31,14 +31,18 @@
       <slot name="toolbar" />
     </div>
 
+    <!-- 第 101 轮：
+         ① 文案精简：「默认表头」→「表头」、「启用字段」→「字段」、「提取规则」→「正则表达式」；
+         ② 开启提取规则时隐藏 列宽 / 表头 / 字段 三列，把空间全部让给正则表达式，
+            让长正则尽量完整可见；关闭时恢复原六列。 -->
     <div class="sfcf-head" :class="{ 'has-rule': showExtractRule }">
       <span class="sfcf-h-drag"></span>
       <span class="sfcf-h-name">字段名</span>
       <span class="sfcf-h-type">数据类型</span>
-      <span class="sfcf-h-width">列宽(px)</span>
-      <span class="sfcf-h-switch">默认表头</span>
-      <span class="sfcf-h-switch">启用字段</span>
-      <span v-if="showExtractRule" class="sfcf-h-rule">提取规则</span>
+      <span v-if="!showExtractRule" class="sfcf-h-width">列宽(px)</span>
+      <span v-if="!showExtractRule" class="sfcf-h-switch">表头</span>
+      <span v-if="!showExtractRule" class="sfcf-h-switch">字段</span>
+      <span v-if="showExtractRule" class="sfcf-h-rule">正则表达式</span>
       <span class="sfcf-h-op">操作</span>
     </div>
 
@@ -77,7 +81,7 @@
             :disabled="identityLocked(row)"
             @update:model-value="(v: any) => $emit('type-change', row, String(v || ''))" />
 
-          <t-tooltip content="0=按内容自适应，填写像素可固定列宽" placement="top">
+          <t-tooltip v-if="!showExtractRule" content="0=按内容自适应，填写像素可固定列宽" placement="top">
             <t-input-number :model-value="row.width" size="small" class="sfcf-width"
               :min="0" :max="600" :step="10" :decimal-places="0" placeholder="0=自适应"
               theme="normal"
@@ -87,18 +91,17 @@
           <!-- 第 91 轮：每个开关都放进定宽 flex 壳里居中。
                此前开关直接当网格项，开启「提取规则」后列宽变化会把 <t-switch> 拉宽；
                壳只负责居中，开关自身始终是 TDesign 原生 40×22 外观。 -->
-          <!-- 第 98 轮：删除「必填」列（与发票设置抽屉口径统一）。
-               明细行没有「默认表头」语义，但**必须占住同一网格轨道**，
-               否则该行多一格：启用字段整体右移、⋮ 折到第二行。 -->
-          <span v-if="row.itemsToggle" class="sfcf-blank"></span>
-          <span v-else class="sfcf-swcell">
+          <!-- 表头开关（第 101 轮：项目明细行也必须有真实开关，不再空白占位）。
+               开启提取规则时本列整体隐藏（列宽随之让给正则表达式）。 -->
+          <span v-if="!showExtractRule" class="sfcf-swcell">
             <t-tooltip content="默认字段：重置字段筛选器时自动勾选" placement="top">
               <t-switch class="sfcf-sw" :model-value="!!row.isDefault" size="small"
+                data-sfcf-default-switch
                 @update:model-value="(v: any) => $emit('default-change', row, !!v)" />
             </t-tooltip>
           </span>
 
-          <span class="sfcf-swcell">
+          <span v-if="!showExtractRule" class="sfcf-swcell">
             <t-switch class="sfcf-sw" :model-value="identityLocked(row) ? true : !!row.enabled" size="small"
               :disabled="identityLocked(row)"
               @update:model-value="(v: any) => { if (!identityLocked(row)) $emit('enabled-change', row, !!v) }" />
@@ -359,12 +362,13 @@ function deletableOf(row: StandardFieldRow): boolean {
   grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
 
   &.has-rule {
-    /* 拖拽 | 名称 | 类型 | 列宽 | 默认 | 启用 | 提取规则 | 操作
-       第 87 轮：按 680px 最小抽屉反算 —— 固定列 24+96+52+52+52+56 = 332，
-       7 个 6px 间距 = 42，剩余全部给「名称 / 提取规则」两列弹性分配，
-       保证最右侧锁标 + ⋮（56px 末列）在最小宽度下也 0 裁切。
-       第 98 轮：删掉 44px 的「必填」列后固定列回到 332，余量更宽。 */
-    grid-template-columns: 24px minmax(92px, 1fr) 96px 52px 52px 52px minmax(88px, 1fr) 56px;
+    /* 第 101 轮：开启提取规则时隐藏 列宽 / 表头 / 字段 三列，
+       列模板随之收缩为「拖拽 | 名称 | 类型 | 正则表达式 | 操作」五列。
+
+       正则列取 minmax(160px, 2.4fr) —— 比名称列（1fr）宽 2.4 倍，
+       把省出的 3 列（58+56+60 含间距约 192px）全部让给正则输入框，
+       长规则尽量完整可见；名称列保底 92px 不塌陷。 */
+    grid-template-columns: 24px minmax(92px, 1fr) 96px minmax(160px, 2.4fr) 56px;
     gap: 6px;
   }
 }

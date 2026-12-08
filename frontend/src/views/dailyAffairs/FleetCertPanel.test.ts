@@ -189,7 +189,7 @@ test('内置字段：发票 3 个；车队档案「证照状态/提取状态」�
   assert.doesNotMatch(panel, /INVOICE_FIELD_LABELS, fd\.name/)
 })
 
-test('明细子项删除走冒泡二次确认；items 行无箭头、无默认表头开关', () => {
+test('明细子项删除走冒泡二次确认；items 行无箭头、表头开关在第 101 轮补回', () => {
   // 冒泡确认
   const subBlock = panel.slice(panel.indexOf('class="field-config-row sub-row"'))
   // 第 92 轮：气泡统一到 CompactConfirm（紧凑单行 + 红底删除 + 文字取消）
@@ -198,10 +198,13 @@ test('明细子项删除走冒泡二次确认；items 行无箭头、无默认�
   // 无展开箭头（点击字段名本体展开/收起）
   assert.doesNotMatch(panel, /fc-caret/, 'items 行不再渲染箭头图标')
   assert.match(panel, /class="fc-name fc-name-toggle"/)
-  // items 行的「默认表头」列改成占位，保持网格对齐（第 85 轮：占位在中台组件内）
+  // 第 101 轮：items 行的「表头」开关**必须真实渲染**（不再空白占位），
+  // 允许用户按需关闭「项目明细」在列表表头的显示。
   assert.match(panel, /itemsToggle: fd\?\.dataType === 'items'/)
   const sfclRows = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
-  assert.match(sfclRows, /<span v-if="row\.itemsToggle" class="sfcf-blank"><\/span>/)
+  assert.doesNotMatch(sfclRows, /<span v-if="row\.itemsToggle" class="sfcf-blank"><\/span>/,
+    '不得再用空白占位掩盖 items 行的表头开关')
+  assert.match(sfclRows, /data-sfcf-default-switch/, '必须渲染真实表头开关')
 })
 
 test('子项 contract 扩展字段（enabled/builtin/desc/rule/regex）严格往返', () => {

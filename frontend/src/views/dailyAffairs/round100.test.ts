@@ -64,23 +64,24 @@ test('R100-3 抽屉字段行 label 兜底中文（不裸露英文 key）', () =>
 // ② 两层布局 + 胶囊换行
 // ---------------------------------------------------------------------------
 
-test('R100-4 抽屉顶部为「模式控制栏 + 全宽胶囊栏」两层结构', () => {
+test('R100-4 抽屉顶部为「胶囊栏 + 模式控制栏」两层结构', () => {
   assert.match(DRAWER, /data-ics-modebar/, '必须有独立的模式控制栏')
   assert.match(DRAWER, /data-ics-groupbar/, '必须有独立的胶囊分组栏')
-  // 模式栏在胶囊栏之前（DOM 顺序决定视觉上下）
+  // 第 101 轮上下对调：胶囊栏在上（主语义：在哪一类上工作），开关栏在下
   const modeAt = DRAWER.indexOf('data-ics-modebar')
   const groupAt = DRAWER.indexOf('data-ics-groupbar')
-  assert.ok(modeAt > 0 && groupAt > modeAt, '模式控制栏必须排在胶囊栏之前')
+  assert.ok(groupAt > 0 && modeAt > groupAt, '胶囊栏必须排在模式控制栏之前（上方）')
 })
 
-test('R100-5 胶囊栏 flex-wrap: wrap 且不得横向滚动/裁切', () => {
+test('R100-5 胶囊栏单行展示且可用滚轮横向滚动（第 101 轮反转）', () => {
   // 取 .ics-groups 规则块本体（注释里也提到 overflow-x，必须只匹配声明区）
   const m = DRAWER.match(/\.ics-groups\s*\{([\s\S]*?)\}/)
   assert.ok(m, '必须存在 .ics-groups 规则')
   const body = m![1]
-  assert.match(body, /flex-wrap:\s*wrap/, '胶囊栏必须自动换行')
-  assert.doesNotMatch(body, /overflow-x:\s*auto/, '不得再用横向滚动藏胶囊')
-  assert.doesNotMatch(body, /scrollbar-width:\s*none/, '不得再隐藏滚动条掩盖溢出')
+  // 第 101 轮：换行会把抽屉头部撑成两层、把字段表头挤下去，改为单行 + 滚轮横滚
+  assert.match(body, /flex-wrap:\s*nowrap/, '胶囊必须单行，不得换行')
+  assert.match(body, /overflow-x:\s*auto/, '必须允许横向滚动（滚轮驱动）')
+  assert.match(body, /scrollbar-width:\s*none/, '必须隐藏原生粗滚动条')
   // 旧的「开关与胶囊同排 nowrap」布局必须彻底消失
   assert.doesNotMatch(DRAWER, /\.ics-toolbar\s*\{/, '旧的 .ics-toolbar 单行布局必须移除')
 })

@@ -91,6 +91,7 @@
     <InvoiceCardSettingsDrawer v-model:visible="settingsVisible" :kb-id="kbId"
       :card="historyCard" :history-scope="true" :active-category="HISTORY_SCOPE_NAME"
       storage-key="weknora-invoice-history-settings-width"
+      @width-preview="onHistWidthPreview"
       @saved="reloadFieldConfig" @cards-changed="reloadFieldConfig" />
 
     <!-- 第 99 轮：行点击 → 标准详情抽屉（与其它分类完全同款）。
@@ -325,6 +326,36 @@ const reloadFieldConfig = async () => {
     visibleKeys.value = fieldDefs.value.filter((f) => f.default).map((f) => f.key)
   } catch { /* 字段配置拉取失败时保留内置 5 列 */ }
 }
+
+/**
+ * 第 101 轮：历史记录列宽**实时预览**（与能耗/通行费/其它票据 100% 一致）。
+ *
+ * 数据流与 InvoiceManagement.onSettingsWidthPreview 同构：
+ * 抽屉内改「列宽(px)」→ emit('width-preview') → 这里更新 fieldDefs 的草稿宽度
+ * → tableColumns 重算 → 背景列表立即按新宽度渲染（不落库）。
+ *
+ * 真机根因：历史记录页此前只监听 @saved，列宽要等保存并重新拉配置后才生效，
+ * 用户把「文件」改成 300px 时左侧列表毫无反应，误以为功能坏了。
+ */
+function onHistWidthPreview(payload: { category: string; widths: Record<string, number> }) {
+  const map = payload?.widths || {}
+  fieldDefs.value = fieldDefs.value.map((f) => {
+    const w = map[f.key]
+    return w === undefined ? f : { ...f, width: Number(w) || 0 }
+  })
+}
+
+/**
+ * 抽屉关闭（保存或取消都走这里）：重新拉库，让列表回到**权威值**。
+ * 取消时库没变 → 自然回滚到修改前的宽度；保存时库已更新 → 立即生效。
+ */
+// 抽屉关闭（保存 / 取消 / Esc / 点遮罩）一律回源数据库权威值：
+// 保存时库已更新 → 立即生效；取消时库没变 → 草稿宽度自然回滚。
+// 用 watch 而不是监听 @update:visible：v-model 已占用该事件，
+// 再挂一个同名 handler 会与 v-model 的赋值产生竞争，导致「取消后仍保持草稿宽度」。
+watch(settingsVisible, (v, prev) => {
+  if (prev && !v) void reloadFieldConfig()
+})
 
 const tableColumns = computed(() => {
   const cols: any[] = [{ colKey: 'row-select', type: 'multiple', width: 46 }]

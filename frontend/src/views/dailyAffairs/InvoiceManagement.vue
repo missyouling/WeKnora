@@ -22,7 +22,10 @@
               回车/失焦保存、Esc 取消 —— 废除第 98 轮「悬停 3 秒突然冒出巨大虚线框」；
            ② 非内置卡在右上角提供悬浮操作组（改名 + 删除），比长按更易发现；
               长按仍保留为兼容入口。 -->
-      <div class="overview-group">
+      <!-- 第 101 轮：新增卡改为「默认隐藏 + 悬停任意卡片 3 秒渐进浮现」。
+           mouseover/mouseleave 挂在外层容器做事件委托：卡片由子组件渲染，
+           直接在子组件里加计时会把「悬停哪张卡」的语义塞进中台组件。 -->
+      <div class="overview-group" @mouseover="onKpiHoverStart" @mouseleave="onKpiHoverEnd">
         <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
           :long-press-ms="3000" @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
           <template #card-overlay="{ card }">
@@ -50,8 +53,10 @@
             </div>
           </template>
           <template #after>
-            <!-- 常驻轻量新增槽（不再由 hover 计时控制显隐） -->
-            <div class="card-add-slot" data-card-add-slot>
+            <!-- 第 101 轮：默认 display:none 不占位；悬停任意卡片满 3s 后在
+                 历史记录卡之前渐进淡入（order 排序，见样式块）。 -->
+            <div v-if="addCardVisible" class="card-add-slot" data-card-add-slot
+              @mouseenter="keepAddCardVisible" @mouseleave="onKpiHoverEnd">
               <t-input v-if="addCardEditing" v-model="addCardName" size="small" class="card-add-input"
                 data-card-add-input placeholder="分类名称" @enter="commitAddCard" @blur="commitAddCard"
                 @keydown.esc="cancelAddCard" />
@@ -165,7 +170,7 @@
         row-key="rowKey"
         size="small"
         :hover="true"
-        :loading="listLoading"
+        :loading="listLoading || !cardsReady"
         :max-height="tableMaxHeight"
         sticky-header
         class="doc-table"
@@ -454,7 +459,7 @@ import InvoiceHistoryPanel from './InvoiceHistoryPanel.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import {
-  HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultMonthRange,
+  HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultRollingMonthRange,
   useInvoiceCards, cardOfCards, cardCountOfCards, cardKeyOfCategoryIn, defaultCategoryOfCards,
 } from './invoiceCards'
 import {
@@ -623,6 +628,13 @@ const invoiceRows = shallowRef<InvoiceRow[]>([])
 const invoiceSummary = ref<{ total: number; sumAmount: number; sumTax: number; sumTotal: number }>({
   total: 0, sumAmount: 0, sumTax: 0, sumTotal: 0,
 })
+/**
+ * 列表加载态。
+ *
+ * 第 101 轮：首屏必须与「分类配置就绪」联动（见 t-table 的 :loading）。
+ * 旧实现初值 false，首个请求尚未发出时表格按「0 条」渲染，先闪一次
+ * 「暂无数据」再被真实数据替换 —— 用户看到的是「页面先空了一下」。
+ */
 const listLoading = ref(false)
 const loadingMore = ref(false)
 const page = ref(1)
@@ -759,7 +771,7 @@ function switchCard(key: string) {
   activeSubTab.value = defaultCategoryOfCards(invoiceCards.value, next)
   filterInvoiceType.value = activeSubTab.value
   // 切卡片默认回到"当月"——这是本轮的性能与可读性主诉求（历史月份可手动改/清空）
-  dateRange.value = defaultMonthRange()
+  dateRange.value = defaultRollingMonthRange()
 }
 
 const onOverviewCardClick = (card: any) => {
@@ -769,6 +781,49 @@ const onOverviewCardClick = (card: any) => {
 // ---------------------------------------------------------------------------
 // 第 99 轮：动态卡片交互（常驻新增槽 / 悬浮改名删除 / 长按兼容）
 // ---------------------------------------------------------------------------
+/**
+ * 第 101 轮：新增卡「默认隐藏 + 悬停任意卡片满 3s 渐进浮现」。
+ *
+ * 为什么用计时而不是 CSS :hover：需求是「悬停某张卡满 3 秒」才出现，
+ * CSS hover 只能表达「立刻」，且悬停移动到添加卡上时会丢失 :hover 导致闪没。
+ * 这里用 mouseover 事件委托（卡片由中台组件渲染）+ 3000ms 定时器，
+ * 并用鼠标是否仍在卡片栏内（mouseleave）作为收起义判据。
+ */
+const ADD_CARD_HOVER_MS = 3000
+const addCardVisible = ref(false)
+let addCardTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearAddCardTimer() {
+  if (addCardTimer) {
+    clearTimeout(addCardTimer)
+    addCardTimer = null
+  }
+}
+
+/** 悬停到任意现有 KPI 卡片上：满 3s 后显示添加卡；已在输入态则不再计时。 */
+function onKpiHoverStart(e: MouseEvent) {
+  if (addCardVisible.value || addCardEditing.value) return
+  const target = e.target as HTMLElement | null
+  if (!target?.closest('.dash-kpi-card')) return
+  if (addCardTimer) return
+  addCardTimer = setTimeout(() => {
+    addCardTimer = null
+    addCardVisible.value = true
+  }, ADD_CARD_HOVER_MS)
+}
+
+/** 鼠标移出整个卡片栏：收起添加卡（输入态时保留，避免打断用户输入）。 */
+function onKpiHoverEnd() {
+  clearAddCardTimer()
+  if (addCardEditing.value) return
+  addCardVisible.value = false
+}
+
+/** 鼠标移入添加卡本身：保持显示，并取消即将发生的收起。 */
+function keepAddCardVisible() {
+  clearAddCardTimer()
+}
+
 const addCardEditing = ref(false)
 const addCardName = ref('')
 const editingCardKey = ref('')
@@ -920,7 +975,7 @@ function onSubTabChange(v: any) {
 const taxRateFilter = ref<number | string>('')
 const taxRateOptions = ref<Array<{ value: string | number; label: string }>>([])
 // 第 97 轮：全发票卡片默认「当月开票日期」。清空后看全部历史（接口带 date_range_all）
-const dateRange = ref<Array<string>>(defaultMonthRange())
+const dateRange = ref<Array<string>>(defaultRollingMonthRange())
 
 // ---- BusinessFilterBar（P1-3）：4 个筛选器改为 FilterFieldSpec 声明 ----
 // 扁平筛选态与上面四个 ref 双向桥接，组件只发不可变更新；
@@ -2633,7 +2688,7 @@ onMounted(() => {
     filterInvoiceType.value = routeQueryCategory
   }
   // 第 97 轮：默认「当月开票日期」（清空后看全部历史）
-  dateRange.value = defaultMonthRange()
+  dateRange.value = defaultRollingMonthRange()
   if (route.query.failed === '1') activeCard.value = HISTORY_CARD_KEY
   loadKb()
   reloadColumns()
@@ -2642,6 +2697,7 @@ onMounted(() => {
   window.addEventListener('fleet-categories-changed', onCategoriesChanged)
 })
 onBeforeUnmount(() => {
+  clearAddCardTimer()
   stopPolling()
   listSync.destroy()
   revokePrintUrl()
@@ -2707,9 +2763,16 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 .overview-group {
   margin-bottom: var(--td-comp-margin-m);
 }
+/* 历史记录卡恒为最后一张：给 order 2，让新增卡（order 1）落在它之前。
+   probe 用 data-kpi-key（DashboardKpiGroup 已渲染该属性）。 */
+.overview-group :deep(.dash-kpi-card[data-kpi-key="history"]) {
+  order: 2;
+}
 
-/* ---- 第 99 轮：动态卡片（常驻新增槽 / 悬浮操作组 / 编辑态） ---- */
-/* 新增槽：与业务卡同尺寸的虚线占位，常驻显示，样式与 KPI 卡和谐统一 */
+/* ---- 第 101 轮：新增卡（默认隐藏 / 悬停 3s 渐显 / 排在历史记录之前） ---- */
+/* 用 flex order 排序，不改卡片数组：业务卡 order 0、新增卡 order 1、
+   历史记录 order 2 —— 历史记录仍是最后一张，新增卡落在它之前，
+   与第 98/99 轮「历史记录置末」的既有铁律一致。 */
 .card-add-slot {
   flex-shrink: 0;
   display: flex;
@@ -2719,10 +2782,20 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
   height: 96px;
   min-width: 132px;
   box-sizing: border-box;
+  order: 1;
   border: 1px dashed var(--td-component-border);
   border-radius: var(--td-radius-large);
   background: transparent;
   transition: border-color 0.18s ease, background 0.18s ease;
+  /* 渐进淡入：只用 opacity，不动布局属性，避免卡片栏抖动 */
+  animation: card-add-fade-in 0.28s ease-out both;
+}
+@keyframes card-add-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-add-slot { animation: none; }
 }
 .card-add-slot:hover {
   border-color: var(--td-brand-color);

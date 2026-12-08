@@ -38,7 +38,13 @@
 
     <!-- 单栏垂直流：自顶部向下依次为 质量 / 表单 / 明细 / 源预览 -->
     <div class="bsd-body">
-      <ExtractQualityPanel v-if="quality" :quality="quality" :label-of="labelOf" compact />
+      <!-- 第 101 轮：不再无条件展示提取期快照里的「必填缺失」错误。
+           真机反馈：表单里发票号码已有值，顶部仍挂红色「字段校验未通过（1 处）
+           #2 发票号码：缺少发票号码与发票代码」。根因是 extract_issues 是**上次提取
+           的静态快照**，用户手工补录后它不会自动消失 —— 因此这类已弃用的必填校验
+           不能作为阻断横幅常驻。格式类 warn 与交叉校验 error 仍然保留（它们反映
+           真实的数据一致性风险，不是「填没填」）。 -->
+      <ExtractQualityPanel v-if="detailQuality" :quality="detailQuality" :label-of="labelOf" compact />
 
       <!-- 第 58 轮：有 groups / 无 groups 归一化为**同一条**渲染链。
            `normalizedSections` 把「无分组」的 fields 包装成单组，
@@ -282,6 +288,22 @@ const emit = defineEmits<{
   (e: 're-extract'): void
   (e: 'cancel'): void
 }>()
+
+/**
+ * 详情抽屉展示用的质量数据（第 101 轮）。
+ *
+ * 过滤规则：剔除 `kind === 'missing' && severity === 'error'` 的「必填缺失」项 ——
+ * 它们来自提取期快照，用户手工补录后不会消失，作为常驻红条属于误报。
+ * 保留全部 warn（格式需核对）与其它 error（如明细合计与不含税金额不相等）。
+ */
+const detailQuality = computed(() => {
+  const q = props.quality as any
+  if (!q || !Array.isArray(q.issues)) return q
+  const issues = q.issues.filter(
+    (i: any) => !(String(i?.kind || '') === 'missing' && String(i?.severity || '') === 'error'),
+  )
+  return { ...q, issues }
+})
 
 const innerVisible = computed({
   get: () => props.visible,

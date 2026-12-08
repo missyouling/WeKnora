@@ -271,14 +271,32 @@ await sleep(2500);
     await sleep(2500);
   }
 
-  // C1：新增槽常驻可见（无需悬停）
+  // C1：第 101 轮契约反转 —— 新增槽默认**隐藏不占位**，
+  // 悬停任意卡片满 3 秒后才渐进浮现。以下先验证「默认不存在」，
+  // 再触发悬停并等待显现，后续 C2 才有按钮可点。
+  const slotHidden = await p.evaluate(() => {
+    const el = document.querySelector("[data-card-add-slot]");
+    return el ? { exists: true, h: Math.round(el.getBoundingClientRect().height) } : { exists: false, h: 0 };
+  });
+  ok("C1a 新增槽默认隐藏不占位", !slotHidden.exists || slotHidden.h === 0, JSON.stringify(slotHidden));
+
+  // 触发悬停（mouseover 打到任意 KPI 卡）→ 等 3.1s → 断言浮现
+  await p.evaluate(() => {
+    const card = document.querySelector(".dash-kpi-card");
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.dispatchEvent(new MouseEvent("mouseover", {
+      bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2,
+    }));
+  });
+  await sleep(3200);
   const addSlot = await p.evaluate(() => {
     const el = document.querySelector("[data-card-add-slot]");
     if (!el) return { exists: false };
     const r = el.getBoundingClientRect();
     return { exists: true, w: Math.round(r.width), h: Math.round(r.height), visible: r.width > 0 && r.height > 0 };
   });
-  ok("C1 新增槽常驻可见（无需悬停 3 秒）", addSlot.exists && addSlot.visible, JSON.stringify(addSlot));
+  ok("C1b 悬停 3s 后新增槽渐进浮现", addSlot.exists && addSlot.visible, JSON.stringify(addSlot));
 
   // C2：点新增 → 输入 → 回车 → 新卡出现且排在历史记录之前
   await p.evaluate(() => document.querySelector("[data-card-add-btn]")?.click());
