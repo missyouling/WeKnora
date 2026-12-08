@@ -519,6 +519,29 @@ export function uploadKnowledgeFile(
   return postUpload(`/api/v1/knowledge-bases/${kbId}/knowledge/file`, formData, onProgress, config);
 }
 
+/**
+ * 数电发票 `.xml` 上传（第 103 轮）。
+ *
+ * 为什么不能用通用上传接口：那一条会把文件投给 docreader 解析，而 docreader
+ * 明确不支持 xml（返回 `Unsupported file type: xml`），记录必然落在「解析失败」。
+ * 这个接口由后端直接做确定性映射（表头 + 全部明细行），毫秒级返回。
+ *
+ * 返回 data 里带 `knowledge` / `invoice` / `metadata`：调用方拿到 knowledge.id
+ * 就能立刻联动刷新列表与卡片计数，无需再等轮询。
+ */
+export function createInvoiceFromXML(
+  kbId: string,
+  data: { file: File; invoice_category: string; fleet_scope?: string },
+  onProgress?: (progressEvent: any) => void,
+  config?: { signal?: AbortSignal },
+) {
+  const formData = new FormData();
+  formData.append('file', data.file);
+  formData.append('invoice_category', data.invoice_category);
+  if (data.fleet_scope) formData.append('fleet_scope', data.fleet_scope);
+  return postUpload(`/api/v1/knowledge-bases/${kbId}/knowledge/e-invoice-xml`, formData, onProgress, config);
+}
+
 // 从URL创建知识
 // data.tag_ids: 可选，指定知识所属的多个标签 ID
 export function createKnowledgeFromURL(

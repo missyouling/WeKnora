@@ -162,6 +162,9 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 			// 第 102 轮：历史记录抽屉的「文件名」编辑。只写 title（展示名），
 			// 从接口层面保证不碰 file_name / 解析产物 / 提取关联。
 			kb.PUT("/:knowledgeId/display-title", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.RenameKnowledgeDisplayTitle)
+			// 第 103 轮：数电发票 .xml 上传（确定性解析，绕开 docreader —— 它不支持 xml）。
+			// 与通用 upload 的差别只在「谁来解析」：存文件仍走同一条创建链路。
+			kb.POST("/e-invoice-xml", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.CreateInvoiceFromXML)
 			kb.POST("/:knowledgeId/extract-invoice", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), func(c *gin.Context) { business.ExtractInvoice(c, "") })
 			kb.POST("/:knowledgeId/extract-invoice-page", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.ExtractInvoicePage)
 			kb.POST("/:knowledgeId/delete-invoice-page", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.DeleteInvoicePage)

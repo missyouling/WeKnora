@@ -56,8 +56,11 @@ test('任务进度实时上报：深度监听任务列表，emit progress 携带
   assert.match(dialog, /\(e: 'progress', items: UploadProgressItem\[\]\)/)
   assert.match(dialog, /watch\(tasks, \(list\) => \{/)
   assert.match(dialog, /emitProgress\(\)/)
-  assert.match(dialog, /stage: t\.status as UploadProgressItem\['stage'\]/)
+  // 第 103 轮：queued 也要上报（映射成 uploading），否则「刚选完文件」这一段
+  // 状态条要等后端轮询才有数据 —— 真机表现就是「弹窗在传、列表上方很久没反应」。
+  assert.match(dialog, /stage: \(t\.status === 'queued' \? 'uploading' : t\.status\) as UploadProgressItem\['stage'\]/)
   assert.match(dialog, /percent: Math\.round\(t\.progress\)/)
+  assert.match(dialog, /t\.status === 'queued' \|\| t\.status === 'uploading'/)
 })
 
 test('全部任务结束后自动关闭弹窗：延迟 emit update:visible false，进行中取消定时', () => {

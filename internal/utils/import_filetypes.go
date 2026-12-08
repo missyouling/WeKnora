@@ -20,6 +20,10 @@ var supportedImportFileExtensions = map[string]struct{}{
 	"png":   {}, "jpg": {}, "jpeg": {}, "gif": {},
 	"bmp": {}, "tiff": {}, "webp": {},
 	"csv": {}, "xlsx": {}, "xls": {}, "pptx": {}, "ppt": {}, "json": {},
+	// [upstream-touch] 第 103 轮：中国数电发票的官方交换格式就是 .xml
+	// （<EInvoice> / <IssuItemInformation>），上传后由二开确定性解析器直接提字段，
+	// 不依赖 docreader 的文本解析。只加白名单不动任何既有格式的行为。
+	"xml": {},
 	"xlsm": {}, "ods": {}, "pptm": {}, "odp": {},
 	"mp3": {}, "wav": {}, "m4a": {}, "flac": {}, "ogg": {},
 }

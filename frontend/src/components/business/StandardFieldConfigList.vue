@@ -69,6 +69,16 @@
 
           <!-- 字段名：默认输入框；调用方可用 #name 插槽替换（引用徽标 / 汇总徽标 / 明细开关） -->
           <div class="sfcf-name-cell">
+            <!-- 第 103 轮：可展开行的层级箭头（opt-in，默认不出现） -->
+            <button v-if="expandableKeys.includes(String(row.name || ''))" type="button"
+              class="sfcf-expand" :class="{ 'is-open': expandedKeys.includes(String(row.name || '')) }"
+              :title="expandedKeys.includes(String(row.name || '')) ? '收起明细子字段' : '展开明细子字段'"
+              :data-sfcf-expand="row.name"
+              :aria-expanded="expandedKeys.includes(String(row.name || '')) ? 'true' : 'false'"
+              @click.stop="$emit('toggle-expand', row)">
+              <t-icon :name="expandedKeys.includes(String(row.name || '')) ? 'chevron-down' : 'chevron-right'"
+                size="14px" />
+            </button>
             <slot name="name" :row="row">
               <t-input :model-value="row.label" size="small" class="sfcf-name"
                 :placeholder="row.itemsToggle ? row.label : '字段名'" :disabled="identityLocked(row)"
@@ -204,6 +214,14 @@ const props = withDefaults(defineProps<{
   rules?: Record<string, string>
   draggingKey?: string
   delName?: string
+  /**
+   * 第 103 轮：可展开的行（按字段名）。用于「项目明细」这类带下一级结构的字段 ——
+   * 展开/收起由调用方决定（它有子字段数据），组件只负责渲染箭头与抛事件。
+   * 不传 = 所有行都不可展开，其它模块零行为变化。
+   */
+  expandableKeys?: string[]
+  /** 当前处于展开态的行（字段名）。 */
+  expandedKeys?: string[]
 }>(), {
   groups: () => [],
   activeGroup: '',
@@ -212,6 +230,8 @@ const props = withDefaults(defineProps<{
   rules: () => ({}),
   draggingKey: '',
   delName: '',
+  expandableKeys: () => [],
+  expandedKeys: () => [],
 })
 
 // 事件只通过模板里的 $emit 触发（本组件没有命令式 emit 的场景）
@@ -229,6 +249,8 @@ defineEmits<{
   (e: 'drag-start', row: StandardFieldRow): void
   (e: 'drag-end'): void
   (e: 'drop', row: StandardFieldRow): void
+  /** 第 103 轮：展开/收起该行的下一级结构（明细子字段）。 */
+  (e: 'toggle-expand', row: StandardFieldRow): void
 }>()
 
 /**
@@ -427,7 +449,31 @@ function deletableOf(row: StandardFieldRow): boolean {
     &:active { cursor: grabbing; }
   }
 
-  .sfcf-name-cell { min-width: 0; }
+  .sfcf-name-cell {
+    min-width: 0;
+    /* 第 103 轮：名称格里可能有展开箭头（明细行），箭头与输入框同一行居中 */
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  /* 展开箭头：24×24 点击区，图标本身走次级文字色，展开态用主题色暗示「已下钻」 */
+  .sfcf-expand {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--td-text-color-secondary);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .sfcf-expand:hover { background: var(--td-bg-color-container-hover); }
+  .sfcf-expand.is-open { color: var(--td-brand-color); }
   .sfcf-name, .sfcf-type, .sfcf-width, .sfcf-rule { width: 100%; min-width: 0; }
 
   > *:nth-child(4) { justify-self: stretch; }

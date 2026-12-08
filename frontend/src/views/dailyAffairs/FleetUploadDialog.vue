@@ -20,8 +20,9 @@
         @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="onDrop">
         <t-icon name="upload" size="28px" class="fu-drop-icon" />
         <div class="fu-drop-title">点击选择或拖拽文件到此处</div>
-        <div class="fu-drop-sub">支持 PDF / JPG / PNG / WEBP / BMP，可多选</div>
-        <input ref="fileInputRef" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp" hidden
+        <!-- 第 103 轮：发票支持中国数电发票官方 .xml（其余 scope 仍只收图片/PDF） -->
+        <div class="fu-drop-sub">{{ isInvoice ? '支持 PDF / XML / JPG / PNG / WEBP / BMP，可多选' : '支持 PDF / JPG / PNG / WEBP / BMP，可多选' }}</div>
+        <input ref="fileInputRef" type="file" multiple :accept="acceptAttr" hidden
           @change="onInputChange" />
       </div>
 
@@ -71,7 +72,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { uploadKnowledgeFile, getKnowledgeDetails, updateKnowledgeMetadata } from '@/api/knowledge-base'
+import { uploadKnowledgeFile, getKnowledgeDetails, updateKnowledgeMetadata, createInvoiceFromXML } from '@/api/knowledge-base'
 import { extractFleetDocument, extractBusinessDocument } from '@/api/fleet'
 import { extractUtilityBill, extractSolarBill } from '@/api/knowledge-base'
 import { sharedExtractInFlight, saveFlightSnapshot } from '@/composables/useBusinessPolling'
@@ -170,10 +171,26 @@ const certTypeName = computed(() => {
 })
 
 // ---- 实时进度上报：任务状态/进度变化时把进行中的任务推给父组件工具栏 ----
+/**
+ * 实时进度上报（第 42 轮引入，第 103 轮修「状态条迟到」）。
+ *
+ * 真机根因：原来只上报 uploading/parsing/extracting 三种状态，而文件入队后
+ * 先是 `queued`（并发上限 2，第 3 个起要排队）。刚选完文件时一上报就是空数组，
+ * 父级 `displayProgress` 于是回落到「后端轮询派生」的那一路 —— 要等下一次
+ * 轮询请求回来（2.5s 间隔 + 请求耗时）状态条才出现，用户看到的就是「弹窗已经
+ * 在传了，列表上方迟迟没反应」。
+ *
+ * 现在把 `queued` 一并上报（stage=uploading、percent=0）：选完文件的下一个 tick
+ * 父级就拿到非空数组并立刻渲染状态条，随后被真实百分比覆盖，全程零延迟。
+ */
 function emitProgress() {
   const items: UploadProgressItem[] = tasks.value
-    .filter((t) => t.status === 'uploading' || t.status === 'parsing' || t.status === 'extracting')
-    .map((t) => ({ name: t.name, stage: t.status as UploadProgressItem['stage'], percent: Math.round(t.progress) }))
+    .filter((t) => t.status === 'queued' || t.status === 'uploading' || t.status === 'parsing' || t.status === 'extracting')
+    .map((t) => ({
+      name: t.name,
+      stage: (t.status === 'queued' ? 'uploading' : t.status) as UploadProgressItem['stage'],
+      percent: Math.round(t.progress),
+    }))
   emit('progress', items)
 }
 
@@ -217,6 +234,16 @@ function onDrop(e: DragEvent) {
   addFiles(files)
 }
 
+/**
+ * 第 103 轮：发票场景额外接受 .xml（数电发票官方交换格式）。
+ *
+ * 只改发票：证照/合同等 scope 的 .xml 没有确定性解析器兜底，放开只会产出一堆
+ * 「解析失败」的僵尸文件，所以按 scope 精确放开，而不是全局放宽。
+ */
+const acceptAttr = computed(() => (isInvoice.value
+  ? '.pdf,.xml,.png,.jpg,.jpeg,.webp,.bmp'
+  : '.pdf,.png,.jpg,.jpeg,.webp,.bmp'))
+
 function addFiles(files: File[]) {
   if (!props.kbId) { MessagePlugin.warning('知识库尚未就绪'); return }
   // 必选类型：发票 scope 必须先选发票类型（防误分类），车队必须先选证照类型
@@ -224,7 +251,9 @@ function addFiles(files: File[]) {
     MessagePlugin.warning(`请先选择${typeFieldLabel.value}`)
     return
   }
-  const allowed = /\.(pdf|png|jpg|jpeg|webp|bmp)$/i
+  const allowed = isInvoice.value
+    ? /\.(pdf|xml|png|jpg|jpeg|webp|bmp)$/i
+    : /\.(pdf|png|jpg|jpeg|webp|bmp)$/i
   for (const f of files) {
     if (!allowed.test(f.name)) { MessagePlugin.warning(`${f.name} 类型不支持，已跳过`); continue }
     const dup = tasks.value.some((t) => t.name === f.name && t.size === f.size)
@@ -319,18 +348,44 @@ async function runTask(t: UpTask) {
     // 分类铁律：把用户所选分类**随上传一起提交**，由后端在创建知识库记录的
     // 第一时间写入 custom_metadata.invoice_category。旧实现依赖 parse 完成后
     // 另发一次 PUT，会和提取落库竞态 → 同批文件交替丢失分类落入「其它票据」。
-    const res: any = await uploadKnowledgeFile(props.kbId, {
-      file: t.file,
-      ...(certType ? { invoice_category: certType } : {}),
-      ...(scope ? { fleet_scope: scope } : {}),
-    }, (ev: any) => {
-      if (ev?.total) t.progress = Math.round((ev.loaded / ev.total) * 100)
-    })
-    const knowledge = res?.data || res
+    //
+    // 第 103 轮：`.xml` 数电发票走专用接口（确定性解析），其余仍走通用上传。
+    // 两者都复用同一条创建链路（存储/去重/历史记录口径一致），差别只在解析方。
+    const isXml = /\.xml$/i.test(t.name)
+    const res: any = isXml && isInvoice.value
+      ? await createInvoiceFromXML(props.kbId, {
+        file: t.file,
+        invoice_category: certType,
+        ...(scope ? { fleet_scope: scope } : {}),
+      }, (ev: any) => {
+        if (ev?.total) t.progress = Math.round((ev.loaded / ev.total) * 100)
+      })
+      : await uploadKnowledgeFile(props.kbId, {
+        file: t.file,
+        ...(certType ? { invoice_category: certType } : {}),
+        ...(scope ? { fleet_scope: scope } : {}),
+      }, (ev: any) => {
+        if (ev?.total) t.progress = Math.round((ev.loaded / ev.total) * 100)
+      })
+    // 专用接口的响应是 { data: { knowledge, invoice, metadata } }；
+    // 通用接口是 { data: <knowledge> }。两种都要能取到 id。
+    const payload = res?.data || res
+    const knowledge = payload?.knowledge || payload
     const kid = knowledge?.id || knowledge?.knowledge_id
     if (!kid) throw new Error('上传响应缺少文件标识')
     t.kid = kid
     savePending(kid, scope, certType)
+
+    // XML 数电发票：后端已确定性解析并落库（parse=completed / extract=success），
+    // 这里直接收尾 —— 再走一遍「轮询解析 + LLM 提取」只会用模型结果覆盖
+    // 已经精确的金额/税额，属于纯粹的回退。
+    if (isXml && isInvoice.value) {
+      t.progress = 100
+      t.status = 'success'
+      t.msg = '数电发票已解析'
+      emit('done', certTypeName.value)
+      return
+    }
 
     // 轮询解析（无真实百分比接口，模拟递增）
     t.status = 'parsing'
@@ -575,6 +630,18 @@ function resolveDefaultType(): string {
 
 // 打开时：车队按当前筛选证照类型默认选中（防漏选）；发票 scope 类型必须手动选择（防误分类），不自动注入
 watch(() => props.visible, (v) => {
+  // 第 103 轮：**每次打开**都先清掉上一批已结束（完成/重复/失败/已恢复）的条目。
+  // 旧的清理只挂在 onClose（用户点右上角关闭）上 —— 父级把 visible 置 false
+  // （上传完成自动关闭、Esc、点遮罩）都不会走到那里，再打开时上一批的
+  // 「提取完成」仍挂在列表里，用户以为文件又被传了一遍。
+  if (v) {
+    const inFlight = (t: UpTask) => t.status === 'queued' || t.status === 'uploading'
+      || t.status === 'parsing' || t.status === 'extracting'
+    if (tasks.value.some((t) => !inFlight(t))) {
+      tasks.value = tasks.value.filter(inFlight)
+      emitProgress()
+    }
+  }
   if (v && !selectedType.value && props.defaultType && (!isInvoice.value || props.lockType)) {
     selectedType.value = resolveDefaultType()
   }

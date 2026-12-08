@@ -194,6 +194,9 @@ type InvoiceCustomMetadata struct {
 	Invoices      []InvoiceExtractionItem `json:"invoices"`
 	ExtractStatus string                  `json:"extract_status"`
 	ExtractError  string                  `json:"extract_error"`
+	// ExtractSource 提取来源。空 = 模型/规则提取；"e-invoice-xml" = 数电 XML 确定性解析。
+	// 确定性结果不允许被后续 LLM 重提覆盖（见 IsDeterministicInvoiceMeta）。
+	ExtractSource string `json:"extract_source,omitempty"`
 	FleetCertType string                  `json:"fleet_cert_type,omitempty"` // 归档分类打标，供重提取选规则兜底
 	// InvoiceCategory 上传创建记录时即持久化的权威分类（铁律来源）。
 	// 历史数据只有 fleet_cert_type，故两者并存、读取时 invoice_category 优先。

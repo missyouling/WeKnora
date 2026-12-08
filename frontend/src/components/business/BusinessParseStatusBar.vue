@@ -1,7 +1,11 @@
 <template>
   <!-- 解析/提取状态横幅（证照档案同款）：优先展示上传任务的实时进度（多文件轮播），
        无活动上传任务时回退到列表轮询兜底（正在解析 N 个文件）。 -->
-  <div v-if="liveCount || pendingFiles.length" class="parse-status-bar">
+  <!-- 第 103 轮：可见性必须同时看 `progress`。
+       旧条件只看 liveCount / pendingFiles，而这两者都来自**后端轮询** ——
+       于是「弹窗已经在传、列表上方却迟迟没有状态条」，要等下一次轮询回来才出现。
+       上传任务一入队父级就会推 progress（含 queued），这里立刻就能渲染。 -->
+  <div v-if="progress.length || liveCount || pendingFiles.length" class="parse-status-bar">
     <t-loading size="small" />
     <span class="parse-status-text">{{ statusText }}</span>
     <span v-if="multiCount > 1" class="parse-status-count">{{ progressIndex + 1 }}/{{ multiCount }}</span>

@@ -73,9 +73,11 @@
         <StandardFieldConfigList v-if="!advancedMode" :fields="fieldRows" :groups="[]"
           :show-extract-rule="extractMode" :rules="draftRules" :data-type-options="dataTypeOptions"
           :dragging-key="dragName" :del-name="delName"
+          :expandable-keys="expandableKeys" :expanded-keys="expandedItemsKeys"
           @label-change="onLabelChange" @type-change="onTypeChange" @width-change="onWidthChange"
           @default-change="onDefaultChange" @enabled-change="onEnabledChange"
           @rule-change="onRuleChange" @menu="onFieldMenu" @remove="onFieldRemove"
+          @toggle-expand="onToggleItems"
           @del-visible="delName = $event"
           @drag-start="dragName = $event?.name || ''" @drag-end="dragName = ''" @drop="onFieldDrop">
           <template #name="{ row }">
@@ -86,6 +88,63 @@
             </div>
             <t-input v-else :model-value="row.label" size="small" placeholder="字段名"
               :disabled="row.locked" @update:model-value="(v: string) => onLabelChange(row, v)" />
+          </template>
+
+          <!-- 第 103 轮：明细子字段编辑区（展开「项目明细」后出现）。
+               落库仍走本抽屉底部唯一「保存」→ toSubsPayload 会带上 sub_fields，
+               因此发票详情抽屉的明细子表、后端 {{fields_schema}} 的明细定义
+               与这里编辑的是**同一份**配置。 -->
+          <template #row-extras="{ row }">
+            <div v-if="row.itemsToggle && expandedItems[subHost(row)]" class="ics-sub"
+              :data-ics-sub-list="subHost(row)">
+              <div class="ics-sub-head">
+                <span class="ics-sub-title">明细子字段</span>
+                <span class="ics-sub-count">{{ subFieldsOf(subHost(row)).length }}</span>
+                <span class="ics-sub-hint">这些列会同时出现在发票详情的「项目明细」与提取骨架里</span>
+                <t-button size="small" variant="text" class="ics-sub-add" data-ics-sub-add
+                  @click="addSubField(subHost(row))">
+                  <template #icon><t-icon name="add" size="14px" /></template>
+                  新增子字段
+                </t-button>
+              </div>
+
+              <div v-if="subFieldsOf(subHost(row)).length" class="ics-sub-list">
+                <div v-for="(sf, i) in subFieldsOf(subHost(row))" :key="sf.key"
+                  class="ics-sub-row" :class="{ 'is-dragging': subDragIndex === i }"
+                  data-ics-sub-row :data-ics-sub-key="sf.key"
+                  draggable="true"
+                  @dragstart="subDragIndex = i"
+                  @dragover.prevent
+                  @drop.prevent="dropSubField(subHost(row), i)"
+                  @dragend="subDragIndex = null">
+                  <span class="ics-sub-drag" title="拖动调整顺序"><t-icon name="move" size="13px" /></span>
+                  <t-input :model-value="sf.label" size="small" class="ics-sub-label"
+                    :data-ics-sub-label="sf.key" placeholder="子字段名称"
+                    @update:model-value="(v: string) => updateSubField(subHost(row), sf.key, { label: v })" />
+                  <t-select :model-value="sf.dataType" size="small" class="ics-sub-type"
+                    :data-ics-sub-type="sf.key" :options="subTypeOptions"
+                    @update:model-value="(v: any) => updateSubField(subHost(row), sf.key, { dataType: String(v || 'text') })" />
+                  <t-tooltip content="关闭后该子列不参与列表/详情/提取" placement="top">
+                    <span class="ics-sub-swcell">
+                      <t-switch :model-value="sf.enabled !== false" size="small"
+                        :data-ics-sub-switch="sf.key"
+                        @update:model-value="(v: any) => updateSubField(subHost(row), sf.key, { enabled: !!v })" />
+                    </span>
+                  </t-tooltip>
+                  <CompactConfirm manual :visible="subDelKey === sf.key" placement="left"
+                    :content="`确定删除子字段「${sf.label || sf.key}」？该列将不再出现在明细表与提取骨架中。`"
+                    @confirm="removeSubField(subHost(row), sf.key)"
+                    @cancel="subDelKey = ''"
+                    @update:visible="(v: boolean) => { if (!v) subDelKey = '' }">
+                    <t-button variant="text" size="small" shape="square" class="ics-sub-del"
+                      :data-ics-sub-del="sf.key" title="删除子字段" @click.stop="subDelKey = sf.key">
+                      <template #icon><t-icon name="delete" size="14px" /></template>
+                    </t-button>
+                  </CompactConfirm>
+                </div>
+              </div>
+              <div v-else class="ics-sub-empty">暂无子字段，点右上角「新增子字段」添加</div>
+            </div>
           </template>
         </StandardFieldConfigList>
 
@@ -165,7 +224,7 @@ import {
 } from '@/api/fleet'
 import {
   fromSubsPayload, toSubsPayload, copyFieldUniqueName,
-  type EditableField,
+  type EditableField, type EditableSubField,
 } from './fleetCategorySubs'
 import { buildExtractPrompt, missingPromptSlots, PROMPT_SLOTS } from './demo/demoSettings'
 import { invoiceFieldLabel } from './invoiceFieldLabels'
@@ -722,6 +781,117 @@ const fieldRows = computed<StandardFieldRow[]>(() => activeDraft.value.map((f, i
 })))
 
 // ---------------------------------------------------------------------------
+// 第 103 轮：明细子字段（items 行展开编辑）
+// ---------------------------------------------------------------------------
+/**
+ * 展开态（按字段名）。默认全部折叠 —— 明细子字段有 8 行，默认展开会把
+ * 抽屉首屏挤成两屏，用户找不到其它字段。
+ */
+const expandedItems = ref<Record<string, boolean>>({})
+const expandedItemsKeys = computed(() => Object.keys(expandedItems.value).filter((k) => expandedItems.value[k]))
+/** 可展开的行：只有 items（项目明细）有下一级结构。 */
+const expandableKeys = computed(() => activeDraft.value.filter((f) => f.dataType === 'items').map((f) => f.name))
+
+/** 子字段支持的数据类型：明细行只有这几种语义（没有 items 套 items）。 */
+const subTypeOptions = [
+  { label: '单行文本', value: 'text' },
+  { label: '数字', value: 'number' },
+  { label: '金额', value: 'amount' },
+  { label: '日期', value: 'date' },
+]
+
+/** 删除确认中的子字段 key。 */
+const subDelKey = ref('')
+/** 子字段拖拽源下标。 */
+const subDragIndex = ref<number | null>(null)
+
+function onToggleItems(row: StandardFieldRow) {
+  const name = String(row.name || '')
+  if (!name) return
+  const next = !expandedItems.value[name]
+  expandedItems.value = { ...expandedItems.value, [name]: next }
+  if (!next) subDelKey.value = ''
+}
+
+/**
+ * 模板里取行名的唯一出口。
+ *
+ * `StandardFieldRow.name` 是可选字段（header 行没有 name），模板里直接拿它做
+ * 索引/传参会被 TS 判为 `string | undefined`；这里统一收敛成字符串。
+ */
+function subHost(row: StandardFieldRow): string {
+  return String(row?.name || '')
+}
+
+/** 取当前分组里 items 字段的子字段列表（不存在时返回空数组）。 */
+function subFieldsOf(fieldName: string): EditableSubField[] {
+  const field = activeDraft.value.find((f) => f.name === fieldName)
+  return field?.subFields || []
+}
+
+/**
+ * 就地修改 items 字段的子字段。
+ *
+ * 为什么不重建数组：`drafts` 是深层响应式 ref，直接改嵌套对象即可触发
+ * fieldRows/baseline 重算；重建整条 fields 反而会把用户正在编辑的其它行
+ * 的输入焦点打断。
+ */
+function mutateSubFields(fieldName: string, fn: (list: EditableSubField[]) => EditableSubField[]) {
+  const field = activeDraft.value.find((f) => f.name === fieldName)
+  if (!field) return
+  field.subFields = fn(Array.isArray(field.subFields) ? field.subFields : [])
+}
+
+function updateSubField(fieldName: string, key: string, patch: Partial<EditableSubField>) {
+  mutateSubFields(fieldName, (list) => list.map((sf) => (sf.key === key ? { ...sf, ...patch } : sf)))
+}
+
+/** 新增子字段的唯一 key：ASCII 文案直接当 key，中文/重复一律 `sub_n`。 */
+function newSubKey(label: string, taken: Iterable<string>): string {
+  const used = new Set(Array.from(taken, (x) => String(x || '')))
+  const ascii = String(label || '').trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '')
+  if (ascii && /^[a-z]/.test(ascii) && !used.has(ascii)) return ascii
+  let n = used.size + 1
+  let key = `sub_${n}`
+  while (used.has(key)) { n += 1; key = `sub_${n}` }
+  return key
+}
+
+function addSubField(fieldName: string) {
+  const list = subFieldsOf(fieldName)
+  const key = newSubKey('子字段', list.map((s) => s.key))
+  mutateSubFields(fieldName, (cur) => ([
+    ...cur,
+    { key, label: `子字段${cur.length + 1}`, dataType: 'text', width: 0, enabled: true },
+  ]))
+}
+
+function removeSubField(fieldName: string, key: string) {
+  subDelKey.value = ''
+  mutateSubFields(fieldName, (list) => list.filter((sf) => sf.key !== key))
+}
+
+/** 拖拽排序：把 from 项移到 to 位置（与主字段列表同一套「落点即目标」语义）。 */
+function dropSubField(fieldName: string, to: number) {
+  const from = subDragIndex.value
+  subDragIndex.value = null
+  if (from === null || from === to) return
+  mutateSubFields(fieldName, (list) => {
+    if (from < 0 || from >= list.length || to < 0 || to >= list.length) return list
+    const next = list.slice()
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    return next
+  })
+}
+
+/** 切换分类时收起所有展开态：不同分类的 items 字段是两套配置，展开态不该串。 */
+watch(activeGroup, () => {
+  expandedItems.value = {}
+  subDelKey.value = ''
+})
+
+// ---------------------------------------------------------------------------
 // 高级 Prompt
 // ---------------------------------------------------------------------------
 /**
@@ -1062,4 +1232,89 @@ defineExpose({ saveAll, activeGroup })
 }
 .ics-ref-search { margin-top: 2px; }
 .ics-confirm-anchor { display: block; width: 0; height: 0; }
+
+/* ---- 第 103 轮：明细子字段编辑区 ----
+   视觉语言与主字段行一致（白卡片 + 8px 圆角 + hairline 描边），
+   但整体缩进一级并压暗表头，形成「这是某一行的下一级」的层级暗示。
+   所有尺寸走 4px 栅格，颜色全部取设计令牌。 */
+.ics-sub {
+  margin: 8px 0 4px 24px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 8px;
+  background: var(--td-bg-color-container);
+}
+.ics-sub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.ics-sub-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+.ics-sub-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ics-sub-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ics-sub-add { flex: 0 0 auto; }
+.ics-sub-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.ics-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px;
+  border-radius: 6px;
+  transition: background-color 0.15s ease;
+}
+.ics-sub-row:hover { background: var(--td-bg-color-container-hover); }
+.ics-sub-row.is-dragging { opacity: 0.5; }
+.ics-sub-drag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--td-text-color-placeholder);
+  cursor: grab;
+}
+/* 名称列吃满剩余宽度，类型/开关/删除三列定宽：四列在每个子行严格对齐 */
+.ics-sub-label { flex: 1 1 auto; min-width: 0; }
+.ics-sub-type { flex: 0 0 96px; width: 96px; }
+.ics-sub-swcell {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+}
+.ics-sub-del { flex: 0 0 auto; color: var(--td-text-color-secondary); }
+.ics-sub-del:hover { color: var(--td-error-color); }
+.ics-sub-empty {
+  margin-top: 6px;
+  padding: 10px 0;
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+  text-align: center;
+}
 </style>

@@ -1135,6 +1135,33 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	if knowledge.KnowledgeBaseID != kbID {
 		return nil, errors.NewBadRequestError("Knowledge does not belong to the given knowledge base")
 	}
+	// 第 103 轮：数电 XML 的确定性解析结果是**权威值**，任何后续提取（自动兜底 /
+	// 用户点「重新提取」）都不得覆盖。
+	//
+	// 真机事故链：docreader 不支持 xml → 解析判失败 → 失败路径顺手把
+	// custom_metadata 写成 extract_status=failed（"文档无可提取文本"）→
+	// 用户看到的是「刚传上来就提取失败」，而实际上字段早已精确入库。
+	// 这里按来源标记直接短路，并顺手把提取状态拉回 success（自愈历史脏态）。
+	if service.IsDeterministicInvoiceMeta(knowledge.CustomMetadata) {
+		var cached map[string]any
+		if jerr := json.Unmarshal(knowledge.CustomMetadata, &cached); jerr == nil {
+			if st, _ := cached["extract_status"].(string); st != "success" {
+				cached["extract_status"] = "success"
+				cached["extract_error"] = ""
+				if raw, merr := json.Marshal(cached); merr == nil {
+					if serr := h.kgService.SaveInvoiceCustomMetadata(persistCtx, knowledgeID, types.JSON(raw)); serr != nil {
+						logger.Warnf(ctx, "restore deterministic invoice status failed: %v", serr)
+					}
+				}
+			}
+		}
+		logger.Infof(ctx, "invoice extraction skipped: metadata is deterministic (e-invoice xml), knowledge=%s", knowledgeID)
+		return gin.H{
+			"success": true,
+			"message": "invoice metadata already extracted deterministically from e-invoice xml",
+			"data":    map[string]interface{}{"kind": "invoice", "extract_status": "success", "deterministic": true},
+		}, nil
+	}
 	if businessExtractionInProgress(knowledge.ParseStatus) {
 		return nil, errors.NewBadRequestError("document has not been parsed yet, please wait for parsing to finish")
 	}
