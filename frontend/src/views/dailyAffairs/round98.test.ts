@@ -61,10 +61,14 @@ test('R98-3 后端卡片 CRUD：四张内置卡 + 胶囊=分类 + 记录数聚�
   assert.match(GO_CARDS, /func \(h \*FleetHandler\) DaMigrateInvoiceCards98/)
   // 删除守卫：任一分类有记录即 409
   assert.match(GO_CARDS, /total \+= n/)
-  assert.match(GO_CARDS, /"当前分类存在记录，无法删除"/)
-  // 内置卡不可改名/删除
-  assert.match(GO_CARDS, /"内置卡片不可改名"/)
-  assert.match(GO_CARDS, /"内置卡片不可删除"/)
+  // 第 102 轮：拦截文案带上具体条数，用户知道「还差多少」
+  assert.match(GO_CARDS, /该卡片下仍有 %d 条记录，请先清空记录后再删除/)
+  // 第 102 轮：内置业务卡允许改名/删除（需求：除历史记录外均可），
+  // 唯一永久锁定的是历史记录卡。
+  assert.match(GO_CARDS, /"历史记录卡片不可改名"/)
+  assert.match(GO_CARDS, /"历史记录卡片不可删除"/)
+  assert.doesNotMatch(GO_CARDS, /"内置卡片不可改名"/)
+  assert.doesNotMatch(GO_CARDS, /"内置卡片不可删除"/)
   // 新建卡必须同步建 1 个初始分组（否则有卡无标签）
   assert.match(GO_CARDS, /tx\.Create\(&grp\)/)
   assert.match(GO_CARDS, /return tx\.Create\(&cat\)/)
@@ -151,10 +155,10 @@ test('R98-9 内置态：名称/类型灰显只读，删除置灰；取消内置�
 // ---------------------------------------------------------------------------
 // ④ 动态卡片交互
 
-test('R98-10 常驻轻量新增卡；失焦/回车落库（第 99 轮改为常驻，不再悬停触发）', () => {
-  // 第 99 轮：废除「悬停 3 秒突然冒出巨大虚线框」，改为常驻紧凑新增槽
-  assert.doesNotMatch(INV, /onCardStripEnter/, '悬停计时入口已删除')
-  assert.match(INV, /class="card-add-slot" data-card-add-slot/, '新增槽必须常驻渲染')
+test('R98-10 添加卡片可内联输入落库；失焦/回车保存（第 102 轮改为触发条展开）', () => {
+  // 第 102 轮：触发条常驻（36px），输入态在展开后的 220×96 卡内。
+  assert.match(INV, /class="card-add-slot"/, '触发条必须常驻渲染（窄形态）')
+  assert.match(INV, /data-card-add-slot/)
   assert.match(INV, /data-card-add-input/)
   assert.match(INV, /@enter="commitAddCard" @blur="commitAddCard"/)
   assert.match(INV, /await createInvoiceCard\(\{ name \}\)/)
@@ -165,7 +169,8 @@ test('R98-10 常驻轻量新增卡；失焦/回车落库（第 99 轮改为常�
 test('R98-11 编辑态：行内改名 + 右上角删除（CompactConfirm）；长按为兼容入口', () => {
   assert.match(INV, /:long-press-ms="3000"/)
   assert.match(INV, /@card-long-press="onCardLongPress"/)
-  assert.match(INV, /if \(!target \|\| target\.builtin\) return/, '内置卡不响应长按')
+  // 第 102 轮：仅历史记录卡（system）不响应长按/改名/删除
+  assert.match(INV, /if \(!target \|\| target\.system\) return/, '历史记录卡不响应长按')
   assert.match(INV, /data-card-rename-input/)
   assert.match(INV, /@enter="commitCardRename" @blur="commitCardRename"/)
   assert.match(INV, /data-card-delete/)

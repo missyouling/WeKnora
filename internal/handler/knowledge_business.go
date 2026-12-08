@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	goerrors "errors"
 	"fmt"
 	"net/http"
 	"runtime/debug"
@@ -3118,6 +3119,78 @@ func (h *BusinessExtractHandler) UpdateInvoiceMetadata(c *gin.Context) {
 	}
 	logger.Infof(ctx, "Invoice custom metadata updated, knowledge ID: %s", knowledgeID)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"id": knowledgeID}})
+}
+
+// RenameKnowledgeDisplayTitle 只改「展示名」（title）。
+//
+// 为什么单独开一个二开路由，而不是复用 `PUT /api/v1/knowledge/:id`：
+// 历史记录抽屉允许用户改文件名，但**绝对不能**碰到
+//   · file_name —— 物理存储键（COS 对象名 / 本地路径 / 预览与下载都按它定位）；
+//   · type / 解析产物 —— 改了等于换一份文件；
+//   · custom_metadata —— 提取关联（四键 + invoices 数组）。
+// 通用更新接口同时接受 custom_metadata，任何一次误传都会把提取结果冲掉；
+// 这里把可写字段收窄到只有一个 title，从接口层面保证「改展示名不动数据」。
+func (h *BusinessExtractHandler) RenameKnowledgeDisplayTitle(c *gin.Context) {
+	ctx := c.Request.Context()
+	kbID := secutils.SanitizeForLog(c.Param("id"))
+	knowledgeID := secutils.SanitizeForLog(c.Param("knowledgeId"))
+	if kbID == "" || knowledgeID == "" {
+		c.Error(errors.NewBadRequestError("knowledge base id and knowledge id cannot be empty"))
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.Error(errors.NewBadRequestError("invalid request body: "+err.Error()))
+		return
+	}
+	title, err := h.renameKnowledgeDisplayTitle(ctx, kbID, knowledgeID, body.Title)
+	if err != nil {
+		var appErr *errors.AppError
+		if goerrors.As(err, &appErr) {
+			c.Error(appErr)
+			return
+		}
+		logger.Errorf(ctx, "rename knowledge display title failed: %v", err)
+		c.Error(errors.NewInternalServerError("rename display title failed"))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"id": knowledgeID, "title": title}})
+}
+
+// renameKnowledgeDisplayTitle 是改名核心（可单测）：**只**更新 title 一列。
+func (h *BusinessExtractHandler) renameKnowledgeDisplayTitle(
+	ctx context.Context, kbID, knowledgeID, title string,
+) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", errors.NewBadRequestError("文件名不能为空")
+	}
+	// title 列是 varchar(255)：按**字符**截断校验，超长直接拒绝而不是静默截断
+	// （静默截断会让用户以为保存成功，刷新后看到的是半截名字）。
+	if len([]rune(title)) > 255 {
+		return "", errors.NewBadRequestError("文件名不能超过 255 个字符")
+	}
+	res := h.db.WithContext(ctx).Model(&types.Knowledge{}).
+		Where("id = ? AND knowledge_base_id = ? AND deleted_at IS NULL", knowledgeID, kbID).
+		Update("title", title)
+	if res.Error != nil {
+		return "", res.Error
+	}
+	if res.RowsAffected == 0 {
+		// 同名保存时 PG/MySQL 都可能返回 0 行；再确认一次存在性，避免把「无变化」当 404。
+		var cnt int64
+		if err := h.db.WithContext(ctx).Model(&types.Knowledge{}).
+			Where("id = ? AND knowledge_base_id = ? AND deleted_at IS NULL", knowledgeID, kbID).
+			Count(&cnt).Error; err != nil {
+			return "", err
+		}
+		if cnt == 0 {
+			return "", errors.NewNotFoundError("文件不存在")
+		}
+	}
+	return title, nil
 }
 
 // kindOf 读 custom_metadata 的 kind（缺失时返回空串）。

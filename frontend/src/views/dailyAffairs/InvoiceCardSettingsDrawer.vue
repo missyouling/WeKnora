@@ -153,7 +153,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import StandardSettingDrawer from '@/components/business/StandardSettingDrawer.vue'
 import StandardFieldConfigList, { type StandardFieldRow } from '@/components/business/StandardFieldConfigList.vue'
@@ -252,10 +252,39 @@ const groupsEl = ref<HTMLElement | null>(null)
 
 /**
  * 第 101 轮：胶囊栏滚轮横滚。
+ * 第 102 轮：叠加「碰壁橡皮筋回弹」——滚到左/右边界还想继续滚时，
+ * 让胶囊栏短程位移一下再弹回，给用户「已经到头了」的物理反馈。
  *
- * 只在**内容溢出**时把纵向滚轮增量转成横向平移（同 DashboardKpiGroup 的既有口径），
- * 未溢出时不拦截，页面纵向滚动保持原样 —— 否则抽屉里滚动会被胶囊栏「吃掉」。
+ * 只在**内容溢出**时拦截；未溢出时页面纵向滚动保持原样。
+ * 位移上限 12px + 阻尼 0.25：再大就会让胶囊看起来「脱轨」。
  */
+const BOUNCE_LIMIT = 12
+const BOUNCE_DAMPING = 0.25
+const BOUNCE_RELEASE_MS = 90
+let bounceOffset = 0
+let bounceTimer: ReturnType<typeof setTimeout> | null = null
+let snapTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 是否允许动效（系统开启「减少动效」时整体跳过）。 */
+const motionAllowed = () => typeof window !== 'undefined'
+  && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+
+function paintBounce(px: number, withTransition: boolean) {
+  const el = groupsEl.value
+  if (!el) return
+  el.classList.toggle('is-snapping', withTransition)
+  el.style.transform = px ? `translateX(${px}px)` : ''
+}
+
+function releaseBounce() {
+  if (!bounceOffset) return
+  bounceOffset = 0
+  paintBounce(0, true)
+  if (snapTimer) clearTimeout(snapTimer)
+  // 过渡结束后摘掉 class，避免下次累积位移被过渡拖慢
+  snapTimer = setTimeout(() => { paintBounce(0, false) }, 220)
+}
+
 function onGroupsWheel(e: WheelEvent) {
   const el = groupsEl.value
   if (!el) return
@@ -263,8 +292,29 @@ function onGroupsWheel(e: WheelEvent) {
   const delta = e.deltaY || e.deltaX
   if (!delta) return
   e.preventDefault()
-  el.scrollLeft += delta
+
+  const max = el.scrollWidth - el.clientWidth
+  const atStart = el.scrollLeft <= 0
+  const atEnd = el.scrollLeft >= max - 1
+  const pushingOut = (atStart && delta < 0) || (atEnd && delta > 0)
+
+  if (pushingOut && motionAllowed()) {
+    bounceOffset = Math.max(-BOUNCE_LIMIT, Math.min(BOUNCE_LIMIT, bounceOffset + delta * BOUNCE_DAMPING))
+    paintBounce(bounceOffset, false)
+  } else {
+    el.scrollLeft += delta
+    if (bounceOffset) releaseBounce()
+  }
+
+  // 停手即回弹：90ms 无新滚轮事件就当作「松手」
+  if (bounceTimer) clearTimeout(bounceTimer)
+  bounceTimer = setTimeout(releaseBounce, BOUNCE_RELEASE_MS)
 }
+
+onBeforeUnmount(() => {
+  if (bounceTimer) clearTimeout(bounceTimer)
+  if (snapTimer) clearTimeout(snapTimer)
+})
 
 const promptWrapEls = ref<Record<string, HTMLElement | null>>({})
 function setPromptWrap(name: string, el: any) {
@@ -875,11 +925,18 @@ defineExpose({ saveAll, activeGroup })
   overflow-y: hidden;
   scrollbar-width: none;      /* Firefox */
   -ms-overflow-style: none;   /* 旧 Edge */
-  /* 左右极淡渐隐，暗示「还有更多胶囊」，避免内容硬切。
-     说明：这是 **mask 的 alpha 通道**（决定显隐，不参与主题配色），
-     不属于 unslop 禁止的「色相渐变」；用 black 关键字而非 hex，
-     避免被 Design Token 检查误判为硬编码色值。 */
-  mask-image: linear-gradient(to right, transparent 0, black 12px, black calc(100% - 12px), transparent 100%);
+  /* 第 102 轮：删除常驻左右渐隐遮罩。
+     这是 mask 的 alpha 通道（不参与配色），但它是**无条件的**：
+     只有 4 个胶囊、根本没溢出时，左端 12px 仍在做透明渐变，
+     真机上表现为「第一个胶囊左边莫名发白」。
+     溢出的可发现性交给「碰壁回弹 + 箭头/滚轮」表达，不再靠遮罩。 */
+  transition: transform 0.18s cubic-bezier(0.22, 1.2, 0.36, 1);
+  will-change: transform;
+}
+/* 回弹过渡只在「松手」时启用：滚轮累积阶段若带过渡，位移会明显滞后于手指 */
+.ics-groups.is-snapping { transition: transform 0.18s cubic-bezier(0.22, 1.2, 0.36, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .ics-groups { transition: none; }
 }
 .ics-groups::-webkit-scrollbar { display: none; }  /* Chrome / Safari */
 .ics-groups .sfcf-group-tab { flex: 0 0 auto; }

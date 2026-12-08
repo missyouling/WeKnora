@@ -96,6 +96,14 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 		if err := h.DaMigrateInvoiceFieldLabels100(ctx); err != nil {
 			logger.Warnf(ctx, "invoice field labels migrate100 failed: %v", err)
 		}
+		// 第 102 轮：历史记录字段体系由 5 列补齐为 9 列（文件名拆出格式/大小，
+		// 新增关联记录与异常说明）。必须在去重之后：双行并存时改错行等于没改。
+		if st, err := h.DaMigrateInvoiceHistoryFields102(ctx); err != nil {
+			logger.Warnf(ctx, "invoice-history fields migrate102 failed: %v", err)
+		} else if st.Added > 0 || st.Relabeled > 0 {
+			logger.Infof(ctx, "invoice-history fields migrate102: added=%d relabeled=%d",
+				st.Added, st.Relabeled)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()
@@ -2377,9 +2385,13 @@ func (h *FleetHandler) seedBusinessCategories() {
 		// reason/amount 等错误键，与 NoticeRow 字段不匹配）。
 	}
 	for _, s := range seeds {
+		// 第 102 轮：内置业务卡允许删除，删除时其分类被一并软删。
+		// 这里必须用 Unscoped 统计含软删的行 —— 否则每次启动都会重建
+		// 已被删除的分类（主键冲突，每次启动刷 warn 日志），
+		// 等于「用户删了、平台又建回来」。
 		var cnt int64
-		h.db.WithContext(ctx).Model(&types.FleetCategory{}).
-			Where("tenant_id = 0 AND scope = ? AND name = ? AND deleted_at IS NULL", s.Scope, s.Name).Count(&cnt)
+		h.db.WithContext(ctx).Unscoped().Model(&types.FleetCategory{}).
+			Where("tenant_id = 0 AND scope = ? AND name = ?", s.Scope, s.Name).Count(&cnt)
 		if cnt > 0 {
 			continue
 		}

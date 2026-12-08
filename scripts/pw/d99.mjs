@@ -271,36 +271,46 @@ await sleep(2500);
     await sleep(2500);
   }
 
-  // C1：第 101 轮契约反转 —— 新增槽默认**隐藏不占位**，
-  // 悬停任意卡片满 3 秒后才渐进浮现。以下先验证「默认不存在」，
-  // 再触发悬停并等待显现，后续 C2 才有按钮可点。
-  const slotHidden = await p.evaluate(() => {
-    const el = document.querySelector("[data-card-add-slot]");
-    return el ? { exists: true, h: Math.round(el.getBoundingClientRect().height) } : { exists: false, h: 0 };
-  });
-  ok("C1a 新增槽默认隐藏不占位", !slotHidden.exists || slotHidden.h === 0, JSON.stringify(slotHidden));
-
-  // 触发悬停（mouseover 打到任意 KPI 卡）→ 等 3.1s → 断言浮现
-  await p.evaluate(() => {
-    const card = document.querySelector(".dash-kpi-card");
-    if (!card) return;
-    const r = card.getBoundingClientRect();
-    card.dispatchEvent(new MouseEvent("mouseover", {
-      bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2,
-    }));
-  });
-  await sleep(3200);
-  const addSlot = await p.evaluate(() => {
+  // C1：第 102 轮定稿形态 —— 历史记录右侧常驻 36×96 窄触发条，
+  // 轻移 200ms 或点击原地展开为 220×96 的「添加卡片」。
+  const slotBase = await p.evaluate(() => {
     const el = document.querySelector("[data-card-add-slot]");
     if (!el) return { exists: false };
     const r = el.getBoundingClientRect();
-    return { exists: true, w: Math.round(r.width), h: Math.round(r.height), visible: r.width > 0 && r.height > 0 };
+    return {
+      exists: true,
+      w: Math.round(r.width), h: Math.round(r.height),
+      expanded: el.getAttribute("data-card-add-expanded"),
+    };
   });
-  ok("C1b 悬停 3s 后新增槽渐进浮现", addSlot.exists && addSlot.visible, JSON.stringify(addSlot));
+  ok("C1a 新增卡默认是 36×96 窄触发条（常驻可发现、不占业务卡位）",
+    slotBase.exists && slotBase.w === 36 && slotBase.h === 96 && slotBase.expanded === "0",
+    JSON.stringify(slotBase));
 
-  // C2：点新增 → 输入 → 回车 → 新卡出现且排在历史记录之前
-  await p.evaluate(() => document.querySelector("[data-card-add-btn]")?.click());
-  await sleep(600);
+  // 轻移 200ms → 展开
+  await p.evaluate(() => {
+    document.querySelector("[data-card-add-slot]")
+      ?.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+  });
+  await sleep(800);
+  const slotExpanded = await p.evaluate(() => {
+    const el = document.querySelector("[data-card-add-slot]");
+    if (!el) return { exists: false };
+    const r = el.getBoundingClientRect();
+    return {
+      exists: true, w: Math.round(r.width), h: Math.round(r.height),
+      expanded: el.getAttribute("data-card-add-expanded"),
+      text: (el.innerText || "").replace(/\s+/g, " ").trim(),
+    };
+  });
+  ok("C1b 轻移后展开为 220×96「添加卡片」",
+    slotExpanded.exists && slotExpanded.w === 220 && slotExpanded.h === 96
+      && slotExpanded.expanded === "1" && slotExpanded.text.includes("添加卡片"),
+    JSON.stringify(slotExpanded));
+
+  // C2：点触发条 → 进入输入态 → 回车 → 新卡出现
+  await p.evaluate(() => document.querySelector("[data-card-add-slot]")?.click());
+  await sleep(700);
   await p.evaluate(() => {
     const i = document.querySelector("[data-card-add-input] input");
     if (i) { i.focus(); i.value = "体检发票"; i.dispatchEvent(new Event("input", { bubbles: true })); }
@@ -488,43 +498,54 @@ await sleep(2500);
     st.fields.filter(Boolean).length >= 2 && st.truncs === 0 && st.docTypeW >= 150,
     JSON.stringify({ fields: st.fields, truncs: st.truncs, docTypeW: st.docTypeW }));
 
-  // D3：点第一行 → 详情抽屉 + 源文件预览入口
+  // D3：点第一行 → 详情抽屉（第 102 轮：与发票详情 1:1 的 BusinessSplitDetailDrawer）
   await p.evaluate(() => {
     const tr = document.querySelector("[data-invoice-history-panel] .t-table__body tr");
     tr?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
-  await sleep(2500);
+  await sleep(3000);
   const detail = await p.evaluate(() => {
     const d = Array.from(document.querySelectorAll(".t-drawer--open"))
-      .find((x) => x.querySelector("[data-hist-detail]"));
+      .find((x) => x.querySelector(".bsd-body"));
     return {
       open: !!d,
-      hasToggle: !!d?.querySelector("[data-hist-preview-toggle]"),
+      hasToggle: !!Array.from(d?.querySelectorAll("button") || [])
+        .find((x) => /展开源文件预览/.test(x.innerText || "")),
       title: (d?.querySelector(".setting-drawer__title")?.innerText || "").trim(),
-      fields: d?.querySelectorAll(".sdf-row, .sdd-form .t-form__item").length || 0,
+      fields: d?.querySelectorAll(".bsd-fields .t-form__item").length || 0,
     };
   });
-  ok("D3 行点击弹出标准详情抽屉", detail.open, JSON.stringify(detail));
+  ok("D3 行点击弹出详情抽屉（与发票详情同款）", detail.open, JSON.stringify(detail));
   ok("D4 抽屉底部有「源文件预览」展开入口", detail.hasToggle, JSON.stringify(detail));
 
-  // D5：展开预览 → 拿到 URL（COS 预签名 / 本地 /r/）
-  await p.evaluate(() => document.querySelector("[data-hist-preview-toggle]")?.click());
+  // D5：展开预览 → 真实渲染出 iframe（blob:）
+  await p.evaluate(() => {
+    const d = Array.from(document.querySelectorAll(".t-drawer--open"))
+      .find((x) => x.querySelector(".bsd-body"));
+    Array.from(d?.querySelectorAll("button") || [])
+      .find((x) => /展开源文件预览/.test(x.innerText || ""))?.click();
+  });
   let preview = { ok: false };
-  for (let i = 0; i < 16; i++) {
-    await sleep(900);
+  for (let i = 0; i < 40; i++) {
+    await sleep(1000);
     preview = await p.evaluate(() => {
-      const body = document.querySelector("[data-hist-preview-body]");
+      const d = Array.from(document.querySelectorAll(".t-drawer--open"))
+        .find((x) => x.querySelector(".bsd-body"));
+      const pane = d?.querySelector(".bsd-preview-pane");
+      const frame = pane?.querySelector("iframe");
       return {
-        hasBody: !!body,
-        loading: !!body?.querySelector(".hist-preview-loading"),
-        error: body?.querySelector(".hist-preview-error")?.innerText || "",
-        hasOpen: !!body?.querySelector("[data-hist-preview-open]"),
+        hasPane: !!pane,
+        hasFrame: !!frame,
+        frameSrc: frame ? String(frame.getAttribute("src") || "").slice(0, 20) : "",
+        frameH: frame ? Math.round(frame.getBoundingClientRect().height) : 0,
+        error: pane?.querySelector(".preview-error")?.innerText || "",
       };
     });
-    if (preview.hasBody && !preview.loading) break;
+    if (preview.hasFrame || preview.error) break;
   }
-  ok("D5 源文件预览可展开并成功取到地址",
-    preview.hasBody && !preview.error && preview.hasOpen, JSON.stringify(preview));
+  ok("D5 源文件预览可展开并真实渲染（iframe 已挂载）",
+    preview.hasPane && preview.hasFrame && preview.frameH > 0 && !preview.error,
+    JSON.stringify(preview));
   await p.keyboard.press("Escape");
   await sleep(900);
   await p.screenshot({ path: `${SHOTS}/d99-d-history.png` });

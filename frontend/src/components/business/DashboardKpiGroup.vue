@@ -470,6 +470,24 @@ onBeforeUnmount(() => {
   color: var(--td-text-color-secondary);
   margin-top: 2px;
 }
+/* 第 102 轮：**卡片整体**语义变色（opt-in，仅 invoice 历史记录卡使用）。
+   与既有 `is-warn` 的区别：`is-warn` 只改图标底与数字色（车队/能耗页面在用），
+   这里要的是「整张卡一眼看出有异常」—— 淡橙描边 + 柔和底色 + 图标数字同色。
+   命名独立（is-warn-surface）是为了不改变其它模块的既有观感。 */
+.dash-kpi-card.is-warn-surface {
+  background: var(--td-warning-color-1);
+  border-color: var(--td-warning-color-3, var(--td-warning-color));
+}
+.dash-kpi-card.is-warn-surface:hover {
+  background: var(--td-warning-color-2, var(--td-warning-color-1));
+  border-color: var(--td-warning-color);
+}
+.dash-kpi-card.is-warn-surface .dash-kpi-card__icon {
+  background: var(--td-warning-color-2, var(--td-warning-color-1));
+  color: var(--td-warning-color);
+}
+.dash-kpi-card.is-warn-surface .dash-kpi-card__num { color: var(--td-warning-color); }
+
 /* 语义化视觉类（兼容既有 cls 透传 + theme 语义） */
 .dash-kpi-card.is-brand .dash-kpi-card__icon,
 .dash-kpi-card.theme-brand .dash-kpi-card__icon {

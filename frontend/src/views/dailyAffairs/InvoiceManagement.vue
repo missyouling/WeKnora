@@ -22,10 +22,7 @@
               回车/失焦保存、Esc 取消 —— 废除第 98 轮「悬停 3 秒突然冒出巨大虚线框」；
            ② 非内置卡在右上角提供悬浮操作组（改名 + 删除），比长按更易发现；
               长按仍保留为兼容入口。 -->
-      <!-- 第 101 轮：新增卡改为「默认隐藏 + 悬停任意卡片 3 秒渐进浮现」。
-           mouseover/mouseleave 挂在外层容器做事件委托：卡片由子组件渲染，
-           直接在子组件里加计时会把「悬停哪张卡」的语义塞进中台组件。 -->
-      <div class="overview-group" @mouseover="onKpiHoverStart" @mouseleave="onKpiHoverEnd">
+      <div class="overview-group">
         <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
           :long-press-ms="3000" @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
           <template #card-overlay="{ card }">
@@ -53,17 +50,24 @@
             </div>
           </template>
           <template #after>
-            <!-- 第 101 轮：默认 display:none 不占位；悬停任意卡片满 3s 后在
-                 历史记录卡之前渐进淡入（order 排序，见样式块）。 -->
-            <div v-if="addCardVisible" class="card-add-slot" data-card-add-slot
-              @mouseenter="keepAddCardVisible" @mouseleave="onKpiHoverEnd">
+            <!-- 第 102 轮：添加卡片改为「历史记录右侧的窄触发条」。
+                 默认 36×96 不推挤左侧任何卡片；鼠标轻移 200ms 或点击时原地展开为
+                 220×96（与业务卡同尺寸、同图标框、同标题排版），点击进入内联输入。
+                 旧实现是「悬停任意卡 3 秒才浮现的窄虚线框」，既不可发现又插在
+                 历史记录之前，与「历史记录恒为最后一张」的既有铁律打架。 -->
+            <div class="card-add-slot" :class="{ 'is-expanded': addCardExpanded }"
+              data-card-add-slot :data-card-add-expanded="addCardExpanded ? '1' : '0'"
+              @mouseenter="onAddCardEnter" @mouseleave="onAddCardLeave" @click.stop="onAddCardClick">
               <t-input v-if="addCardEditing" v-model="addCardName" size="small" class="card-add-input"
-                data-card-add-input placeholder="分类名称" @enter="commitAddCard" @blur="commitAddCard"
+                data-card-add-input placeholder="卡片名称" @enter="commitAddCard" @blur="commitAddCard"
                 @keydown.esc="cancelAddCard" />
-              <button v-else type="button" class="card-add-btn" data-card-add-btn @click="startAddCard">
-                <t-icon name="add" size="15px" />
-                <span>添加分类</span>
-              </button>
+              <template v-else>
+                <span v-if="addCardExpanded" class="card-add-icon">
+                  <t-icon name="add" size="22px" />
+                </span>
+                <t-icon v-else name="add" size="16px" class="card-add-plus" />
+                <span v-if="addCardExpanded" class="card-add-label">添加卡片</span>
+              </template>
             </div>
           </template>
         </DashboardKpiGroup>
@@ -97,21 +101,14 @@
             <!-- 批量操作走中台 batch-actions slot：浮条外壳（fixed 定位 / 已选计数 /
                  清除）由 BusinessListToolbar 提供，本页只声明按钮。 -->
             <template #batch-actions>
-              <!-- 重新解析：物理文件重新拆页/解析（支持多文件批量，二次确认） -->
-              <t-popconfirm theme="warning"
-                :content="reparseConfirmText"
-                :confirm-btn="{ content: '重新解析', theme: 'warning' }" :cancel-btn="{ content: '取消' }" placement="top"
-                @confirm="handleReparse">
-                <t-button theme="default" variant="outline" size="small" :loading="reparseBusy" :disabled="!selectedIds.length" @click.stop>
-                  <template #icon><t-icon name="refresh" size="14px" /></template>
-                  重新解析
-                </t-button>
-              </t-popconfirm>
-              <!-- 重新提取：大模型/OCR 按最新提取规则重新提取全部字段（支持多文件批量，二次确认） -->
+              <!-- 第 102 轮：合并「重新解析 + 重新提取」为单一「重新提取」（二合一串联）。
+                   用户视角只有一个意图「让这些文件重新出结果」；拆成两个按钮会让人
+                   只点后一个 —— 而提取读的是**已解析**的 chunk，源文件换了内容也不会重解析。
+                   内部流程：重新解析 → 轮询到解析完成 → 自动衔接提取。 -->
               <t-popconfirm theme="warning"
                 :content="extractConfirmText"
                 :confirm-btn="{ content: '重新提取', theme: 'warning' }" :cancel-btn="{ content: '取消' }" placement="top"
-                @confirm="handleFileExtract">
+                @confirm="handleReExtract">
                 <t-button theme="default" variant="outline" size="small" :loading="extractBusy" :disabled="!selectedIds.length" @click.stop>
                   <template #icon><t-icon name="cloud-upload" size="14px" /></template>
                   重新提取
@@ -123,7 +120,13 @@
               </t-button>
               <t-button theme="default" variant="outline" size="small" :loading="catalogBusy" @click="handleBatchCatalog">
                 <template #icon><t-icon name="file-paste" size="14px" /></template>
-                列表打印
+                打印列表
+              </t-button>
+              <!-- 第 102 轮：导出 Excel（当前勾选行 + 当前可见列，与打印/导出同一批列） -->
+              <t-button theme="default" variant="outline" size="small" :loading="excelBusy"
+                data-invoice-export-excel @click="handleBatchExportExcel">
+                <template #icon><t-icon name="download" size="14px" /></template>
+                导出 Excel
               </t-button>
               <!-- 删除确认：单气泡内嵌二选一（多页文件时「删除此页/删除文件」，否则普通确认），杜绝二次弹窗 -->
               <t-popconfirm theme="warning" v-model:visible="delPopVisible" placement="top"
@@ -471,6 +474,10 @@ import FleetUploadDialog from './FleetUploadDialog.vue'
 import { parseExtractQuality } from './extractQuality'
 import { extractFieldLabel } from './extractFieldMeta'
 import { useBusinessPolling } from '@/composables/useBusinessPolling'
+// 第 102 轮：二合一「重新提取」需要读实时 parse_status 判断解析是否完成。
+// 复用共享上传快照（与状态条/历史卡同源），不另开轮询。
+import { getUploadHistoryFiles, refreshUploadHistory } from '@/composables/useUploadHistoryFiles'
+import * as XLSX from 'xlsx'
 import { isExtractInProgress } from '@/composables/extractConflict'
 // 表头右侧滚动条轨道遮罩（实测，四模块 + 能耗统一）
 const { headerFixStyle, measureTableHeaderFix } = useTableHeaderFix()
@@ -724,17 +731,24 @@ const overviewCards = computed(() => {
   const extractFailedFiles = Number(st.extract_failed_files || 0)
   const parseFailed = Number(st.parse_failed || 0)
   const failed = extractFailedFiles + parseFailed
+  // 第 102 轮：没有异常时**不再显示「无异常文件」**。
+  // 卡片底部的副文案只有两种状态：有异常写数量，无异常留空 ——
+  // 「无异常文件」是一句没有信息量的自我确认，还占掉了卡片最后一行。
+  //
+  // 有异常时也不再依赖副文案提示：改由卡片整体语义变色（浅橙描边 + 柔和底色 +
+  // 图标与数字变色）。纯文字提示需要用户读完才知道「这跟我有关系」，
+  // 整体变色在第一眼就能把注意力引过去。
   const historySub = extractFailedFiles > 0
     ? `${extractFailedFiles} 份提取失败`
     : parseFailed > 0
       ? `${parseFailed} 份解析失败`
-      : '无异常文件'
+      : ''
   return invoiceCards.value.map((c) => {
     if (c.system) {
       // 历史记录卡：计数是已上传文件数（含解析失败），点击切到页面内文件台账
       return {
         key: c.key, label: c.label, icon: c.icon, value: `${fileCount}`, unit: '份',
-        sub: historySub, cls: failed > 0 ? 'is-warn' : '', action: 'type', typeValue: c.key,
+        sub: historySub, cls: failed > 0 ? 'is-warn-surface' : '', action: 'type', typeValue: c.key,
         builtin: true,
       }
     }
@@ -748,8 +762,9 @@ const overviewCards = computed(() => {
       cls: 'is-type',
       action: 'type',
       typeValue: c.key,
-      // 第 99 轮：内置卡不渲染悬浮改名/删除（由卡片角标插槽读取）
-      builtin: c.builtin,
+      // 第 102 轮：悬浮改名/删除对**所有业务卡**开放（含能耗/通行费/其它票据），
+      // 唯一锁定的是历史记录（system）。这里恒为 false，让插槽按 system 判定。
+      builtin: false,
     }
   })
 })
@@ -782,15 +797,18 @@ const onOverviewCardClick = (card: any) => {
 // 第 99 轮：动态卡片交互（常驻新增槽 / 悬浮改名删除 / 长按兼容）
 // ---------------------------------------------------------------------------
 /**
- * 第 101 轮：新增卡「默认隐藏 + 悬停任意卡片满 3s 渐进浮现」。
+ * 第 102 轮：添加卡片 = 历史记录右侧的窄触发条（36×96），轻移/点击原地展开为 220×96。
  *
- * 为什么用计时而不是 CSS :hover：需求是「悬停某张卡满 3 秒」才出现，
- * CSS hover 只能表达「立刻」，且悬停移动到添加卡上时会丢失 :hover 导致闪没。
- * 这里用 mouseover 事件委托（卡片由中台组件渲染）+ 3000ms 定时器，
- * 并用鼠标是否仍在卡片栏内（mouseleave）作为收起义判据。
+ * 为什么保留 200ms 延时而不是即时展开：
+ *   鼠标从左侧卡片划到别处时必定经过这条触发条，即时展开会让整排卡片
+ *   每次划过都闪一下宽度变化。200ms 是「停留意图」的下限，短于它按路过处理。
+ *
+ * 为什么用 width 过渡（unslop 通常不建议动 width）：
+ *   需求明确要求「原地平滑展开」，且这里是**单个固定高度**的小元素，
+ *   展开不引起兄弟节点重排（它在最后一位，历史记录在它左侧），实测无抖动。
  */
-const ADD_CARD_HOVER_MS = 3000
-const addCardVisible = ref(false)
+const ADD_CARD_EXPAND_MS = 200
+const addCardExpanded = ref(false)
 let addCardTimer: ReturnType<typeof setTimeout> | null = null
 
 function clearAddCardTimer() {
@@ -800,28 +818,29 @@ function clearAddCardTimer() {
   }
 }
 
-/** 悬停到任意现有 KPI 卡片上：满 3s 后显示添加卡；已在输入态则不再计时。 */
-function onKpiHoverStart(e: MouseEvent) {
-  if (addCardVisible.value || addCardEditing.value) return
-  const target = e.target as HTMLElement | null
-  if (!target?.closest('.dash-kpi-card')) return
-  if (addCardTimer) return
+/** 鼠标移入触发条：停留满 200ms 后展开。 */
+function onAddCardEnter() {
+  if (addCardExpanded.value || addCardEditing.value) return
+  clearAddCardTimer()
   addCardTimer = setTimeout(() => {
     addCardTimer = null
-    addCardVisible.value = true
-  }, ADD_CARD_HOVER_MS)
+    addCardExpanded.value = true
+  }, ADD_CARD_EXPAND_MS)
 }
 
-/** 鼠标移出整个卡片栏：收起添加卡（输入态时保留，避免打断用户输入）。 */
-function onKpiHoverEnd() {
+/** 鼠标离开：收起（输入态保留，避免打断用户输入）。 */
+function onAddCardLeave() {
   clearAddCardTimer()
   if (addCardEditing.value) return
-  addCardVisible.value = false
+  addCardExpanded.value = false
 }
 
-/** 鼠标移入添加卡本身：保持显示，并取消即将发生的收起。 */
-function keepAddCardVisible() {
+/** 点击：立即展开并进入输入态。 */
+function onAddCardClick() {
+  if (addCardEditing.value) return
   clearAddCardTimer()
+  addCardExpanded.value = true
+  startAddCard()
 }
 
 const addCardEditing = ref(false)
@@ -836,10 +855,11 @@ function startAddCard() {
   addCardName.value = ''
 }
 
-/** Esc 取消新增（不落库、不残留空卡）。 */
+/** Esc 取消新增（不落库、不残留空卡），并收回触发条。 */
 function cancelAddCard() {
   addCardEditing.value = false
   addCardName.value = ''
+  addCardExpanded.value = false
 }
 
 /** 失焦/回车保存新卡片；后端同事务创建 1 个同名初始分组（字段为空）。 */
@@ -851,6 +871,7 @@ async function commitAddCard() {
     return
   }
   addCardEditing.value = false
+  addCardExpanded.value = false
   try {
     const res: any = await createInvoiceCard({ name })
     const rows = Array.isArray(res?.data) ? res.data : []
@@ -866,18 +887,19 @@ async function commitAddCard() {
   }
 }
 
-/** 悬浮「改名」入口：直接进入行内编辑（与长按同一编辑态）。 */
+/** 悬浮「改名」入口：直接进入行内编辑（与长按同一编辑态）。
+ *  第 102 轮：内置业务卡（能耗/通行费/其它票据）也允许改名，仅历史记录锁定。 */
 function startRenameCard(card: any) {
   const target = cardOfCards(invoiceCards.value, String(card?.key || ''))
-  if (!target || target.builtin) return
+  if (!target || target.system) return
   editingCardKey.value = target.key
   editingCardName.value = target.label
 }
 
-/** 长按 3 秒进入编辑态（兼容入口；内置卡与系统卡不响应）。 */
+/** 长按 3 秒进入编辑态（兼容入口；仅系统卡不响应）。 */
 function onCardLongPress(card: any) {
   const target = cardOfCards(invoiceCards.value, String(card?.typeValue || card?.key || ''))
-  if (!target || target.builtin) return
+  if (!target || target.system) return
   editingCardKey.value = target.key
   editingCardName.value = target.label
 }
@@ -910,8 +932,8 @@ async function commitCardRename() {
 function askDeleteCard(card: any) {
   const target = cardOfCards(invoiceCards.value, String(card?.key || ''))
   if (!target) return
-  if (target.builtin) {
-    MessagePlugin.warning('内置卡片不可删除')
+  if (target.system) {
+    MessagePlugin.warning('历史记录卡片不可删除')
     return
   }
   deleteCardTarget.value = target
@@ -2318,60 +2340,54 @@ const selectedSingle = computed(() => {
   return rows.length === 1 ? rows[0] : null
 })
 
-// 批量确认文案：单选显示文件名，多选显示文件数（selectedIds 已按 knowledgeId 去重）
-// 注意：多选 N 条记录若同属一个文件，selectedIds.length 为 1，此时取任一选中记录的文件名展示
-const reparseConfirmText = computed(() => {
-  const ids = selectedIds.value
-  if (ids.length === 1) {
-    const name = selectedRows.value[0]?.fileName || selectedSingle.value?.fileName || '该文件'
-    return `确定重新解析「${name}」的物理文件并重新拆页吗？将覆盖已有解析结果。`
-  }
-  return `确定重新解析选中的 ${ids.length} 个文件并重新拆页吗？将覆盖已有解析结果。`
-})
+// 批量确认文案：单选显示文件名，多选显示文件数（selectedIds 已按 knowledgeId 去重）。
+// 第 102 轮：只剩一个「重新提取」按钮，文案要把「先解析、再提取」的串联流程说全，
+// 否则用户会以为只是重跑一次模型。
 const extractConfirmText = computed(() => {
   const ids = selectedIds.value
   if (ids.length === 1) {
     const name = selectedRows.value[0]?.fileName || selectedSingle.value?.fileName || '该文件'
-    return `确定按最新提取规则重新提取「${name}」的所有发票字段吗？将覆盖已有提取结果。`
+    return `确定对「${name}」重新提取吗？将先重新解析源文件，再按最新规则提取全部字段，已有结果会被覆盖。`
   }
-  return `确定按最新提取规则重新提取选中的 ${ids.length} 个文件的所有发票字段吗？将覆盖已有提取结果。`
+  return `确定对选中的 ${ids.length} 个文件重新提取吗？将先重新解析源文件，再按最新规则提取全部字段，已有结果会被覆盖。`
 })
 
-// 重新解析：物理文件重新拆页/解析（支持多文件批量，二次确认）
-const reparseBusy = ref(false)
-const handleReparse = async () => {
-  const ids = selectedIds.value
-  if (!ids.length) { MessagePlugin.info('请先选中要重新解析的发票'); return }
-  reparseBusy.value = true
-  // 过程态交给上方状态条实时展示（正在解析「文件名」进度 N%），
-  // 这里清空上传弹窗残留进度，确保 displayProgress 走轮询派生的 liveProgress
-  uploadProgress.value = []
-  let ok = 0
-  let fail = 0
-  try {
-    // selectedIds 已按 knowledgeId 去重：多选 N 条记录若同属一个文件，只对该文件重新解析一次
-    const results = await settleInBatches(ids, BATCH_CONCURRENCY, kid => reparseKnowledge(kid))
-    results.forEach(r => r.status === 'fulfilled' ? ok++ : fail++)
-    if (fail === 0) {
-      MessagePlugin.success(`已提交 ${ok} 个文件重新解析`)
-    } else {
-      MessagePlugin.warning(`${ok} 个文件重新解析已提交，${fail} 个提交失败`)
-    }
-    // 提交后立即扫描一次：重解走异步队列，parse_status 很快进入 pending，
-    // 主动 scanOnce 缩短状态条出现的等待窗口（不必等下一轮 3s 轮询）
-    scanOnce()
-    loadFiles(true)
-    loadInvoiceOverview()
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || '重新解析失败')
-  } finally {
-    reparseBusy.value = false
-  }
+/**
+ * 第 102 轮：`handleReExtract` = 重新解析 → 等解析完成 → 自动提取（二合一串联）。
+ *
+ * 为什么必须串联而不是并列两个按钮：提取读的是**已解析**的 chunk 文本，
+ * 源文件内容变了但没重解析时，提取出来的还是旧结果。真机上大量
+ * 「点了重新提取、字段没变」都是这个原因（用户以为提取没生效）。
+ *
+ * 与「历史记录」页的串联口径完全一致（同一套阶段语义），
+ * 差别只在批量并发：这里按 BATCH_CONCURRENCY 分批解析，再统一等完成。
+ */
+const REEXTRACT_POLL_MS = 2500
+/** 单文件等待解析完成的上限（真机大 PDF 约 40~90s，留足余量）。 */
+const REEXTRACT_TIMEOUT_MS = 240000
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** 读共享上传快照里的实时 parse_status。 */
+function liveParseStatusOf(kid: string): string {
+  const hit = getUploadHistoryFiles('invoice').find((r: any) => String(r.id) === kid)
+  return String((hit as any)?.parse_status || '')
 }
 
-// 重新提取：大模型/OCR 按最新提取规则重新提取选中文件全部发票字段（支持多文件批量，二次确认）
+/** 等某个文件解析完成；failed / 超时返回 false。 */
+async function waitParseSettled(kid: string): Promise<boolean> {
+  const deadline = Date.now() + REEXTRACT_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    await sleep(REEXTRACT_POLL_MS)
+    await refreshUploadHistory('invoice')
+    const st = liveParseStatusOf(kid)
+    if (st === 'completed' || st === 'success') return true
+    if (st === 'failed') return false
+  }
+  return false
+}
+
 const extractBusy = ref(false)
-const handleFileExtract = async () => {
+const handleReExtract = async () => {
   const all = selectedIds.value
   if (!all.length) { MessagePlugin.info('请先选中要重新提取的发票'); return }
   // 跳过已在提取中的文件（轮询自动提取或前一次手动提交仍在途）：
@@ -2382,64 +2398,57 @@ const handleFileExtract = async () => {
     MessagePlugin.info('所选文件均正在提取中，请稍候')
     return
   }
-  ids.forEach(kid => { extractInFlight.value.add(kid); extractFailed.value.delete(kid) })
   extractBusy.value = true
-  // 过程态交给上方状态条实时展示（正在提取「文件名」进度 N%）：
-  // 后端提取请求在途时已写 extract_status=processing，轮询即可捕获；
-  // 清空上传弹窗残留进度，确保 displayProgress 走轮询派生的 liveProgress
   uploadProgress.value = []
-  let results: PromiseSettledResult<unknown>[] = []
+  let ok = 0
+  let conflict = 0
+  let parseFail = 0
   try {
-    // 携带当前细分分类（用户正在该分类视图下操作），锚定同文件多页发票的类型，
-    // 避免历史文件缺 fleet_cert_type 打标时被错误降级为「其它票据」。
-    // selectedIds 已按 knowledgeId 去重：多选 N 条记录若同属一个文件，只对该文件重新提取一次。
-    results = await settleInBatches(
-      ids,
-      BATCH_CONCURRENCY,
-      kid => extractBusinessDocument(kbId.value, kid, 'invoice', filterInvoiceType.value || undefined),
-    )
-    let ok = 0
-    let conflict = 0
-    results.forEach((r, i) => {
-      if (r.status === 'fulfilled') { ok++; return }
-      // 409 冲突：后端 extractMu 判定该文件正被提取（另一标签/请求在途），
-      // 属重复提交而非提取失败——不写入 extractFailed，避免状态列误报「提取失败」。
-      // request.ts 非 2xx JSON 响应统一带 $httpStatus（非枚举属性）。
-      if (isExtractInProgress(r.reason)) { conflict++; return }
-      extractFailed.value.set(ids[i], Date.now())
-    })
-    const fail = results.length - ok - conflict
-    if (fail === 0 && conflict === 0) {
-      MessagePlugin.success(`已提交 ${ok} 个文件重新提取`)
+    // ① 批量重新解析（物理文件重新拆页）
+    const parseResults = await settleInBatches(ids, BATCH_CONCURRENCY, kid => reparseKnowledge(kid))
+    scanOnce()
+    // ② 逐个等解析完成 → 自动衔接提取
+    for (let i = 0; i < ids.length; i++) {
+      const kid = ids[i]
+      if (parseResults[i].status !== 'fulfilled') { parseFail++; continue }
+      const parsed = await waitParseSettled(kid)
+      if (!parsed) { parseFail++; continue }
+      extractInFlight.value.add(kid)
+      extractFailed.value.delete(kid)
+      try {
+        // 携带当前细分分类：锚定同文件多页发票的类型，避免缺 fleet_cert_type
+        // 的历史文件被降级成「其它票据」
+        await extractBusinessDocument(kbId.value, kid, 'invoice', filterInvoiceType.value || undefined)
+        ok++
+      } catch (e: unknown) {
+        // 409 = 后端 extractMu 判定该文件正被提取（另一标签/请求在途），
+        // 属重复提交而非失败 —— 不写 extractFailed，避免状态列误报「提取失败」。
+        if (isExtractInProgress(e)) { conflict++; continue }
+        extractFailed.value.set(kid, Date.now())
+      }
+    }
+    const fail = ids.length - ok - conflict - parseFail
+    if (parseFail === 0 && fail === 0 && conflict === 0 && skipped === 0) {
+      MessagePlugin.success(`已重新提取 ${ok} 个文件`)
     } else {
       const parts: string[] = []
       if (ok) parts.push(`${ok} 个已提交`)
       if (conflict) parts.push(`${conflict} 个正在提取中`)
+      if (parseFail) parts.push(`${parseFail} 个解析失败或超时`)
       if (fail) parts.push(`${fail} 个提交失败`)
       if (skipped) parts.push(`${skipped} 个已在提取中，未重复提交`)
       MessagePlugin.warning(parts.join('，'))
     }
-    // 提交后立即扫描一次：提取在途文件 extract_status=processing 已被后端写入，
-    // 主动 scanOnce 让状态条立即显示「正在提取」，不必等下一轮 3s 轮询
     scanOnce()
     loadFiles(true)
     loadInvoiceOverview()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '重新提取失败')
   } finally {
-    // asynq 化后 POST 200 仅代表入队成功，不代表提取完成：
-    // 成功提交/409 的文件保留 in-flight，由 useBusinessPolling 轮询在 es 到
-    // 终态（success/failed）时统一回收——若此处提前删除，下一轮 3s 轮询
-    // 看到 es=processing 且不在 in-flight 会重复提交 → 后端 extractMu 409。
-    // 仅真实失败（非 409）删除 in-flight，避免文件因 in-flight 残留永久卡死。
-    results.forEach((r, i) => {
-      if (r.status === 'rejected' && !isExtractInProgress(r.reason)) {
-        extractInFlight.value.delete(ids[i])
-      }
-    })
     extractBusy.value = false
   }
 }
+
 
 // 打印：把所有选中发票的页面合并为一个 PDF，单 iframe 预览打印
 // （跨文件、同文件任意组合均支持；图片发票自动转 PDF 页；无页码记录回退整文件页）
@@ -2583,7 +2592,12 @@ const handleBatchCatalog = async () => {
     const cols: CatalogColumn[] = [
       ...visibleColDefs.value.map((c: any) => ({ key: c.key, label: c.label, value: (r: any) => catalogValueOf(r, c.key) })),
     ]
-    const bytes = await generateCatalogPdf({ title: '发票目录', columns: cols, rows })
+    // 第 102 轮：标题必须准确反映「这份清单是哪一屏导出的」——
+    // 旧实现恒为「发票目录」，用户在同一天导出多张卡片的清单后无法区分文件。
+    const cardLabel = cardOfCards(invoiceCards.value, activeCard.value)?.label || '发票'
+    const subLabel = subTabOptions.value.length ? activeSubTab.value : ''
+    const title = subLabel ? `发票 - ${cardLabel} · ${subLabel}` : `发票 - ${cardLabel}`
+    const bytes = await generateCatalogPdf({ title, columns: cols, rows })
     printMode.value = 'catalog'
     printCount.value = rows.length
     revokePrintUrl()
@@ -2601,6 +2615,43 @@ const downloadCatalogPdf = () => {
   a.href = printUrl.value
   a.download = `发票目录-${Date.now()}.pdf`
   a.click()
+}
+
+/**
+ * 第 102 轮：导出 Excel（当前勾选行 + 当前可见列）。
+ *
+ * 与「打印列表」同源：列取 `visibleColDefs`、值取 `catalogValueOf`，
+ * 保证「屏幕上看到的列」= 「PDF 里的列」= 「Excel 里的列」。
+ * 没有勾选时导出当前筛选后的全部行（与打印一致）。
+ */
+const excelBusy = ref(false)
+const handleBatchExportExcel = async () => {
+  const targets = selectedRows.value.length ? selectedRows.value : filteredRows.value
+  if (!targets.length) { MessagePlugin.warning('当前无可导出的记录'); return }
+  excelBusy.value = true
+  try {
+    const cols = visibleColDefs.value as any[]
+    const header = cols.map((c: any) => String(c.label || c.key))
+    // 全部按字符串写入：金额/税率已被列表格式化（9%、123.45），
+    // 再按数字写入会被 Excel 重新格式化，与屏幕显示不一致。
+    const body = targets.map((r: any) => cols.map((c: any) => String(catalogValueOf(r, c.key) ?? '')))
+    const sheet = XLSX.utils.aoa_to_sheet([header, ...body])
+    // 列宽按表头长度给一个可用下限，避免打开就是「##」一片
+    sheet['!cols'] = header.map((h: string, i: number) => ({
+      wch: Math.min(60, Math.max(10, h.length * 2, ...body.slice(0, 200).map((row: string[]) => String(row[i] || '').length + 2))),
+    }))
+    const book = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book, sheet, '发票')
+    const cardLabel = cardOfCards(invoiceCards.value, activeCard.value)?.label || '发票'
+    const subLabel = subTabOptions.value.length ? activeSubTab.value : ''
+    const name = [cardLabel, subLabel, new Date().toISOString().slice(0, 10)].filter(Boolean).join('-')
+    XLSX.writeFile(book, `${name}.xlsx`)
+    MessagePlugin.success(`已导出 ${targets.length} 条记录`)
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '导出失败')
+  } finally {
+    excelBusy.value = false
+  }
 }
 
 // 删除记录：有页码的行按页删除该发票（同文件其它发票保留）；无页码（历史数据）删整份文件
@@ -2763,59 +2814,78 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 .overview-group {
   margin-bottom: var(--td-comp-margin-m);
 }
-/* 历史记录卡恒为最后一张：给 order 2，让新增卡（order 1）落在它之前。
-   probe 用 data-kpi-key（DashboardKpiGroup 已渲染该属性）。 */
-.overview-group :deep(.dash-kpi-card[data-kpi-key="history"]) {
-  order: 2;
-}
-
-/* ---- 第 101 轮：新增卡（默认隐藏 / 悬停 3s 渐显 / 排在历史记录之前） ---- */
-/* 用 flex order 排序，不改卡片数组：业务卡 order 0、新增卡 order 1、
-   历史记录 order 2 —— 历史记录仍是最后一张，新增卡落在它之前，
-   与第 98/99 轮「历史记录置末」的既有铁律一致。 */
+/* ---- 第 102 轮：添加卡片（历史记录右侧 36px 触发条，轻移/点击原地展开 220×96） ---- */
+/* 折叠态 36×96：宽度只够一个 +，因此不放 40px 图标框（会溢出被裁）。
+   展开态与 .dash-kpi-card 完全同构：220×96 / padding 18px 20px / 图标框 40px(radius 10)
+   / 标题 14px·500 —— 视觉上就是「同一排里的另一张卡」。 */
 .card-add-slot {
-  flex-shrink: 0;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 132px;
+  gap: 14px;
+  width: 36px;
+  min-width: 36px;
   height: 96px;
-  min-width: 132px;
   box-sizing: border-box;
-  order: 1;
+  padding: 0;
+  overflow: hidden;
   border: 1px dashed var(--td-component-border);
   border-radius: var(--td-radius-large);
   background: transparent;
-  transition: border-color 0.18s ease, background 0.18s ease;
-  /* 渐进淡入：只用 opacity，不动布局属性，避免卡片栏抖动 */
-  animation: card-add-fade-in 0.28s ease-out both;
-}
-@keyframes card-add-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .card-add-slot { animation: none; }
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  /* 只过渡尺寸与配色：不碰 transform / box-shadow，避免与相邻卡片的 hover 上浮打架 */
+  transition: width 0.18s ease, min-width 0.18s ease, padding 0.18s ease,
+    border-color 0.18s ease, background-color 0.18s ease;
 }
 .card-add-slot:hover {
   border-color: var(--td-brand-color);
-  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
 }
-.card-add-btn {
-  display: flex;
-  flex-direction: column;
+.card-add-slot.is-expanded {
+  width: 220px;
+  min-width: 220px;
+  padding: 18px 20px;
+  justify-content: flex-start;
+  border-style: solid;
+  border-color: var(--td-component-stroke);
+  background: var(--wk-kpi-bg);
+  color: var(--td-text-color-primary);
+}
+.card-add-slot.is-expanded:hover {
+  border-color: var(--td-brand-color);
+  background: var(--wk-kpi-hover-bg);
+}
+/* 展开态的 + 图标底座：与业务卡 __icon 同尺寸同圆角同底色 */
+.card-add-icon {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  width: 100%;
-  height: 100%;
-  border: none;
-  background: transparent;
-  color: var(--td-text-color-secondary);
-  font-size: 12px;
-  cursor: pointer;
+  justify-content: center;
+  background: var(--wk-kpi-icon-bg);
+  color: var(--td-brand-color);
 }
-.card-add-slot:hover .card-add-btn { color: var(--td-brand-color); }
-.card-add-input { width: 112px; }
+.card-add-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-add-plus { color: var(--td-text-color-secondary); }
+.card-add-slot.is-expanded .card-add-plus { color: var(--td-brand-color); }
+.card-add-input { width: 100%; }
+/* 尊重系统的减少动效偏好：尺寸过渡是纯视觉反馈，可安全关闭 */
+@media (prefers-reduced-motion: reduce) {
+  .card-add-slot { transition: none; }
+}
 
 /* 悬浮操作组：右上角两个小图标，默认透明，hover 卡片才浮现 */
 .card-hover-ops {

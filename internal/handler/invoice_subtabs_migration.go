@@ -414,20 +414,122 @@ func invoiceStandardSubs(itemsDefault bool) []types.FleetCategorySub {
 
 // invoiceHistorySubs 是「历史记录」列表的字段配置（scope=invoice-history）。
 //
-// 历史记录不是发票分类，而是已上传文件台账：它的列必须覆盖
-// 文件 / 归属分类 / 解析状态 / 提取状态 / 上传时间 五列。
+// 历史记录不是发票分类，而是已上传文件台账。第 102 轮把「文件」一列拆开补齐为
+// 完整的文件管理字段体系：文件名只放名字（配类型图标），格式/大小独立成列，
+// 再补「关联记录 / 异常说明」两个运维必需维度。
+//
 // 放进分类体系后，字段配置抽屉（StandardSettingDrawer）与实时列宽预览
 // 可以直接复用，无需为历史记录单写一套设置面板。
 func invoiceHistorySubs() []types.FleetCategorySub {
 	// Label 必须显式给中文：字段配置抽屉、列表表头、导出/打印表头全部读 Label，
 	// 留空会回落到 Name（英文键），表头直接显示 fileName / parseStatus。
+	//
+	// 顺序即默认列序（文件名 → 格式 → 大小 → 归属 → 关联 → 两态 → 时间 → 异常）。
+	// 「异常说明」默认隐藏：它是排障信息，常驻列表只会挤占宽度，
+	// 失败时由详情抽屉展示。
 	return []types.FleetCategorySub{
-		{Name: "fileName", Label: "文件", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "fileName", Label: "文件名", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "fileFormat", Label: "文件格式", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "fileSize", Label: "文件大小", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "docType", Label: "归属分类", Enabled: true, IsDefault: true, DataType: "text"},
+		{Name: "linkedCount", Label: "关联记录", Enabled: true, IsDefault: true, DataType: "number"},
 		{Name: "parseStatus", Label: "解析状态", Enabled: true, IsDefault: true, DataType: "status"},
 		{Name: "extractStatus", Label: "提取状态", Enabled: true, IsDefault: true, DataType: "status"},
 		{Name: "createdAt", Label: "上传时间", Enabled: true, IsDefault: true, DataType: "datetime"},
+		{Name: "errorNote", Label: "异常说明", Enabled: true, IsDefault: false, DataType: "text"},
 	}
+}
+
+// InvoiceHistoryFieldsMigrationStats 记录历史记录字段迁移的实际变更量。
+type InvoiceHistoryFieldsMigrationStats struct {
+	// Added 本次新增的字段数
+	Added int
+	// Relabeled 本次纠正 label 的字段数
+	Relabeled int
+}
+
+// DaMigrateInvoiceHistoryFields102 幂等补齐「历史记录」的字段体系（5 列 → 9 列）。
+//
+// 为什么必须单独迁移：`seedBusinessCategories` 只在分类不存在时创建，
+// 老库早已有该分类，新增字段不会自动落库 —— 用户打开「历史记录设置」看不到
+// 文件格式 / 文件大小 / 关联记录 / 异常说明四列，列表也没有载体。
+//
+// 三条不覆盖原则：
+//   - 用户的 label（非空且不等于内置旧值）不覆盖；
+//   - 用户的列宽（Width）、启用态、默认勾选一律保留；
+//   - 用户在设置里自建的字段原样保留，追加在末尾，绝不丢弃。
+func (h *FleetHandler) DaMigrateInvoiceHistoryFields102(
+	ctx context.Context,
+) (InvoiceHistoryFieldsMigrationStats, error) {
+	var st InvoiceHistoryFieldsMigrationStats
+	var cat types.FleetCategory
+	err := h.db.WithContext(ctx).
+		Where("tenant_id = 0 AND scope = ? AND deleted_at IS NULL", "invoice-history").
+		First(&cat).Error
+	if err != nil {
+		// 分类不存在：seed 会用 invoiceHistorySubs() 建全量 9 列，这里无事可做。
+		return st, nil
+	}
+
+	seed := invoiceHistorySubs()
+	byName := make(map[string]types.FleetCategorySub, len(cat.Subs))
+	for _, s := range cat.Subs {
+		byName[s.Name] = s
+	}
+
+	out := make([]types.FleetCategorySub, 0, len(seed)+len(cat.Subs))
+	consumed := make(map[string]bool, len(cat.Subs))
+	for _, want := range seed {
+		cur, ok := byName[want.Name]
+		if !ok {
+			out = append(out, want)
+			st.Added++
+			continue
+		}
+		consumed[want.Name] = true
+		if strings.TrimSpace(cur.Label) == "" {
+			cur.Label = want.Label
+		}
+		// 「文件」是第 97–101 轮的内置旧文案。需求明确要求该列只放文件名，
+		// 因此这条旧值必须纠正；用户自定义过的其它文案不动。
+		if cur.Name == "fileName" && strings.TrimSpace(cur.Label) == "文件" {
+			cur.Label = want.Label
+			st.Relabeled++
+		}
+		if strings.TrimSpace(cur.DataType) == "" {
+			cur.DataType = want.DataType
+		}
+		out = append(out, cur)
+	}
+	// 用户自建字段（不在内置集合里）保留在末尾，绝不因迁移被删除。
+	for _, s := range cat.Subs {
+		if !consumed[s.Name] {
+			out = append(out, s)
+		}
+	}
+
+	if st.Added == 0 && st.Relabeled == 0 && len(out) == len(cat.Subs) {
+		// 字段集合与顺序都已是权威形态：不写库，避免每次启动都产生一次无用 UPDATE。
+		sameOrder := true
+		for i := range out {
+			if i >= len(cat.Subs) || out[i].Name != cat.Subs[i].Name {
+				sameOrder = false
+				break
+			}
+		}
+		if sameOrder {
+			return st, nil
+		}
+	}
+
+	cat.Subs = out
+	// 只能整体 Save：Update("subs", slice) 在 PG 上会被静默忽略（历史踩坑）。
+	if err := h.db.WithContext(ctx).Save(&cat).Error; err != nil {
+		return st, err
+	}
+	logger.Infof(ctx, "invoice history fields migrate102: added=%d relabeled=%d total=%d",
+		st.Added, st.Relabeled, len(out))
+	return st, nil
 }
 
 // backfillInvoiceHistoryLabels 幂等回填「历史记录」字段配置的中文标签。

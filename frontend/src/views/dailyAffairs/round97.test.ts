@@ -198,16 +198,22 @@ test('R97-13 旧分类退役：seed 不再创建普通/专用/其它票据', () 
   assert.match(seedBlock, /\{"invoice-history", "历史记录", "invoice-history-fields", 1/)
 })
 
-test('R97-14 历史表头不依赖 sticky-header（短容器下 TDesign 会丢 thead）', () => {
-  // 断言必须剥离注释：文件顶部与模板里都用注释解释了「为什么不能用 sticky-header」
-  const histCode = HIST.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
-  assert.doesNotMatch(histCode, /sticky-header/, '不得使用 sticky-header：面板高度受限时 thead 会被整个丢弃')
-  assert.doesNotMatch(histCode, /:max-height="\d+"/, '不得给 t-table 设 max-height（同上）')
+test('R97-14 历史表头形态：第 102 轮改为内部滚动 + sticky-header（与业务列表同口径）', () => {
+  // 第 97 轮禁用 sticky-header 的真实原因是「面板高度受限」——当时 .hist-list-scroll
+  // 用 min-height:320px 撑高，父级没有确定高度，TDesign 走 affixed-header 分支把 thead 丢了。
+  //
+  // 第 102 轮取消 20 条截断后 266 行必须能滚到底，只能回到「容器不滚 + content 内部滚」，
+  // 前提是补上完整 flex 链（.hist-list-scroll 改 min-height:0）。E2E Z1-3 会实测
+  // 8 个表头全部存在，若 thead 再次被丢弃该断言立刻失败。
+  assert.match(HIST, /:max-height="'100%'" sticky-header/, '必须内部滚动 + sticky-header')
+  assert.match(HIST, /\.hist-list-scroll \{ min-height: 0; \}/, '必须补上 min-height:0 的 flex 链')
+  assert.doesNotMatch(HIST, /min-height: 320px/, '不得再用固定 min-height 撑破页面')
   // 中文标签兜底：label 为空时必须回落内置字典，不能露出英文键
   assert.match(HIST, /const HIST_LABELS: Record<string, string> = \{/)
   assert.match(HIST, /labelOf/)
   const GO_MIG2 = read('../../../../internal/handler/invoice_subtabs_migration.go')
-  assert.match(GO_MIG2, /\{Name: "fileName", Label: "文件"/, '后端 seed 必须带中文 Label')
+  // 第 102 轮：该列只放文件名（格式/大小拆成独立列），文案随之改为「文件名」
+  assert.match(GO_MIG2, /\{Name: "fileName", Label: "文件名"/, '后端 seed 必须带中文 Label')
   assert.match(GO_MIG2, /backfillInvoiceHistoryLabels/, '老库需要幂等回填中文标签')
 })
 

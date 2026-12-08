@@ -159,6 +159,9 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 			business.MigrateLongTextFieldsToTextarea(context.Background())
 			kb.POST("/:knowledgeId/extract-business", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.ExtractBusinessDocument)
 			kb.PUT("/:knowledgeId/invoice-metadata", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.UpdateInvoiceMetadata)
+			// 第 102 轮：历史记录抽屉的「文件名」编辑。只写 title（展示名），
+			// 从接口层面保证不碰 file_name / 解析产物 / 提取关联。
+			kb.PUT("/:knowledgeId/display-title", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.RenameKnowledgeDisplayTitle)
 			kb.POST("/:knowledgeId/extract-invoice", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), func(c *gin.Context) { business.ExtractInvoice(c, "") })
 			kb.POST("/:knowledgeId/extract-invoice-page", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.ExtractInvoicePage)
 			kb.POST("/:knowledgeId/delete-invoice-page", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.DeleteInvoicePage)

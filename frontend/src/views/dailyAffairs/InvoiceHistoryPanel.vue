@@ -1,19 +1,25 @@
 <!--
-  InvoiceHistoryPanel —— 发票管理的「历史记录」页面内标准列表（第 97 轮）。
+  InvoiceHistoryPanel —— 发票管理的「历史记录」页面内标准列表（第 97 轮，第 102 轮重构）。
 
-  为什么从抽屉改成页面内列表：
-    · 抽屉只有 860px，装不下「文件 / 归属分类 / 解析状态 / 提取状态 / 上传时间」五列；
-    · 历史记录的职责是批量运维（重新解析、重新提取、导出、删除），
-      这些动作需要多选 + 浮动栏，抽屉里做不了；
-    · Demo 第 95/96 轮已经验证过「卡片 + 页面内列表」的形态。
+  为什么是页面内列表而不是抽屉：
+    · 抽屉只有 860px，装不下完整的文件管理列；
+    · 历史记录的职责是批量运维（重新提取、打印、导出、删除），
+      这些动作需要多选 + 浮动栏，抽屉里做不了。
+
+  第 102 轮四项升级：
+    ① 字段体系由 5 列扩为 9 列（文件名拆出格式/大小，新增关联记录与异常说明），
+       全部走 scope=invoice-history 的字段配置，与其它卡片同一套六同步；
+    ② 默认筛选改「滚动最近一个月」，与发票业务页一致；
+    ③ 取消 20 条硬截断（旧实现 slice(0, PAGE_SIZE) 且没有「加载更多」入口，
+       266 份文件只能看到前 20 份），改为渲染全部匹配行 + 表尾 `合计（共 N 条）`；
+    ④ 编辑抽屉换用 BusinessSplitDetailDrawer，与发票详情抽屉 1:1 ——
+       同一表单分区、同一底部可折叠源文件预览（DocumentPreview）、同一 取消/保存 操作栏。
 
   逻辑不重写：解析/提取状态判定、重试、删除、共享轮询全部沿用
-  `useUploadHistoryFiles`（原 FleetUploadHistoryDrawer 的数据源与状态口径）。
+  `useUploadHistoryScope`（原 FleetUploadHistoryDrawer 的数据源与状态口径）。
 -->
 <template>
   <div class="invoice-history-panel" data-invoice-history-panel>
-    <!-- 第 99 轮：删除搜索框（历史记录只有几十份文件，搜索价值低于占位成本），
-         并把日期 / 归属分类 / 状态三个控件全部加宽，确保文案 100% 完整显示。 -->
     <BusinessFilterBar v-model="filterState" :fields="filterFields" :hide-search="true"
       :columns="columnDefs" :visible-keys="visibleKeys" :selected-count="selectedKeys.length"
       :show-refresh="false" settings-text="设置" class="hist-filter-bar"
@@ -21,9 +27,7 @@
       @select-all-columns="selectAllColumns" @filter-change="applyFilter"
       @settings="settingsVisible = true" @clear-selection="clearSelection">
       <template #batch-actions>
-        <!-- 第 99 轮：合并「重新解析 + 重新提取」为单一「重新提取」。
-             用户视角只有一个动作（让这份文件重新出结果），内部分两段：
-             解析 → 等解析完成 → 自动提取业务字段。 -->
+        <!-- 单一「重新提取」= 先重新解析源文件，完成后再提取业务字段 -->
         <CompactConfirm content="确定对所选记录重新提取？将先重新解析源文件，再提取业务字段，已有结果会被覆盖"
           @confirm="retryReparseThenExtract">
           <t-button theme="default" variant="outline" size="small" :loading="extractBusy"
@@ -45,20 +49,31 @@
         <!-- 不用 sticky-header / max-height：面板高度受限时 TDesign 会走 affixed-header
              分支并在宽度未测得前把 thead 整个丢弃（真机：表头消失、只剩数据行）。
              滚动交给外层 .doc-list-scroll（与其它列表同一口径）。 -->
-        <t-table :data="pagedRows" :columns="tableColumns" row-key="id" size="small" :hover="true"
+        <!-- 第 102 轮：取消 20 条硬截断后，266 份文件必须能滚到底 ——
+             与发票业务列表同一口径（容器不滚、t-table__content 内部滚 + 表头 sticky）。 -->
+        <t-table :data="filteredRows" :columns="tableColumns" row-key="id" size="small" :hover="true"
           :loading="loading" class="doc-table hist-table"
+          :max-height="'100%'" sticky-header
           :selected-row-keys="selectedKeys" :row-class-name="rowClassOf"
+          :foot-data="footData" :rowspan-and-colspan-in-footer="footSpan"
           @select-change="onSelectChange" @row-click="onRowClick">
           <template #fileName="{ row }: any">
-            <div class="hist-file" :title="`${row.title || row.fileName} · ${fmtSize(row.fileSize)}`"
-              data-hist-file>
-              <span class="hist-file-icon">{{ fileExt(row.fileName) }}</span>
+            <div class="hist-file" :title="`${row.title || row.fileName}`" data-hist-file>
+              <span class="hist-file-icon">{{ row.fileFormat }}</span>
               <span class="hist-file-name">{{ row.title || row.fileName }}</span>
-              <span class="hist-file-size">{{ fmtSize(row.fileSize) }}</span>
             </div>
           </template>
+          <template #fileFormat="{ row }: any">
+            <span class="hist-text" data-hist-format>{{ row.fileFormat || '--' }}</span>
+          </template>
+          <template #fileSize="{ row }: any">
+            <span class="hist-mono" data-hist-size>{{ row.fileSizeText }}</span>
+          </template>
           <template #docType="{ row }: any">
-            <span class="hist-text" :title="row.docType">{{ row.docType || '--' }}</span>
+            <span class="hist-text" :title="row.docType" data-hist-doctype>{{ row.docType || '--' }}</span>
+          </template>
+          <template #linkedCount="{ row }: any">
+            <span class="hist-mono" data-hist-linked>{{ row.linkedText }}</span>
           </template>
           <template #parseStatus="{ row }: any">
             <t-tag size="small" :theme="parseTheme(row)" variant="light-outline" data-hist-parse>
@@ -78,51 +93,59 @@
           <template #createdAt="{ row }: any">
             <span class="hist-mono">{{ row.createdAt }}</span>
           </template>
+          <template #errorNote="{ row }: any">
+            <span v-if="row.errorNote" class="hist-error" :title="row.errorNote">{{ row.errorNote }}</span>
+            <span v-else class="hist-muted" />
+          </template>
         </t-table>
       </div>
     </div>
 
-    <!-- 第 100 轮：历史记录设置与其它卡片设置抽屉**100% 同款** ——
-         同一组件（InvoiceCardSettingsDrawer）、同样的胶囊布局、
-         同样带「提取规则 / 高级模式」开关与手风琴 Prompt。
-         旧实现走 StandardSettingDrawer + direct，没有提取规则与高级模式，
-         用户口径是「历史记录也是一个分类，凭什么少一半能力」。
-         history-scope 模式下抽屉只渲染「历史记录」这一个分类。 -->
+    <!-- 字段设置：与其它卡片同一个抽屉（同一套胶囊 / 提取规则 / 高级模式） -->
     <InvoiceCardSettingsDrawer v-model:visible="settingsVisible" :kb-id="kbId"
       :card="historyCard" :history-scope="true" :active-category="HISTORY_SCOPE_NAME"
       storage-key="weknora-invoice-history-settings-width"
       @width-preview="onHistWidthPreview"
       @saved="reloadFieldConfig" @cards-changed="reloadFieldConfig" />
 
-    <!-- 第 99 轮：行点击 → 标准详情抽屉（与其它分类完全同款）。
-         底部集成可展开的「源文件预览」，复用中台 FilePreviewDialog 做真实 PDF/图片渲染，
-         取代第 97 轮「双击文件名才预览」的隐藏交互。 -->
-    <StandardDetailDrawer :visible="detailVisible" :title="detailTitle" readonly
-      :fields="detailFields" :form="detailForm" storage-key="weknora-invoice-history-detail-width"
-      data-hist-detail-drawer @update:visible="(v: boolean) => { if (!v) closeDetail() }">
-      <div class="hist-detail" data-hist-detail>
-        <StandardDetailForm :fields="detailFields" :form="detailForm" readonly :two-column="true" />
-        <div class="hist-preview-block">
-          <button type="button" class="hist-preview-toggle" data-hist-preview-toggle
-            :aria-expanded="previewOpen" @click="togglePreview">
-            <t-icon :name="previewOpen ? 'chevron-down' : 'chevron-right'" size="14px" />
-            <span>源文件预览</span>
-            <span class="hist-preview-hint">{{ detailRow?.fileName }}</span>
-          </button>
-          <div v-if="previewOpen" class="hist-preview-body" data-hist-preview-body>
-            <div v-if="previewLoading" class="hist-preview-loading">正在加载源文件…</div>
-            <div v-else-if="previewError" class="hist-preview-error">{{ previewError }}</div>
-            <FilePreviewDialog v-else :visible="previewDialogVisible" :src="previewSrc"
-              :file-name="detailRow?.fileName || ''" title="源文件预览"
-              @update:visible="(v: boolean) => { if (!v) previewDialogVisible = false }" />
-            <div v-if="!previewLoading && !previewError" class="hist-preview-inline">
-              <t-button theme="default" variant="outline" size="small" data-hist-preview-open
-                @click="previewDialogVisible = true">全屏查看</t-button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </StandardDetailDrawer>
+    <!-- 第 102 轮：行点击 → BusinessSplitDetailDrawer，与发票详情抽屉 1:1。
+         旧实现用 StandardDetailDrawer readonly 拼自己的一套字段与预览，
+         结果是「表单分区不同 + 预览链路不同 + 多一个全屏查看按钮」。 -->
+    <BusinessSplitDetailDrawer v-model:visible="detailVisible" :title="detailTitle"
+      :row="detailRowModel" :form="detailForm" :fields="detailFieldDefs" :dirty="detailDirty"
+      :saving="saving" block-title="文件信息" :show-preview="true"
+      storage-key="weknora-invoice-history-detail-width"
+      @save="saveDetail" @update:visible="(v: boolean) => { if (!v) closeDetail() }">
+      <!-- 状态：语义彩色**纯文本**（绝不放输入框） -->
+      <template #field-parseStatus>
+        <span class="hist-status" :class="parseTextClass(detailRow)" data-hist-detail-parse>
+          {{ detailRow ? parseLabel(detailRow) : '' }}
+        </span>
+      </template>
+      <template #field-extractStatus>
+        <span class="hist-status" :class="extractTextClass(detailRow)" data-hist-detail-extract>
+          {{ detailRow ? extractLabel(detailRow) : '' }}
+        </span>
+      </template>
+      <!-- 内置只读展示：格式 / 大小 / 关联数 / 上传时间，禁止修改 -->
+      <template #field-fileFormat>
+        <span class="hist-ro">{{ detailRow?.fileFormat || '' }}</span>
+      </template>
+      <template #field-fileSize>
+        <span class="hist-ro">{{ detailRow?.fileSizeText || '' }}</span>
+      </template>
+      <template #field-linkedCount>
+        <span class="hist-ro">{{ detailRow?.linkedText || '' }}</span>
+      </template>
+      <template #field-createdAt>
+        <span class="hist-ro hist-mono">{{ detailRow?.createdAt || '' }}</span>
+      </template>
+      <!-- 归属分类：动态读取当前发票全部有效分类 -->
+      <template #field-docType>
+        <t-select v-model="detailForm.data.docType" :options="docTypeSelectOptions" clearable
+          filterable placeholder="选择归属分类" data-hist-detail-doctype />
+      </template>
+    </BusinessSplitDetailDrawer>
 
     <!-- 打印列表：复用项目统一 PDF 预览弹窗（与发票「列表打印」同一实现） -->
     <PrintPreviewDialog v-model:visible="printVisible" :title="printTitle" :url="printUrl" :data="printData"
@@ -133,21 +156,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { delKnowledgeDetails, reparseKnowledge, getKnowledgePreviewUrl } from '@/api/knowledge-base'
+import {
+  delKnowledgeDetails, reparseKnowledge, renameKnowledgeDisplayTitle, updateBusinessMetadata,
+} from '@/api/knowledge-base'
 import { extractBusinessDocument } from '@/api/fleet'
 import { listFleetCategories } from '@/api/fleet'
 import BusinessFilterBar from './BusinessFilterBar.vue'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
-import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
-import StandardDetailForm from '@/components/business/StandardDetailForm.vue'
-import FilePreviewDialog from '@/components/business/FilePreviewDialog.vue'
+import BusinessSplitDetailDrawer from './BusinessSplitDetailDrawer.vue'
 import PrintPreviewDialog from './PrintPreviewDialog.vue'
 import { generateCatalogPdf } from './useCatalogPdf'
+import { buildFootRow, footSpanOf, type SummaryColumn } from './listSummary'
+import { defaultRollingMonthRange } from './invoiceSubTabs'
 import { isExtractInProgress } from '@/composables/extractConflict'
 import { formatExtractErrorMessage } from './extractErrorMessage'
 import { isUploadFileRunning, useUploadHistoryScope } from '@/composables/useUploadHistoryFiles'
 import type { FilterFieldSpec, FilterState } from './businessFilter'
+import type { DetailFieldMeta } from './businessDetailForm'
 
 /** 历史记录字段配置的 scope（后端 fleet_categories 单一分类，见 invoiceHistorySubs）。 */
 const HISTORY_SCOPE = 'invoice-history'
@@ -160,7 +186,6 @@ const HISTORY_SCOPE_NAME = '历史记录'
  * 只取 scope=invoice-history 的唯一分类，因此 id 留空即可。
  */
 const historyCard = { key: HISTORY_SCOPE, id: '', label: '历史记录', icon: '', tabs: [HISTORY_SCOPE_NAME], system: true, builtin: true, recordCounts: {} } as any
-const PAGE_SIZE = 20
 const FALLBACK_DOC_TYPE = '其它票据'
 
 const props = defineProps<{ kbId: string; visible?: boolean }>()
@@ -172,12 +197,17 @@ interface HistRow {
   id: string
   title: string
   fileName: string
+  fileFormat: string
   fileSize: number
+  fileSizeText: string
+  linkedCount: number
+  linkedText: string
   parseStatus: string
   extractStatus: string
   extractError: string
   docType: string
   createdAt: string
+  errorNote: string
   raw: any
 }
 
@@ -213,18 +243,39 @@ const docTypeOf = (m: Record<string, any>): string => {
   return ''
 }
 
+/**
+ * 关联记录数：该源文件承载的发票条数。
+ *
+ * 优先按 invoices 数组长度；老数据可能只有单张票的标量字段，
+ * 这时用 invoice_no / invoice_number 判断是否存在单票。
+ */
+const linkedRecordCount = (raw: any): number => {
+  const m = (raw?.custom_metadata || {}) as Record<string, any>
+  const invs = Array.isArray(m.invoices) ? m.invoices : []
+  if (invs.length) return invs.length
+  return m.invoice_no || m.invoice_number || m.kind === 'invoice' ? 1 : 0
+}
+
 const rows = computed<HistRow[]>(() => (uploadHistoryFiles.value || []).map((r: any) => {
   const m = (r.custom_metadata || {}) as Record<string, any>
+  const fileName = String(r.file_name || r.name || '')
+  const linked = linkedRecordCount(r)
+  const extractError = formatExtractErrorMessage(String(m.extract_error || m.parse_error || ''))
   return {
     id: String(r.id),
     title: String(r.title || ''),
-    fileName: String(r.file_name || r.name || ''),
+    fileName,
+    fileFormat: fileExt(fileName),
     fileSize: Number(r.file_size || 0),
+    fileSizeText: fmtSize(Number(r.file_size || 0)),
+    linkedCount: linked,
+    linkedText: `${linked} 条`,
     parseStatus: String(r.parse_status || ''),
     extractStatus: String(m.extract_status || ''),
-    extractError: formatExtractErrorMessage(String(m.extract_error || m.parse_error || '')),
+    extractError,
     docType: docTypeOf(m),
     createdAt: fmtTime(r.created_at),
+    errorNote: extractError || String(m.parse_error || ''),
     raw: r,
   }
 }).sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
@@ -276,26 +327,48 @@ const extractTheme = (row: HistRow) => {
   if (s === 'pending' || s === 'processing' || s === 'extracting') return 'warning'
   return 'primary'
 }
+/** 抽屉里的状态文本配色：与列表 Tag 的 theme 一一对应（success/danger/warning/中性）。 */
+const statusTextClassOf = (theme: string) => {
+  if (theme === 'success') return 'is-success'
+  if (theme === 'danger') return 'is-danger'
+  if (theme === 'warning') return 'is-warning'
+  return 'is-muted'
+}
+const parseTextClass = (row: HistRow | null) => (row ? statusTextClassOf(String(parseTheme(row))) : 'is-muted')
+const extractTextClass = (row: HistRow | null) => (row ? statusTextClassOf(String(extractTheme(row))) : 'is-muted')
 
 // ---- 字段配置（scope=invoice-history，六同步：字段配置=表头=导出=打印） ----
-interface HistField { key: string; label: string; default: boolean; width: number }
+interface HistField { key: string; label: string; default: boolean; width: number; dataType: string }
 /**
  * 内置中文标签兜底：后端分类 subs 的 label 可能为空（历史数据 / 用户新建分类），
  * 直接回落 name 会让表头显示 fileName / parseStatus。
  */
 const HIST_LABELS: Record<string, string> = {
-  fileName: '文件',
+  fileName: '文件名',
+  fileFormat: '文件格式',
+  fileSize: '文件大小',
   docType: '归属分类',
+  linkedCount: '关联记录',
   parseStatus: '解析状态',
   extractStatus: '提取状态',
   createdAt: '上传时间',
+  errorNote: '异常说明',
 }
+/** 内置默认列序：后端返回 subs 顺序即权威；拉取失败时用这套兜底渲染。 */
+const HIST_DEFAULT_ORDER = [
+  'fileName', 'fileFormat', 'fileSize', 'docType', 'linkedCount',
+  'parseStatus', 'extractStatus', 'createdAt', 'errorNote',
+]
+/** 默认只显示前 8 列：异常说明是排障信息，列表常驻只会挤占宽度。 */
+const HIST_DEFAULT_VISIBLE = HIST_DEFAULT_ORDER.filter((k) => k !== 'errorNote')
+
 const labelOf = (s: any) => String(s?.label || '').trim() || HIST_LABELS[String(s?.name)] || String(s?.name || '')
 const fieldDefs = ref<HistField[]>(
-  ['fileName', 'docType', 'parseStatus', 'extractStatus', 'createdAt']
-    .map((k) => ({ key: k, label: HIST_LABELS[k], default: true, width: 0 })),
+  HIST_DEFAULT_ORDER.map((k) => ({
+    key: k, label: HIST_LABELS[k], default: k !== 'errorNote', width: 0, dataType: 'text',
+  })),
 )
-const visibleKeys = ref<string[]>(fieldDefs.value.filter((f) => f.default).map((f) => f.key))
+const visibleKeys = ref<string[]>([...HIST_DEFAULT_VISIBLE])
 const columnDefs = computed(() => fieldDefs.value.map((f) => ({ key: f.key, label: f.label })))
 const visibleFields = computed(() => fieldDefs.value.filter((f) => visibleKeys.value.includes(f.key)))
 const settingsVisible = ref(false)
@@ -322,20 +395,17 @@ const reloadFieldConfig = async () => {
         label: labelOf(s),
         default: s.is_default === true,
         width: Number(s.width) || 0,
+        dataType: String(s.data_type || 'text'),
       }))
     visibleKeys.value = fieldDefs.value.filter((f) => f.default).map((f) => f.key)
-  } catch { /* 字段配置拉取失败时保留内置 5 列 */ }
+  } catch { /* 字段配置拉取失败时保留内置列 */ }
 }
 
 /**
  * 第 101 轮：历史记录列宽**实时预览**（与能耗/通行费/其它票据 100% 一致）。
  *
- * 数据流与 InvoiceManagement.onSettingsWidthPreview 同构：
  * 抽屉内改「列宽(px)」→ emit('width-preview') → 这里更新 fieldDefs 的草稿宽度
  * → tableColumns 重算 → 背景列表立即按新宽度渲染（不落库）。
- *
- * 真机根因：历史记录页此前只监听 @saved，列宽要等保存并重新拉配置后才生效，
- * 用户把「文件」改成 300px 时左侧列表毫无反应，误以为功能坏了。
  */
 function onHistWidthPreview(payload: { category: string; widths: Record<string, number> }) {
   const map = payload?.widths || {}
@@ -346,13 +416,11 @@ function onHistWidthPreview(payload: { category: string; widths: Record<string, 
 }
 
 /**
- * 抽屉关闭（保存或取消都走这里）：重新拉库，让列表回到**权威值**。
- * 取消时库没变 → 自然回滚到修改前的宽度；保存时库已更新 → 立即生效。
+ * 抽屉关闭（保存 / 取消 / Esc / 点遮罩）一律回源数据库权威值：
+ * 保存时库已更新 → 立即生效；取消时库没变 → 草稿宽度自然回滚。
+ * 用 watch 而不是监听 @update:visible：v-model 已占用该事件，
+ * 再挂一个同名 handler 会与 v-model 的赋值产生竞争。
  */
-// 抽屉关闭（保存 / 取消 / Esc / 点遮罩）一律回源数据库权威值：
-// 保存时库已更新 → 立即生效；取消时库没变 → 草稿宽度自然回滚。
-// 用 watch 而不是监听 @update:visible：v-model 已占用该事件，
-// 再挂一个同名 handler 会与 v-model 的赋值产生竞争，导致「取消后仍保持草稿宽度」。
 watch(settingsVisible, (v, prev) => {
   if (prev && !v) void reloadFieldConfig()
 })
@@ -363,7 +431,7 @@ const tableColumns = computed(() => {
     cols.push({
       colKey: f.key,
       title: f.label,
-      // 文件列给最小宽度（文件名最长），其余按内容自适应，避免整表挤成等分
+      // 文件名给最小宽度（最长），其余按内容自适应，避免整表挤成等分
       width: f.width > 0 ? f.width : (f.key === 'fileName' ? 260 : undefined),
       ellipsis: true,
     })
@@ -374,8 +442,21 @@ const onVisibleKeysChange = (keys: string[]) => { visibleKeys.value = keys }
 const resetColumns = () => { visibleKeys.value = fieldDefs.value.filter((f) => f.default).map((f) => f.key) }
 const selectAllColumns = () => { visibleKeys.value = fieldDefs.value.map((f) => f.key) }
 
-// ---- 筛选：搜索 + 上传起止日期 + 归属分类 + 状态（全部本地，即输即生效） ----
-const filterState = ref<FilterState>({ keyword: '', dateRange: [], docType: '', status: '__all__' })
+// ---- 表尾合计（与业务列表同一实现：只写首列文案，其余列留空） ----
+const summaryColumns = computed<SummaryColumn[]>(() => [
+  { key: 'row-select', label: '' },
+  ...visibleFields.value.map((f) => ({ key: f.key, label: f.label })),
+])
+const footData = computed(() => (filteredRows.value.length
+  ? [buildFootRow(summaryColumns.value, filteredRows.value, { onlyLabel: true })]
+  : []))
+const footSpan = computed(() => footSpanOf(summaryColumns.value))
+
+// ---- 筛选：上传起止日期 + 归属分类 + 状态（全部本地，即输即生效） ----
+// 第 102 轮：默认区间与发票业务页一致 = 滚动最近一个月（清空可查全量）。
+const filterState = ref<FilterState>({
+  keyword: '', dateRange: [...defaultRollingMonthRange()], docType: '', status: '__all__',
+})
 const docTypeOptions = computed(() => {
   const counts = new Map<string, number>()
   for (const r of rows.value) {
@@ -388,8 +469,6 @@ const docTypeOptions = computed(() => {
   return [{ label: '全部来源', value: '' }, ...rest]
 })
 const filterFields = computed<FilterFieldSpec[]>(() => [
-  // 第 99 轮：删除搜索框。历史记录只有几十份文件，搜索价值低于占位成本；
-  // 需要精确定位时用归属分类 / 状态筛选更快。
   { key: 'dateRange', type: 'date-range', placeholders: ['上传开始', '上传结束'] },
   {
     // wide：选项是「通行费发票（1616）」这类长文案，140px 会截成「通行费发...」
@@ -428,10 +507,7 @@ const filteredRows = computed(() => {
     return true
   })
 })
-const visibleCount = ref(PAGE_SIZE)
-const pagedRows = computed(() => filteredRows.value.slice(0, visibleCount.value))
-const applyFilter = () => { visibleCount.value = PAGE_SIZE }
-watch(filteredRows, () => { if (visibleCount.value > filteredRows.value.length) visibleCount.value = PAGE_SIZE })
+const applyFilter = () => { clearSelection() }
 
 // ---- 多选 ----
 const selectedKeys = ref<string[]>([])
@@ -445,86 +521,164 @@ const rowClassOf = ({ row }: any) => (selectedKeys.value.includes(row.id) ? 'is-
 const onRowClick = ({ row, e }: any) => {
   const t = e?.target as HTMLElement | null
   if (t?.closest('.t-table__cell-check') || t?.closest('.t-checkbox')) return
-  // 第 99 轮：行点击打开标准详情抽屉（与其它分类同款），
-  // 取代第 97 轮「只切换选中、双击文件名才预览」的隐藏交互。
   openDetail(row)
 }
 
-// ---- 第 99 轮：详情抽屉 + 源文件预览 ----
+// ---- 详情抽屉（第 102 轮：与发票详情 1:1，可编辑展示名与归属分类） ----
 const detailVisible = ref(false)
 const detailRow = ref<HistRow | null>(null)
-const previewOpen = ref(false)
-const previewLoading = ref(false)
-const previewError = ref('')
-const previewSrc = ref('')
-const previewDialogVisible = ref(false)
+const detailForm = ref<{ data: Record<string, any>; remarkParts: Record<string, any>; items: any[] }>(
+  { data: {}, remarkParts: {}, items: [] },
+)
+/** 打开时的基线值：用于显式判断「用户是否真的改了什么」。 */
+const detailBaseline = ref({ fileName: '', docType: '' })
+const saving = ref(false)
 
 const detailTitle = computed(() => detailRow.value?.title || detailRow.value?.fileName || '文件详情')
 
-/** 详情字段：与列表列同源（六同步），只读展示。 */
-const detailFields = computed(() => visibleFields.value.map((f) => ({
-  name: f.key,
-  label: f.label,
-  dataType: 'text' as const,
-})))
+const detailRowModel = computed(() => (detailRow.value ? {
+  id: detailRow.value.id,
+  knowledgeId: detailRow.value.id,
+  fileName: detailRow.value.fileName,
+  fileType: detailRow.value.fileFormat,
+} : null))
 
-const detailForm = computed<Record<string, any>>(() => {
-  const r = detailRow.value
-  if (!r) return {}
-  const out: Record<string, any> = {}
-  for (const f of visibleFields.value) out[f.key] = valueOf(r, f.key)
+/**
+ * 抽屉字段：**固定**的 8 项文件管理语义（异常时补第 9 项）。
+ *
+ * 为什么不直接复用列表的可见列：列表列由用户配置（可以只留 3 列），
+ * 而详情抽屉是「这条记录的全部信息」，缺列会让用户以为数据丢了。
+ * 但 label 仍取字段配置里的中文名（六同步：设置里改名，抽屉同步改名）。
+ */
+const detailFieldDefs = computed<DetailFieldMeta[]>(() => {
+  const labelOfKey = (key: string) =>
+    fieldDefs.value.find((f) => f.key === key)?.label || HIST_LABELS[key] || key
+  const out: DetailFieldMeta[] = [
+    { name: 'fileName', label: labelOfKey('fileName'), dataType: 'text' },
+    { name: 'docType', label: labelOfKey('docType'), dataType: 'text' },
+    { name: 'fileFormat', label: labelOfKey('fileFormat'), dataType: 'text' },
+    { name: 'fileSize', label: labelOfKey('fileSize'), dataType: 'text' },
+    { name: 'linkedCount', label: labelOfKey('linkedCount'), dataType: 'text' },
+    { name: 'parseStatus', label: labelOfKey('parseStatus'), dataType: 'status' },
+    { name: 'extractStatus', label: labelOfKey('extractStatus'), dataType: 'status' },
+    { name: 'createdAt', label: labelOfKey('createdAt'), dataType: 'text' },
+  ]
+  if (detailRow.value?.errorNote) {
+    out.push({ name: 'errorNote', label: labelOfKey('errorNote'), dataType: 'textarea' })
+  }
   return out
 })
 
+/** 抽屉里可编辑的只有两项：文件名（title）与归属分类。 */
+const detailDirty = computed(() => {
+  const b = detailBaseline.value
+  return String(detailForm.value.data.fileName || '').trim() !== b.fileName
+    || String(detailForm.value.data.docType || '') !== b.docType
+})
+
+/** 归属分类下拉：当前发票管理下全部有效分类（与上传弹窗、设置抽屉同源）。 */
+const invoiceCategoryOptions = ref<string[]>([])
+const docTypeSelectOptions = computed(() => {
+  const set = new Set<string>(invoiceCategoryOptions.value)
+  // 当前值不在启用分类里（分类被改名/停用）时也要能选中，否则显示空白
+  const cur = String(detailForm.value.data.docType || '')
+  if (cur) set.add(cur)
+  return [...set].map((n) => ({ label: n, value: n }))
+})
+const loadInvoiceCategoryOptions = async () => {
+  try {
+    const res: any = await listFleetCategories({ scope: 'invoice' })
+    const list: any[] = Array.isArray(res?.data) ? res.data : []
+    invoiceCategoryOptions.value = list
+      .filter((c: any) => c.enabled !== false)
+      .map((c: any) => String(c?.name || '').trim())
+      .filter(Boolean)
+  } catch { /* 拉取失败时只保留当前值，不阻断编辑 */ }
+}
+
 function openDetail(row: HistRow) {
   detailRow.value = row
+  detailBaseline.value = {
+    fileName: String(row.title || row.fileName || '').trim(),
+    docType: String(row.docType || ''),
+  }
+  detailForm.value = {
+    data: {
+      fileName: row.title || row.fileName,
+      docType: row.docType,
+      fileFormat: row.fileFormat,
+      fileSize: row.fileSizeText,
+      linkedCount: row.linkedText,
+      parseStatus: row.parseStatus,
+      extractStatus: row.extractStatus,
+      createdAt: row.createdAt,
+      errorNote: row.errorNote,
+    },
+    remarkParts: {},
+    items: [],
+  }
   detailVisible.value = true
-  previewOpen.value = false
-  previewError.value = ''
-  previewLoading.value = false
-  previewSrc.value = ''
+  void loadInvoiceCategoryOptions()
 }
 
 function closeDetail() {
   detailVisible.value = false
   detailRow.value = null
-  previewOpen.value = false
-  previewDialogVisible.value = false
-  revokePreview()
 }
 
-function revokePreview() {
-  // blob URL 必须显式回收：详情抽屉是 destroy-on-close，不回收会常驻到页面卸载
-  if (previewSrc.value.startsWith('blob:')) URL.revokeObjectURL(previewSrc.value)
-  previewSrc.value = ''
-}
-
-/** 展开「源文件预览」：懒加载预签名 URL（COS 直连 / 本地 /r/ 授权）。 */
-async function togglePreview() {
-  if (previewOpen.value) { previewOpen.value = false; return }
-  previewOpen.value = true
+/**
+ * 保存抽屉：只落两项，且都走最小影响面。
+ *
+ * · 文件名 → `display-title` 接口（只写 title）。绝不碰 file_name（物理存储键）、
+ *   解析产物与 custom_metadata，否则源文件预览与提取关联会一起断。
+ * · 归属分类 → `invoice-metadata` 接口，四键同源改写（invoice_category /
+ *   fleet_cert_type / invoices[].invoice_type / invoices[].category），
+ *   与「重新提取」和上传落库的分类口径完全一致。
+ */
+async function saveDetail() {
   const row = detailRow.value
-  if (!row) return
-  if (previewSrc.value) return
-  previewLoading.value = true
-  previewError.value = ''
+  if (!row || saving.value) return
+  const nextTitle = String(detailForm.value.data.fileName || '').trim()
+  if (!nextTitle) {
+    MessagePlugin.warning('文件名不能为空')
+    return
+  }
+  const nextDocType = String(detailForm.value.data.docType || '').trim()
+  const titleChanged = nextTitle !== detailBaseline.value.fileName
+  const docTypeChanged = !!nextDocType && nextDocType !== detailBaseline.value.docType
+  if (!titleChanged && !docTypeChanged) {
+    detailVisible.value = false
+    return
+  }
+  saving.value = true
   try {
-    const res: any = await getKnowledgePreviewUrl(row.id)
-    const url = String(res?.data?.url || res?.url || '')
-    if (!url) throw new Error('源文件地址为空')
-    previewSrc.value = url
+    if (titleChanged) {
+      await renameKnowledgeDisplayTitle(props.kbId, row.id, nextTitle)
+    }
+    if (docTypeChanged) {
+      const meta = { ...((row.raw?.custom_metadata || {}) as Record<string, any>) }
+      // 四键同源：与后端 normalizeInvoiceCategoryKeys 同一口径，这里显式写全，
+      // 保证「列表归属分类 / 详情类型 / 打印分类」三处不会各说各话。
+      meta.invoice_category = nextDocType
+      meta.fleet_cert_type = nextDocType
+      if (Array.isArray(meta.invoices)) {
+        meta.invoices = meta.invoices.map((it: any) => (it ? { ...it, invoice_type: nextDocType, category: nextDocType } : it))
+      }
+      await updateBusinessMetadata(props.kbId, row.id, meta)
+    }
+    detailBaseline.value = { fileName: nextTitle, docType: nextDocType || detailBaseline.value.docType }
+    MessagePlugin.success('已保存')
+    detailVisible.value = false
+    emit('changed')
+    await refresh()
   } catch (e: any) {
-    previewError.value = e?.message || '源文件预览加载失败'
+    MessagePlugin.error(e?.message || '保存失败')
   } finally {
-    previewLoading.value = false
+    saving.value = false
   }
 }
 
-// ---- 第 99 轮：单一「重新提取」= 先重新解析 → 再提取业务字段 ----
-//
-// 为什么合并：用户视角只有一个意图「让这份文件重新出结果」。
-// 拆成两个按钮的后果是真机上大量「点了重新提取但解析状态还是旧的」——
-// 因为提取读的是已解析的 chunk，源文件换了内容也不会重解析。
+// ---- 单一「重新提取」= 先重新解析 → 再提取业务字段 ----
 //
 // 阶段状态（用于状态列实时渲染）：
 //   parsing    → 解析中…（解析状态列显示「解析中」）
@@ -621,18 +775,10 @@ async function retryReparseThenExtract() {
 // 为什么必须挡：源文件是发票记录的唯一溯源凭据（详情页「源文件预览」、
 // 打印清单的原文核对都指向它）。先删文件再删记录会让记录变成孤儿 ——
 // 详情页预览空白、无法核对原文，且用户无法自行恢复。
-const linkedRecordCount = (r: HistRow): number => {
-  const m = (r.raw?.custom_metadata || {}) as Record<string, any>
-  const invs = Array.isArray(m.invoices) ? m.invoices : []
-  // 发票记录数：优先按 invoices 数组长度；老数据可能只有单张票字段
-  if (invs.length) return invs.length
-  return m.invoice_no || m.invoice_number || m.kind === 'invoice' ? 1 : 0
-}
-
 const deleteConfirmText = computed(() => {
-  const blocked = selectedRows.value.filter((r) => linkedRecordCount(r) > 0)
+  const blocked = selectedRows.value.filter((r) => r.linkedCount > 0)
   if (blocked.length) {
-    const n = blocked.reduce((s, r) => s + linkedRecordCount(r), 0)
+    const n = blocked.reduce((s, r) => s + r.linkedCount, 0)
     return `所选文件中有 ${blocked.length} 个仍关联 ${n} 条发票记录，无法删除。请先清空对应发票记录后再删除源文件`
   }
   return `确定删除所选 ${selectedKeys.value.length} 个文件？已解析记录一并清除`
@@ -642,9 +788,9 @@ const removeSelected = async () => {
   const targets = selectedRows.value
   if (!targets.length) return
   // 守卫：仍有关联发票记录的源文件一律拦截，一个都不删
-  const blocked = targets.filter((r) => linkedRecordCount(r) > 0)
+  const blocked = targets.filter((r) => r.linkedCount > 0)
   if (blocked.length) {
-    const n = blocked.reduce((s, r) => s + linkedRecordCount(r), 0)
+    const n = blocked.reduce((s, r) => s + r.linkedCount, 0)
     MessagePlugin.warning(
       `该源文件仍关联 ${n} 条发票记录，请先清空对应发票记录后再删除源文件`,
     )
@@ -670,10 +816,14 @@ const removeSelected = async () => {
 const valueOf = (r: HistRow, key: string): string => {
   switch (key) {
     case 'fileName': return r.title || r.fileName
+    case 'fileFormat': return r.fileFormat
+    case 'fileSize': return r.fileSizeText
     case 'docType': return r.docType
+    case 'linkedCount': return r.linkedText
     case 'parseStatus': return parseLabel(r)
     case 'extractStatus': return extractLabel(r)
     case 'createdAt': return r.createdAt
+    case 'errorNote': return r.errorNote
     default: return ''
   }
 }
@@ -734,7 +884,10 @@ watch(() => props.visible, async (v) => {
 
 <style scoped>
 .invoice-history-panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
-.hist-list-scroll { min-height: 320px; }
+/* 高度完全交给 flex 链：min-height:0 是滚动能正确发生的必要条件。
+   旧值 320px 会在窗口很矮时把面板撑出页面可视区，外层容器随之瞬时溢出
+   （真机现象：页面右侧一闪而逝的粗滚动条）。 */
+.hist-list-scroll { min-height: 0; }
 .hist-table :deep(.t-table__body tr) { cursor: pointer; }
 .hist-file { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .hist-file-icon {
@@ -759,55 +912,31 @@ watch(() => props.visible, async (v) => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hist-file-size { flex: 0 0 auto; font-size: 12px; color: var(--td-text-color-secondary); }
 .hist-text { font-size: 13px; color: var(--td-text-color-primary); }
 .hist-mono { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--td-text-color-secondary); }
-
-/* ---- 第 99 轮：筛选控件加宽 ----
-   归属分类 / 状态下拉的选项是「通行费发票（1616）」这类长文案，
-   全局 `.bfs-select` 固定 140px 会截成 `通行费发...`。
-   加宽走 BusinessFilterBar 已有的 `.bfs-select.is-wide`（190px，由 spec.wide 驱动），
-   不在这里用 :deep 覆盖固定宽度 —— 那要靠样式特异性竞争，既脆弱又容易在构建后失效。 */
-
-/* ---- 第 99 轮：详情抽屉内的源文件预览 ---- */
-.hist-detail { display: flex; flex-direction: column; gap: 14px; }
-.hist-preview-block {
-  border-top: 1px solid var(--td-component-stroke);
-  padding-top: 12px;
-}
-.hist-preview-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--td-text-color-primary);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-.hist-preview-toggle:hover { color: var(--td-brand-color); }
-.hist-preview-hint {
-  flex: 1;
-  min-width: 0;
-  font-weight: 400;
-  color: var(--td-text-color-secondary);
+.hist-muted { color: var(--td-text-color-placeholder); }
+.hist-error {
+  font-size: 12px;
+  color: var(--td-error-color);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hist-preview-body { margin-top: 10px; }
-.hist-preview-loading,
-.hist-preview-error {
-  padding: 10px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  background: var(--td-bg-color-secondarycontainer);
-  color: var(--td-text-color-secondary);
+
+/* ---- 第 102 轮：详情抽屉内的只读展示与语义彩色状态文本 ---- */
+.hist-ro {
+  display: block;
+  min-height: 32px;
+  line-height: 32px;
+  font-size: 13px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.hist-preview-error { color: var(--td-error-color); }
-.hist-preview-inline { display: flex; justify-content: flex-end; margin-top: 8px; }
+.hist-status { display: inline-block; line-height: 32px; font-size: 13px; font-weight: 500; }
+.hist-status.is-success { color: var(--td-success-color); }
+.hist-status.is-danger { color: var(--td-error-color); }
+.hist-status.is-warning { color: var(--td-warning-color); }
+.hist-status.is-muted { color: var(--td-text-color-secondary); }
 </style>

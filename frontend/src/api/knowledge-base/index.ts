@@ -721,6 +721,18 @@ export function updateBusinessMetadata(kbId: string, knowledgeId: string, custom
   return put(`/api/v1/knowledge-bases/${kbId}/knowledge/${knowledgeId}/invoice-metadata`, { custom_metadata: customMetadata, force });
 }
 
+/**
+ * 只改「展示名」（title）。
+ *
+ * 为什么不能复用 updateKnowledgeInfo：那个接口同时接受 custom_metadata，
+ * 任何一次误传都会把提取结果（四键 + invoices）冲掉。历史记录抽屉允许改文件名，
+ * 但绝不能影响物理存储路径（file_name）、解析产物与提取关联 —— 后端为此单开
+ * `/display-title`，可写字段只有 title 一个。
+ */
+export function renameKnowledgeDisplayTitle(kbId: string, knowledgeId: string, title: string) {
+  return put(`/api/v1/knowledge-bases/${kbId}/knowledge/${knowledgeId}/display-title`, { title });
+}
+
 export function updateKnowledgeSummary(knowledgeId: string, description: string) {
   return put(`/api/v1/knowledge/${knowledgeId}`, { description });
 }

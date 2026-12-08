@@ -119,8 +119,12 @@ func (h *FleetHandler) DaMigrateInvoiceCards98(ctx context.Context) error {
 	now := timeNowUTC()
 	for _, s := range specs {
 		var cnt int64
-		if err := h.db.WithContext(ctx).Model(&types.FleetCertGroup{}).
-			Where("id = ? AND deleted_at IS NULL", s.ID).Count(&cnt).Error; err != nil {
+		// 第 102 轮：内置业务卡已允许用户删除（需求：除历史记录外均可删）。
+		// 这里必须用 Unscoped 统计**含软删**的行 —— 否则每次启动都会尝试重建
+		// 已被删除的内置卡（主键冲突 → 每次启动刷一条 warn 日志），
+		// 语义上也等于「用户删了、平台又偷偷建回来」。
+		if err := h.db.WithContext(ctx).Unscoped().Model(&types.FleetCertGroup{}).
+			Where("id = ?", s.ID).Count(&cnt).Error; err != nil {
 			return err
 		}
 		if cnt == 0 {
@@ -440,11 +444,16 @@ func (h *FleetHandler) createInvoiceCardWithCategory(ctx context.Context, name s
 	return groupID, nil
 }
 
-// UpdateInvoiceCard 重命名自定义卡片。
+// UpdateInvoiceCard 重命名卡片（第 102 轮起内置业务卡也允许改名）。
 //
 // 级联铁律：卡片名与它唯一的同名分类必须**同一事务**一起改，并走
 // propagateCategoryRename 把存量票据的 4 个分类键改写 —— 只改卡片名会让
 // 页面上标签变了、记录还挂在旧名下（列表 0 条），与 2026-10-20 的分类改名事故同源。
+//
+// 第 102 轮变更：需求要求「除历史记录外所有业务卡片（含能耗/通行费/其它票据）
+// 均可改名与删除」。原实现对 `grp.Builtin` 直接拒绝，导致三张内置卡永久锁死。
+// 内置标记（builtin）保留原有语义（前端不再渲染成「可编辑」以外的差异），
+// 但**不再**作为改名/删除的门槛；唯一永久锁定的仍是历史记录卡。
 func (h *FleetHandler) UpdateInvoiceCard(c *gin.Context) {
 	ctx := c.Request.Context()
 	id := strings.TrimSpace(c.Param("id"))
@@ -460,33 +469,54 @@ func (h *FleetHandler) UpdateInvoiceCard(c *gin.Context) {
 		c.Error(errors.NewBadRequestError("卡片名称不能为空"))
 		return
 	}
+	if err := h.renameInvoiceCardGroup(ctx, id, name); err != nil {
+		var appErr *errors.AppError
+		if stderrors.As(err, &appErr) {
+			c.Error(appErr)
+			return
+		}
+		logger.Errorf(ctx, "update invoice card failed: %v", err)
+		c.Error(errors.NewInternalServerError("update invoice card failed: " + err.Error()))
+		return
+	}
+	groups, _ := h.invoiceCardRows(ctx)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": h.buildInvoiceCardDTOs(ctx, groups)})
+}
+
+// renameInvoiceCardGroup 是改名核心（可单测，不依赖 gin 上下文）。
+//
+// 错误口径与 HTTP 状态一一对应：
+//   - 卡片不存在 → 404；
+//   - 历史记录卡 → 400（永久锁定）；
+//   - 同名卡片 / 同名分类 / 提取规则冲突 → 409。
+func (h *FleetHandler) renameInvoiceCardGroup(ctx context.Context, id, name string) error {
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.NewBadRequestError("卡片名称不能为空")
+	}
 	var grp types.FleetCertGroup
 	if err := h.db.WithContext(ctx).
 		Where("id = ? AND tenant_id = 0 AND parent_scope = ? AND deleted_at IS NULL", id, InvoiceCardParentScope).
 		First(&grp).Error; err != nil {
-		c.Error(errors.NewNotFoundError("卡片不存在"))
-		return
+		return errors.NewNotFoundError("卡片不存在")
 	}
-	if grp.Builtin || grp.ID == InvoiceCardHistoryID {
-		c.Error(errors.NewBadRequestError("内置卡片不可改名"))
-		return
+	if grp.ID == InvoiceCardHistoryID {
+		return errors.NewBadRequestError("历史记录卡片不可改名")
 	}
 	oldName := strings.TrimSpace(grp.Name)
 	if name == oldName {
-		c.JSON(http.StatusOK, gin.H{"success": true, "message": "已保存"})
-		return
+		return nil
 	}
 	if h.invoiceCardNameTaken(ctx, name, id) {
-		c.Error(errors.NewConflictError("已存在同名卡片"))
-		return
+		return errors.NewConflictError("已存在同名卡片")
 	}
 	var dupCat int64
 	h.db.WithContext(ctx).Model(&types.FleetCategory{}).
 		Where("tenant_id = 0 AND scope = ? AND name = ? AND group_id <> ? AND deleted_at IS NULL", "invoice", name, id).
 		Count(&dupCat)
 	if dupCat > 0 {
-		c.Error(errors.NewConflictError("已存在同名分类，请换一个名称"))
-		return
+		return errors.NewConflictError("已存在同名分类，请换一个名称")
 	}
 	now := timeNowUTC()
 	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -516,59 +546,69 @@ func (h *FleetHandler) UpdateInvoiceCard(c *gin.Context) {
 	})
 	if err != nil {
 		if stderrors.Is(err, ErrRenameCertTypeConflict) {
-			c.Error(errors.NewConflictError(
-				fmt.Sprintf("该知识库下已存在「%s」的提取规则配置，请先处理后再改名", name)))
+			return errors.NewConflictError(
+				fmt.Sprintf("该知识库下已存在「%s」的提取规则配置，请先处理后再改名", name))
+		}
+		return err
+	}
+	return nil
+}
+
+// DeleteInvoiceCard 删除卡片（第 102 轮起内置业务卡也允许删除）。
+//
+// 守卫（与需求逐字一致）：卡片下**任一分类**存在记录即拒绝删除，且**全部**分类
+// 都不删（不能删一半留一半，否则记录会指向已消失的胶囊）。
+// 分类删除走同一套「软删分类 + 级联清理提取配置」实现，避免留下孤儿配置。
+func (h *FleetHandler) DeleteInvoiceCard(c *gin.Context) {
+	ctx := c.Request.Context()
+	id := strings.TrimSpace(c.Param("id"))
+	if err := h.deleteInvoiceCardGroup(ctx, id); err != nil {
+		var appErr *errors.AppError
+		if stderrors.As(err, &appErr) {
+			c.Error(appErr)
 			return
 		}
-		logger.Errorf(ctx, "update invoice card failed: %v", err)
-		c.Error(errors.NewInternalServerError("update invoice card failed: " + err.Error()))
+		logger.Errorf(ctx, "delete invoice card failed: %v", err)
+		c.Error(errors.NewInternalServerError("delete invoice card failed"))
 		return
 	}
 	groups, _ := h.invoiceCardRows(ctx)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": h.buildInvoiceCardDTOs(ctx, groups)})
 }
 
-// DeleteInvoiceCard 删除自定义卡片。
-//
-// 守卫（与需求逐字一致）：卡片下**任一分类**存在记录即拒绝删除。
-// 分类删除走同一套「软删分类 + 级联清理提取配置」实现，避免留下孤儿配置。
-func (h *FleetHandler) DeleteInvoiceCard(c *gin.Context) {
-	ctx := c.Request.Context()
-	id := strings.TrimSpace(c.Param("id"))
+// deleteInvoiceCardGroup 是删除核心（可单测，不依赖 gin 上下文）。
+func (h *FleetHandler) deleteInvoiceCardGroup(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
 	var grp types.FleetCertGroup
 	if err := h.db.WithContext(ctx).
 		Where("id = ? AND tenant_id = 0 AND parent_scope = ? AND deleted_at IS NULL", id, InvoiceCardParentScope).
 		First(&grp).Error; err != nil {
-		c.Error(errors.NewNotFoundError("卡片不存在"))
-		return
+		return errors.NewNotFoundError("卡片不存在")
 	}
-	if grp.Builtin || grp.ID == InvoiceCardHistoryID {
-		c.Error(errors.NewBadRequestError("内置卡片不可删除"))
-		return
+	if grp.ID == InvoiceCardHistoryID {
+		return errors.NewBadRequestError("历史记录卡片不可删除")
 	}
 	var cats []types.FleetCategory
 	if err := h.db.WithContext(ctx).
 		Where("tenant_id = 0 AND scope = ? AND group_id = ? AND deleted_at IS NULL", "invoice", id).
 		Find(&cats).Error; err != nil {
-		c.Error(errors.NewInternalServerError("load card categories failed"))
-		return
+		return errors.NewInternalServerError("load card categories failed")
 	}
 	total := 0
 	for _, cat := range cats {
 		n, err := h.countFleetCategoryRefs(ctx, "invoice", cat.Name)
 		if err != nil {
 			logger.Errorf(ctx, "count card refs failed: %v", err)
-			c.Error(errors.NewInternalServerError("check card references failed"))
-			return
+			return errors.NewInternalServerError("check card references failed")
 		}
 		total += n
 	}
 	if total > 0 {
-		c.Error(errors.NewConflictError("当前分类存在记录，无法删除"))
-		return
+		return errors.NewConflictError(
+			fmt.Sprintf("该卡片下仍有 %d 条记录，请先清空记录后再删除", total))
 	}
 	now := timeNowUTC()
-	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, cat := range cats {
 			if err := tx.Model(&types.FleetCategory{}).
 				Where("id = ?", cat.ID).Update("deleted_at", now).Error; err != nil {
@@ -580,12 +620,8 @@ func (h *FleetHandler) DeleteInvoiceCard(c *gin.Context) {
 		}
 		return tx.Model(&types.FleetCertGroup{}).
 			Where("id = ?", id).Update("deleted_at", now).Error
-	})
-	if err != nil {
-		logger.Errorf(ctx, "delete invoice card failed: %v", err)
-		c.Error(errors.NewInternalServerError("delete invoice card failed"))
-		return
+	}); err != nil {
+		return err
 	}
-	groups, _ := h.invoiceCardRows(ctx)
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": h.buildInvoiceCardDTOs(ctx, groups)})
+	return nil
 }

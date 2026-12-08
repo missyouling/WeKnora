@@ -240,6 +240,11 @@
 /* scrollbar-gutter:stable 保证滚动条占位宽度恒定，列与滚动条不错位 */
 .biz-page .doc-list-view .t-table__content {
   scrollbar-gutter: stable;
+  /* 第 102 轮：滚动链必须止于表格内部。
+     不加 contain 时，表格滚到底继续滚会「传染」给外层容器 ——
+     外层一旦瞬时溢出就会出现那条一闪而逝的粗滚动条（真机反复复现）。
+     contain 只影响滚动传播，不改变任何视觉尺寸。 */
+  overscroll-behavior: contain;
 }
 
 /* ---- 表格纵向骨架：表头 → 数据行 → 弹性空白 → 贴底合计 → 横向滚动条（第 38 轮） ----

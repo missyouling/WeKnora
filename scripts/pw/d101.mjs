@@ -184,32 +184,42 @@ await goto(`${APP}/platform/daily-affairs/invoices`, invoiceReady)
   await sleep(1200)
   await killGuide()
 
-  // 2b：默认不存在可见的添加卡
+  // 2b：第 102 轮契约反转 —— 添加卡是历史记录右侧 36×96 触发条（常驻可发现），
+  // 不再是「默认完全隐藏、悬停 3 秒才冒出」。
   const before = await p.evaluate(() => {
     const el = document.querySelector('[data-card-add-slot]')
-    return el ? { exists: true, h: el.getBoundingClientRect().height } : { exists: false, h: 0 }
+    if (!el) return { exists: false }
+    const r = el.getBoundingClientRect()
+    return {
+      exists: true, w: Math.round(r.width), h: Math.round(r.height),
+      expanded: el.getAttribute('data-card-add-expanded'),
+    }
   })
-  ok('X2-2 默认状态不存在可见的「添加分类」卡', !before.exists || before.h === 0, JSON.stringify(before))
+  ok('X2-2 添加卡默认是 36×96 窄触发条（不占业务卡位置）',
+    before.exists && before.w === 36 && before.h === 96 && before.expanded === '0',
+    JSON.stringify(before))
 
-  // 2c：悬停任意卡片 3.1s 后出现
+  // 2c：轻移 200ms 后展开
   await p.evaluate(() => {
-    const card = document.querySelector('.dash-kpi-card')
-    if (!card) return
-    const r = card.getBoundingClientRect()
-    card.dispatchEvent(new MouseEvent('mouseover', {
-      bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2,
-    }))
+    document.querySelector('[data-card-add-slot]')
+      ?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
   })
-  await sleep(3100)
+  await sleep(900)
   const after = await p.evaluate(() => {
     const el = document.querySelector('[data-card-add-slot]')
     if (!el) return { exists: false }
     const r = el.getBoundingClientRect()
-    return { exists: true, h: Math.round(r.height), opacity: Number(getComputedStyle(el).opacity) }
+    return {
+      exists: true, w: Math.round(r.width), h: Math.round(r.height),
+      expanded: el.getAttribute('data-card-add-expanded'),
+      text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
+    }
   })
-  ok('X2-3 悬停 3.1s 后「添加分类」卡渐进显现', after.exists && after.h > 0, JSON.stringify(after))
+  ok('X2-3 轻移后展开为 220×96「添加卡片」',
+    after.exists && after.w === 220 && after.h === 96 && after.expanded === '1'
+      && after.text.includes('添加卡片'), JSON.stringify(after))
 
-  // 2d：添加卡位于历史记录之前
+  // 2d：添加卡在历史记录**右侧**（历史记录恒为最后一张业务卡）
   const order = await p.evaluate(() => {
     const cards = Array.from(document.querySelectorAll('.dash-kpi-card'))
     const add = document.querySelector('[data-card-add-slot]')
@@ -217,9 +227,15 @@ await goto(`${APP}/platform/daily-affairs/invoices`, invoiceReady)
     const addRect = add.getBoundingClientRect()
     const hist = cards.find((x) => (x.getAttribute('data-kpi-key') || '') === 'history')
     const histRect = hist?.getBoundingClientRect()
-    return { ok: !!histRect, addLeft: Math.round(addRect.left), histLeft: histRect ? Math.round(histRect.left) : -1 }
+    return {
+      ok: !!histRect,
+      addLeft: Math.round(addRect.left),
+      histLeft: histRect ? Math.round(histRect.left) : -1,
+      histRight: histRect ? Math.round(histRect.right) : -1,
+    }
   })
-  ok('X2-4 添加卡排在「历史记录」之前', order.ok && order.addLeft < order.histLeft, JSON.stringify(order))
+  ok('X2-4 添加卡在历史记录右侧（历史记录仍为最后一张业务卡）',
+    order.ok && order.addLeft >= order.histRight, JSON.stringify(order))
   await p.screenshot({ path: `${SHOTS}/d101-b-addcard.png` })
 
   // 2e：卡片栏滚轮横向平移

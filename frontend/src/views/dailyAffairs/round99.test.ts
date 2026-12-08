@@ -58,14 +58,14 @@ test('R99-4 单分类卡片隐藏方块标签栏（>= 2 才显示）', () => {
 // ③ 卡片新增入口 + 悬浮改名/删除
 // ---------------------------------------------------------------------------
 
-test('R99-5 新增卡：第 101 轮恢复「悬停 3 秒渐显」，但不再常驻虚线框', () => {
-  // 第 101 轮明确反转：用户要求「默认隐藏、悬停任意卡片满 3 秒渐进浮现」，
-  // 但必须保留 e2e 锚点与样式类，且默认不占位。
-  assert.match(INV, /ADD_CARD_HOVER_MS = 3000/, '必须有 3000ms 阈值')
+test('R99-5 新增卡：第 102 轮定为「36px 触发条 → 200ms 原地展开」', () => {
+  // 两轮反转后定稿的形态：常驻窄触发条（可发现）+ 轻移/点击原地展开为业务卡尺寸。
+  // 既不是「常驻虚线大框」（第 99 轮），也不是「悬停 3 秒才冒出」（第 101 轮）。
+  assert.match(INV, /ADD_CARD_EXPAND_MS = 200/, '轻移阈值 200ms')
   assert.match(INV, /data-card-add-slot/, '必须保留新增槽锚点')
   assert.match(INV, /class="card-add-slot"/, '新增槽样式类必须保留')
-  assert.match(INV, /<div v-if="addCardVisible" class="card-add-slot"/,
-    '默认隐藏：由 addCardVisible 控制显隐，不常驻')
+  assert.match(INV, /data-card-add-expanded/, '必须有展开态标记（供 e2e 断言）')
+  assert.doesNotMatch(INV, /addCardVisible/, '旧的悬停显隐变量必须删除')
 })
 
 test('R99-6 卡片右上角悬浮提供「改名 / 删除」两个操作', () => {
@@ -102,16 +102,21 @@ test('R99-8 历史记录删除搜索框，筛选控件全部加宽', () => {
   assert.match(read('./businessFilter.ts'), /wide\?: boolean/, 'FilterFieldSpec 必须有 wide 字段')
 })
 
-test('R99-9 行点击打开标准详情抽屉，底部可展开源文件预览', () => {
-  assert.match(HIST, /<StandardDetailDrawer/, '必须复用全站唯一详情抽屉基座')
-  assert.match(HIST, /data-hist-detail-drawer/, '必须有抽屉锚点')
-  assert.match(HIST, /data-hist-preview-toggle/, '必须有「源文件预览」展开入口')
-  assert.match(HIST, /getKnowledgePreviewUrl/, '预览必须走预签名 URL 接口')
-  assert.match(HIST, /FilePreviewDialog/, '必须复用中台预览组件')
-  // 行点击不再只是切换选中
+test('R99-9 行点击打开详情抽屉（第 102 轮换为与发票详情 1:1 的 BusinessSplitDetailDrawer）', () => {
+  assert.match(HIST, /<BusinessSplitDetailDrawer/, '必须与发票详情同一抽屉基座')
   assert.match(HIST, /function openDetail\(/, '必须有 openDetail')
   assert.match(HIST, /@row-click="onRowClick"/)
   assert.match(HIST, /openDetail\(row\)/, '行点击必须打开详情')
+  // 旧链路（预签名 URL + FilePreviewDialog + 全屏查看）已废弃
+  assert.doesNotMatch(HIST, /getKnowledgePreviewUrl/, '不得再用预签名 URL 预览')
+  assert.doesNotMatch(HIST, /FilePreviewDialog/)
+})
+
+test('R99-9b 历史详情源文件预览由抽屉内置 DocumentPreview 承担', () => {
+  // 与发票详情完全同一条渲染链路（blob + iframe），不再自拼一套
+  const BSD = read('./BusinessSplitDetailDrawer.vue')
+  assert.match(BSD, /import DocumentPreview from '@\/components\/document-preview\.vue'/)
+  assert.match(BSD, /<DocumentPreview v-if="row" :knowledge-id="row\.knowledgeId"/)
 })
 
 // ---------------------------------------------------------------------------

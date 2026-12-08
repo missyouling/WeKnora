@@ -68,13 +68,15 @@ test('R101-4 滚动后同步左右箭头显隐状态', () => {
 // ③ 添加分类卡：默认隐藏 + 3 秒悬停渐显
 // ---------------------------------------------------------------------------
 
-test('R101-5 添加分类卡默认不渲染（不占位），悬停 3000ms 后才出现', () => {
-  assert.match(INV, /3000/, '必须有 3000ms 悬停阈值')
-  assert.match(INV, /addCardVisible/, '必须有添加卡可见态')
-  // 默认隐藏：v-if/v-show 绑定到 addCardVisible
-  assert.match(INV, /v-if="addCardVisible"|v-show="addCardVisible"/, '默认必须隐藏')
-  // 渐进淡入
-  assert.match(INV, /data-card-add-slot/)
+test('R101-5 添加卡片：第 102 轮改为「36px 触发条 → 200ms 原地展开」', () => {
+  // 第 102 轮明确反转：3 秒悬停被判定为不可发现（用户根本不知道能加卡），
+  // 改为历史记录右侧常驻窄触发条，轻移 200ms 或点击原地展开为 220×96。
+  assert.match(INV, /ADD_CARD_EXPAND_MS = 200/, '必须有 200ms 轻移阈值')
+  assert.match(INV, /addCardExpanded/, '必须有展开态')
+  assert.match(INV, /data-card-add-slot/, '必须保留 e2e 锚点')
+  // 旧的 3 秒悬停链路必须彻底消失
+  assert.doesNotMatch(INV, /ADD_CARD_HOVER_MS/, '3 秒悬停常量必须删除')
+  assert.doesNotMatch(INV, /addCardVisible/, '旧的「可见态」变量必须删除')
 })
 
 // ---------------------------------------------------------------------------
