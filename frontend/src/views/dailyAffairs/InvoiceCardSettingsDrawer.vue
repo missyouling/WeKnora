@@ -1238,6 +1238,11 @@ defineExpose({ saveAll, activeGroup })
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
+  /* 第 105 轮：横向滚动到两端时不再把滚轮/触控板惯性传给抽屉。
+     没有这一条时，胶囊滚到最右仍继续滚，外层抽屉会跟着上下跳 ——
+     用户以为「滚胶囊把整页带跑了」。contain = 允许自身滚，但不连锁外层。 */
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;      /* Firefox */
   -ms-overflow-style: none;   /* 旧 Edge */
   /* 第 102 轮：删除常驻左右渐隐遮罩。

@@ -134,6 +134,23 @@ interface UpTask {
   kid?: string
   /** 用户点击 × 删除后置位：任务从列表移除，后续解析/提取阶段据此停止 */
   cancelled?: boolean
+  /**
+   * 入队瞬间固化的目标 scope（**不可变快照**）。
+   *
+   * 为什么必须快照：上传是排队异步执行的（UPLOAD_CONCURRENCY=2 + 提取严格单飞），
+   * 而分类原本是在异步函数内部读响应式 `certTypeName` / `currentScope`。
+   * 用户在排队期间切换子标签（或父级联动改 defaultType）时，`selectedType`
+   * 被 watch 改写，后面才轮到执行的任务就用了**新标签**落库 ——
+   * 生产实证：同批 24 份只有 3 份随机串进「办公费」（其它 22 份正确）。
+   */
+  targetScope: string
+  /**
+   * 入队瞬间固化的目标分类（**不可变快照**，同上）。
+   *
+   * 铁律：执行期只读本字段，**绝对禁止**再读 `certTypeName` / `selectedType` /
+   * `props.defaultType`。这是「在哪传就落在哪」的唯一保证。
+   */
+  targetCategory: string
 }
 
 /** 工具栏实时进度项：stage 对应任务阶段 */
@@ -203,7 +220,10 @@ watch(tasks, (list) => {
   if (allDone) {
     // 仅当本批存在真正新增（success）或自动恢复重提取（recovered）的记录时才通知
     // 父组件联动刷新；其余（重复/失败）不扰动当前列表。
-    if (list.some((t) => t.status === 'success' || t.status === 'recovered')) emit('done', certTypeName.value)
+    // 上报**最后一个成功任务自己的快照分类**：整批任务可能分属不同标签
+    // （用户传完一批又切标签传下一批），读响应式会把视图带到当前标签而非实际落库卡片。
+    const lastOk = [...list].reverse().find((t) => t.status === 'success' || t.status === 'recovered')
+    if (lastOk) emit('done', lastOk.targetCategory)
     if (!autoCloseTimer) {
       autoCloseTimer = setTimeout(() => {
         emit('update:visible', false)
@@ -255,6 +275,10 @@ function addFiles(files: File[]) {
   const allowed = isInvoice.value
     ? /\.(pdf|xml|png|jpg|jpeg|webp|bmp)$/i
     : /\.(pdf|png|jpg|jpeg|webp|bmp)$/i
+  // 入队瞬间固化目标分类：此刻用户看到的「上传至 X」就是这批文件唯一的归属。
+  // 之后无论用户切标签、关弹窗、父级联动改 defaultType，都不会影响已入队的任务。
+  const targetScope = currentScope.value
+  const targetCategory = certTypeName.value
   for (const f of files) {
     if (!allowed.test(f.name)) { MessagePlugin.warning(`${f.name} 类型不支持，已跳过`); continue }
     const dup = tasks.value.some((t) => t.name === f.name && t.size === f.size)
@@ -267,6 +291,8 @@ function addFiles(files: File[]) {
       size: f.size,
       status: 'queued',
       progress: 0,
+      targetScope,
+      targetCategory,
     })
   }
   startQueued()
@@ -341,8 +367,10 @@ async function startQueued() {
 }
 
 async function runTask(t: UpTask) {
-  const scope = currentScope.value
-  const certType = certTypeName.value
+  // 只读**入队快照**，不再读 currentScope / certTypeName：
+  // 任务是排队异步执行的，读响应式会在用户切标签后串桶（第 105 轮 P0 根因）。
+  const scope = t.targetScope
+  const certType = t.targetCategory
   try {
     t.status = 'uploading'
     t.progress = 0
@@ -384,7 +412,9 @@ async function runTask(t: UpTask) {
       t.progress = 100
       t.status = 'success'
       t.msg = '数电发票已解析'
-      emit('done', certTypeName.value)
+      // 用任务快照而非响应式：父级据此切换到「文件实际落入的卡片」，
+      // 读响应式会在用户已切标签时把视图带到错误卡片。
+      emit('done', certType)
       return
     }
 
@@ -496,8 +526,9 @@ async function runTask(t: UpTask) {
  * 形成死循环。这里直接复用同一个 knowledge，改分类 + 触发重新提取。
  */
 async function handleDuplicateUpload(t: UpTask, recovery: any, existingId: string) {
-  const scope = currentScope.value
-  const certType = certTypeName.value
+  // 同样只读入队快照（详见 UpTask.targetCategory 的说明）
+  const scope = t.targetScope
+  const certType = t.targetCategory
   const reason: string = recovery?.reason || ''
 
   // ① 库中文件没有可用票据 → 自动改分类 + 重新提取

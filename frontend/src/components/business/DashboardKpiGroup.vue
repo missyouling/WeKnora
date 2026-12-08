@@ -392,6 +392,45 @@ const bindGroup = (el?: HTMLElement | null) => {
 // （真实窄窗/动画中断场景下箭头状态不随滚动更新），改为每帧设置 scrollLeft 并强制
 // 刷新箭头状态，滚动结束保证左右箭头与边界严格同步。
 // 步长固定 260px：与需求给定的滚动距离一致，且小于单卡最小宽度 200+gap，不会跳过整卡。
+/**
+ * 平滑滚到最右端（第 105 轮）。
+ *
+ * 为什么需要：最右侧的「+ 添加卡片」触发条展开成 220×96 完整卡片时，
+ * 它自己会把容器撑宽 184px，而滚动位置还停在原处 —— 展开后的卡片
+ * 有半个身子落在可视区外，用户看到的是被右边界裁掉一半的输入框。
+ * 这里在展开瞬间把 scrollLeft 推到 scrollWidth - clientWidth，
+ * 左侧卡片顺势左移，添加卡 100% 完整露出。
+ *
+ * 复用与箭头/滚轮同一条 animateTo（同一条 rAF 缓动），
+ * 不另写一套，避免三处滚动观感不一致。
+ */
+const scrollToEnd = () => {
+  const el = groupRef.value
+  if (!el) return
+  const max = el.scrollWidth - el.clientWidth
+  if (max <= 0) return
+  scrollTarget = max
+  if (!motionAllowed()) {
+    el.scrollLeft = max
+    updateArrows()
+    return
+  }
+  animateTo(max)
+  // 动画结束后再校一次：若期间容器宽度又变了（例如添加卡展开的 CSS 过渡
+  // 比本动画更慢），补滚到新的最右端，保证添加卡始终完整露出。
+  setTimeout(() => {
+    const el2 = groupRef.value
+    if (!el2) return
+    const m2 = el2.scrollWidth - el2.clientWidth
+    if (m2 > 0 && Math.abs(el2.scrollLeft - m2) > 2) {
+      scrollTarget = m2
+      animateTo(m2)
+    }
+  }, 400)
+}
+
+defineExpose({ scrollToEnd })
+
 const SCROLL_STEP = 260
 const scrollByStep = (dir: -1 | 1) => {
   const el = groupRef.value

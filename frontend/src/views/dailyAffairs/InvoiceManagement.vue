@@ -23,7 +23,7 @@
            ② 非内置卡在右上角提供悬浮操作组（改名 + 删除），比长按更易发现；
               长按仍保留为兼容入口。 -->
       <div class="overview-group">
-        <DashboardKpiGroup :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
+        <DashboardKpiGroup ref="kpiGroupRef" :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
           :long-press-ms="3000" :hover-reveal-ms="CARD_HOVER_REVEAL_MS"
           :pinned-key="deleteCardVisible ? String(deleteCardTarget?.key || '') : ''"
           @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
@@ -827,6 +827,49 @@ const ADD_CARD_EXPAND_MS = 200
 const addCardExpanded = ref(false)
 let addCardTimer: ReturnType<typeof setTimeout> | null = null
 
+/** 卡片栏组件句柄：展开添加卡时需要它把视口滚到最右（第 105 轮）。 */
+const kpiGroupRef = ref<{ scrollToEnd: () => void } | null>(null)
+
+/**
+ * 展开添加卡并把它滚进可视区（第 105 轮）。
+ *
+ * 最右侧触发条从 36px 展开成 220px 时会把容器撑宽，但滚动位置不动 ——
+ * 展开后的卡片有半个身子在可视区外（真机表现为输入框被右边界裁掉一半）。
+ * 这里在展开后等一帧（DOM 宽度已更新）再把 scrollLeft 推到最右，
+ * 左侧卡片顺势左移，添加卡完整露出。
+ */
+function expandAddCard() {
+  if (addCardExpanded.value) return
+  addCardExpanded.value = true
+  // 等**宽度真正到位**再滚。
+  //
+  // 时序陷阱（真机实测）：展开态宽度由 CSS `transition: width .18s` 驱动，
+  // scrollWidth 在过渡期间持续增长（36 → 220，容器 maxScroll 从 562 涨到 746）。
+  // 只等一两帧就调 scrollToEnd，滚到的是**过渡早期**的 maxScroll（562），
+  // 滚动结束后宽度还在长，添加卡右边缘仍被裁（实测 right 2064 > 容器 1888）。
+  //
+  // 做法：轮询等 maxScroll 稳定（连续两次相同）再滚，最多等 400ms。
+  let lastMax = -1
+  let stable = 0
+  let tickCount = 0
+  const tick = () => {
+    const el = document.querySelector('.dash-kpi-group') as HTMLElement | null
+    const max = el ? el.scrollWidth - el.clientWidth : 0
+    if (max === lastMax) stable += 1
+    else { stable = 0; lastMax = max }
+    if (stable >= 2) {
+      kpiGroupRef.value?.scrollToEnd()
+      return
+    }
+    if (++tickCount > 20) {   // 兜底：约 400ms 后无论如何滚一次
+      kpiGroupRef.value?.scrollToEnd()
+      return
+    }
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+
 function clearAddCardTimer() {
   if (addCardTimer) {
     clearTimeout(addCardTimer)
@@ -840,7 +883,7 @@ function onAddCardEnter() {
   clearAddCardTimer()
   addCardTimer = setTimeout(() => {
     addCardTimer = null
-    addCardExpanded.value = true
+    expandAddCard()
   }, ADD_CARD_EXPAND_MS)
 }
 
@@ -855,7 +898,7 @@ function onAddCardLeave() {
 function onAddCardClick() {
   if (addCardEditing.value) return
   clearAddCardTimer()
-  addCardExpanded.value = true
+  expandAddCard()
   startAddCard()
 }
 

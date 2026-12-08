@@ -3270,8 +3270,12 @@ func (h *BusinessExtractHandler) enqueueBusinessExtract(
 	if err != nil {
 		return "", fmt.Errorf("marshal payload: %w", err)
 	}
+	// 第 105 轮：MaxRetry 从 2 提到 3，与 service.MaxExtractTransientRetries 对齐 ——
+	// 需求是「普通失败最多自动重试 3 次（3s→6s→12s）」。限流错误在
+	// ProcessBusinessExtract 里被显式短路（返回 nil 不重试），因此放大这个
+	// 上限不会让 429 被反复短打。
 	task := asynq.NewTask(types.TypeBusinessExtract, payloadBytes,
-		asynq.Queue(types.QueueDefault), asynq.MaxRetry(2), asynq.Timeout(extractionTimeout))
+		asynq.Queue(types.QueueDefault), asynq.MaxRetry(service.MaxExtractTransientRetries()), asynq.Timeout(extractionTimeout))
 	info, err := h.asynqClient.Enqueue(task)
 	if err != nil {
 		return "", fmt.Errorf("enqueue task: %w", err)
@@ -3316,10 +3320,22 @@ func (h *BusinessExtractHandler) ProcessBusinessExtract(ctx context.Context, t *
 	}
 	if runErr != nil {
 		// 失败状态已由 core 内 mergeFailedStateMeta 落库（failed），保证 UI 不再长时间
-		// 停在「提取中」。瞬时模型故障（HTTP 5xx / 超时 / 网络瞬断等）返回 error 交给
-		// asynq 按投递时的 MaxRetry(2) 自动重试（重试成功会把状态覆盖为 success）；
-		// 业务性失败（无文本 / 未识别为发票 / 解析错误 / panic）返回 nil 不重试烧 token。
+		// 停在「提取中」。
+		//
+		// 第 105 轮：重试策略按**错误类型严格分流**（此前一律交给 asynq 的
+		// MaxRetry(2) 盲目重试，限流被反复短打 → 真机配额被彻底打爆）。
+		//   · 限流（429/1302/rate limit/限流）：**不**返回 error 给 asynq。
+		//     限流的长冷却由 service.sleepRateLimitBackoff 在调用层完成
+		//     （3/6/12/24/45/45s），这里再叠 asynq 的短重试只会更密地打接口。
+		//   · 普通瞬时失败（5xx/超时/网络瞬断）：交给 asynq 按 MaxRetry 重试，
+		//     退避序列由 service.ExtractTransientBackoff 定义（3s→6s→12s，共 3 次）。
+		//   · 业务性失败（无文本/未识别为发票/解析错误/panic）：不重试烧 token。
 		logger.Errorf(ctx, "Business extract task failed: scope=%s knowledge=%s err=%v", p.Scope, p.KnowledgeID, runErr)
+		if service.IsExtractRateLimitError(runErr) {
+			logger.Warnf(ctx, "Business extract hit rate limit, NOT retrying via asynq (long cooldown handled inside): scope=%s knowledge=%s",
+				p.Scope, p.KnowledgeID)
+			return nil
+		}
 		if shouldRetryBusinessExtract(runErr) && retryBudgetLeft(ctx) {
 			retried, _ := asynq.GetRetryCount(ctx)
 			logger.Warnf(ctx, "Business extract task will be retried by asynq: scope=%s knowledge=%s retried=%d", p.Scope, p.KnowledgeID, retried)

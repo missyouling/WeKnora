@@ -3295,6 +3295,45 @@ func resetKnowledgeForReparse(knowledge *types.Knowledge, kb *types.KnowledgeBas
 	// UpdateKnowledge deliberately omits pending_subtasks_count, so callers
 	// must still persist this reset through an explicit column update.
 	knowledge.PendingSubtasksCount = 0
+	// 第 105 轮：重解析必须同步把提取状态打回 pending 并清掉旧报错。
+	//
+	// 事故形态（生产实证）：列表里同时显示「解析状态=解析中」与
+	// 「提取状态=提取失败」。根因是本函数只重置 parse_status / error_message，
+	// **从未动过 custom_metadata 里的 extract_status** —— 上一轮的失败红字
+	// 就一直挂在新一轮解析旁边，用户以为「刚上传就失败了」。
+	//
+	// 语义边界：
+	//   · extract_status → pending（提取要等解析完成才允许发起）；
+	//   · extract_error  → 清空（旧报错对新一轮无意义）；
+	//   · invoices       → **保留**。提取要等 parse_status=completed 才跑，
+	//     中间这段列表仍需要展示上一次的票面数据，清空会让整行变空白。
+	//   · invoice_category / fleet_cert_type → **绝不触碰**（用户上传时选的分类，
+	//     由 mergeInvoiceMetaPreservingUserKeys 保护，这里也不能动）。
+	resetExtractStatusForReparse(knowledge)
+}
+
+// resetExtractStatusForReparse 把 custom_metadata 中的提取状态重置为 pending。
+//
+// 只改 extract_status 与 extract_error 两个键，其余键（分类、invoices、scope）
+// 原样保留 —— 分类是用户资产，invoices 是待覆盖的上一轮展示数据。
+func resetExtractStatusForReparse(knowledge *types.Knowledge) {
+	if knowledge == nil {
+		return
+	}
+	meta := map[string]interface{}{}
+	if len(knowledge.Metadata) > 0 {
+		if err := json.Unmarshal([]byte(knowledge.Metadata), &meta); err != nil || meta == nil {
+			// metadata 损坏时不要整体丢弃（里面有用户分类），只补 extract_status
+			meta = map[string]interface{}{}
+		}
+	}
+	meta["extract_status"] = "pending"
+	meta["extract_error"] = ""
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return
+	}
+	knowledge.Metadata = types.JSON(raw)
 }
 
 // CancelKnowledgeParse marks an in-progress parse as cancelled by the user.

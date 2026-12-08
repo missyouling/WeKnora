@@ -440,13 +440,34 @@ const isLongLabel = (f: DetailFieldMeta): boolean => {
   // 带括号单位的短名（`电梯费(元)` = 6 字）在 84px 里也放不下
   return /[(（][^)）]{1,10}[)）]/.test(label)
 }
-const fieldClassOf = (f: DetailFieldMeta) => ({
-  'bsd-field--full': isLongType(f) || f.dataType === 'textarea' || f.dataType === 'attachment'
+/**
+ * 是否「值可能多行」的字段（第 105 轮）。
+ *
+ * 判定两类：
+ *   ① 结构上就是长文本（textarea / attachment / long-text / 多值）；
+ *   ② 语义上是报错说明（`异常说明` / errorNote）—— 它是红色长句，最容易换行，
+ *      也是真机上「label 比首行低半行」被用户直接看到的那一处。
+ *
+ * 命中的行改为顶部对齐，label 与值首行共享同一条基线。
+ */
+const MULTILINE_FIELD_NAMES = new Set(['errorNote', 'error_note', 'extractError', 'extract_error'])
+const isMultilineValue = (f: DetailFieldMeta): boolean => {
+  const name = String(f?.name || '')
+  if (MULTILINE_FIELD_NAMES.has(name)) return true
+  if (f?.dataType === 'textarea' || f?.dataType === 'attachment' || (f as any)?.dataType === 'multi') return true
+  const label = String(f?.label || '').trim()
+  return label === '异常说明'
+}
+const fieldClassOf = (f: DetailFieldMeta) => ({  'bsd-field--full': isLongType(f) || f.dataType === 'textarea' || f.dataType === 'attachment'
     || isLongTextField(f) || f.name === 'fileName'
     || FULL_WIDTH_FIELDS.has(String(f.name || ''))
     || (f as any).dataType === 'multi',
   // 长字段名（含单位）单独换行；其余短字段保持同行紧凑排布
   'bsd-field--long-label': isLongLabel(f),
+  // 第 105 轮：多行值字段（异常说明这类红色长报错）改为**顶部对齐**。
+  // 旧样式 `.t-form__item { align-items: center }` 会把 label 垂直居中到
+  // 多行报错的中间，视觉上「异常说明」比首行文字低半行（真机 4~6px 偏差）。
+  'bsd-field--multiline': isMultilineValue(f),
 })
 /** 第 64 轮：两列布局的网格类（CSS 侧只做列定义切换，行距同源）。 */
 const fieldsClass = computed(() => ({ 'bsd-fields--two': props.twoColumn }))
@@ -619,6 +640,23 @@ function close() {
   justify-content: flex-start;
   text-align: left;
   line-height: 18px;
+}
+/* 第 105 轮：多行值字段（异常说明这类红色长报错）顶部对齐。
+   旧样式 align-items:center 会把 label 居中到整段报错的中线，
+   多行时「异常说明」明显比首行低 4~6px（真机可见）。
+   改为 flex-start 后 label 与值首行共享同一条基线；
+   同时给 label 固定 line-height，保证与上方「上传时间」等单行字段中线一致。 */
+.bsd-fields :deep(.bsd-field--multiline) {
+  align-items: flex-start;
+}
+.bsd-fields :deep(.bsd-field--multiline > .t-form__label) {
+  align-items: flex-start;
+  /* 与值首行的 line-height 对齐：label 自身不再垂直居中 */
+  line-height: 20px;
+  padding-top: 0;
+}
+.bsd-fields :deep(.bsd-field--multiline > .t-form__controls) {
+  align-items: flex-start;
 }
 /* 极窄态兜底：单列时（每列 <290px）所有字段统一换行，避免控件被压扁 */
 @container (max-width: 600px) {

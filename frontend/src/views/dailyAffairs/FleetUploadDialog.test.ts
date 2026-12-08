@@ -71,6 +71,11 @@ test('全部任务结束后自动关闭弹窗：延迟 emit update:visible false
   // 终态含 duplicate（重复上传）与 recovered（命中库内已有文件并自动恢复），
   // 二者也算"结束"，否则弹窗会永远停在最后一条重复任务上不关闭。
   assert.match(dialog, /list\.every\(\(t\) => t\.status === 'success' \|\| t\.status === 'failed' \|\| t\.status === 'duplicate' \|\| t\.status === 'recovered'\)/)
-  // 仅真正新增/自动恢复时才通知父组件刷新，纯重复不扰动当前列表
-  assert.match(dialog, /list\.some\(\(t\) => t\.status === 'success' \|\| t\.status === 'recovered'\)/)
+  // 仅真正新增/自动恢复时才通知父组件刷新，纯重复不扰动当前列表。
+  // 第 105 轮：上报值改为「最后一个成功任务自己的快照分类」——整批任务可能
+  // 分属不同标签，读响应式会把视图带到当前标签而非实际落库卡片。
+  assert.match(dialog, /find\(\(t\) => t\.status === 'success' \|\| t\.status === 'recovered'\)/,
+    '必须仍只挑 success/recovered 才通知')
+  assert.match(dialog, /emit\('done', lastOk\.targetCategory\)/,
+    '上报必须是任务快照分类，不得读响应式 certTypeName')
 })

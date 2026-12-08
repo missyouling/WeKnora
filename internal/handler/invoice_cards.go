@@ -276,12 +276,14 @@ func (h *FleetHandler) buildInvoiceCardDTOs(ctx context.Context, groups []types.
 	}
 	// 记录数单独统计：只在列表接口需要，且 countFleetCategoryRefs 是逐条 JSON 解析，
 	// 分类多时较慢 —— 这里一次性算完，避免前端为每张卡各发一次请求。
+	//
+	// 第 105 轮：改为**一次扫描 + 内存归并**（invoiceCategoryRefCounts）。
+	// 旧实现对每个分类各做一次 `CAST(custom_metadata AS TEXT) LIKE '%名%'` 全表扫描
+	// + 全量反序列化，9 个分类实测 53 秒，页面一直停在骨架屏（真机事故）。
+	refCounts := h.invoiceCategoryRefCounts(ctx)
 	for i := range out {
 		for j := range out[i].Categories {
-			n, err := h.countFleetCategoryRefs(ctx, "invoice", out[i].Categories[j].Name)
-			if err == nil {
-				out[i].Categories[j].RecordCount = n
-			}
+			out[i].Categories[j].RecordCount = refCounts[strings.TrimSpace(out[i].Categories[j].Name)]
 		}
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].SortOrder < out[b].SortOrder })
