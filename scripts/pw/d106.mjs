@@ -174,21 +174,40 @@ try {
   // =========================================================================
   await clickCard('其它票据')
   await sleep(2500)
-  // 勾选第一行
+  // 勾选第一行 → **轮询等浮动栏按钮挂载且可用**。
+  //
+  // 真机取证（与 d105 同一根因）：浮动栏走 v-if，未选中时按钮根本不在 DOM；
+  // 且 `.t-checkbox` 外层 div 的 click 不保证切换。必须点 __input 再等按钮就绪。
   const picked = await p.evaluate(() => {
-    const cb = document.querySelector('.doc-table tbody tr .t-checkbox')
+    const cb = document.querySelector('.doc-table tbody .t-checkbox__input, .doc-table tbody input[type="checkbox"]')
     if (!cb) return false
-    cb.click()
+    const checked = cb.checked || cb.closest('.t-checkbox')?.classList.contains('t-is-checked') || false
+    if (!checked) cb.click()
     return true
   })
-  await sleep(1200)
+  let batchReady = false
+  for (let i = 0; i < 20; i++) {
+    batchReady = await p.evaluate(() => {
+      const b = document.querySelector('[data-invoice-batch-reextract]')
+      if (!b || b.disabled) return false
+      const r = b.getBoundingClientRect()
+      return r.width > 0 && r.height > 0
+    }).catch(() => false)
+    if (batchReady) break
+    await sleep(250)
+  }
 
-  const reBtn = p.locator('[data-hist-batch-reextract], .batch-actions button:has-text("重新提取")').first()
   let popupInfo = null
-  if (picked) {
-    // 优先点业务列表浮动栏的重新提取
-    const bizBtn = p.locator('button:has-text("重新提取")').first()
-    await bizBtn.click({ timeout: 15000 }).catch(() => {})
+  if (picked && batchReady) {
+    // **必须用真实鼠标按视口坐标点击**：locator.click 会被残留遮罩判「被遮挡」，
+    // force:true 内部 hit-test 仍失败，dispatchEvent 的合成坐标不驱动 TDesign 定位。
+    const rect = await p.evaluate(() => {
+      const b = document.querySelector('[data-invoice-batch-reextract]')
+      if (!b) return null
+      const r = b.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+    if (rect) await p.mouse.click(rect.x, rect.y)
     await sleep(1200)
     popupInfo = await p.evaluate(() => {
       const pop = document.querySelector('.cc-extra') || document.querySelector('.t-popup__content')
@@ -217,8 +236,18 @@ try {
 
   // 点「仅提取」→ 断言不发 reparse
   const beforeReparse = reparseCalls.length
-  const onlyBtn = p.locator('.cc-extra button:has-text("仅提取")').first()
-  const clickedOnly = await onlyBtn.click({ timeout: 10000 }).then(() => true).catch(() => false)
+  let clickedOnly = false
+  const onlyRect = await p.evaluate(() => {
+    const btn = Array.from(document.querySelectorAll('.cc-extra button'))
+      .find((x) => (x.innerText || '').trim() === '仅提取')
+    if (!btn) return null
+    const r = btn.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })
+  if (onlyRect) {
+    await p.mouse.click(onlyRect.x, onlyRect.y)
+    clickedOnly = true
+  }
   await sleep(4000)
   ok('B4 点「仅提取」不触发 reparse 请求',
     clickedOnly && reparseCalls.length === beforeReparse,
