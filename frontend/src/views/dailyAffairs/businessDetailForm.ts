@@ -51,6 +51,11 @@ export interface DetailFieldMeta {
   selectLike?: boolean
   /** 空候选时的占位文案（默认「暂无可选项」）。 */
   emptyPlaceholder?: string
+  /**
+   * 枚举多选（第 108 轮）：true 时抽屉渲染 `t-select multiple`，
+   * 表单值为 string[]；缺省 = 单选（值仍是单个字符串）。
+   */
+  multiple?: boolean
 }
 
 /** 详情表单三个核心字段：永远排在最顶部且完整可见 */
@@ -223,12 +228,27 @@ export function buildDetailFieldDefs(
       if (seenTax.has('tax')) continue
       seenTax.add('tax')
     }
-    out.push({
+    const meta: DetailFieldMeta = {
       name: key,
       label: x.label,
       dataType: x.dataType,
       remarkPart: x.remarkPart || '',
-    })
+    }
+    // 第 108 轮：枚举字段把可选值带进详情表单。
+    // 放在这里而不是渲染层去 subs 里翻：详情抽屉只认 DetailFieldMeta[]，
+    // 让它反查分类配置会把「一份数据两个入口」的耦合重新引进来。
+    if (x.dataType === 'enum') {
+      if (x.enumOptions?.length) {
+        meta.options = x.enumOptions
+        if (x.enumMultiple) meta.multiple = true
+      } else {
+        // 尚未配选项：渲染**禁用下拉**而不是自由文本输入框。
+        // 退回文本框会让用户填出范围外的值，保存后再回设置抽屉对不上任何选项。
+        meta.selectLike = true
+        meta.emptyPlaceholder = '该枚举字段尚未配置选项'
+      }
+    }
+    out.push(meta)
   }
 
   // 核心字段强制置顶（按 CORE_INVOICE_FIELDS 顺序），其余保持原序

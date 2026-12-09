@@ -145,6 +145,15 @@ type FleetRecord struct {
 
 func (FleetRecord) TableName() string { return "fleet_records" }
 
+// FleetEnumOption 枚举字段（data_type=enum）的一个可选值（第 108 轮）。
+//
+// Enabled 用指针：存量 subs JSON 没有这个键，nil 必须视为「启用」，
+// 否则一上线所有历史选项会被判为禁用而从下拉里消失。
+type FleetEnumOption struct {
+	Label   string `json:"label"`
+	Enabled *bool  `json:"enabled,omitempty"`
+}
+
 // FleetItemSubField 明细（data_type=items 字段）的子列定义。
 // Key 为业务语义键（如通行费 plate_no/travel_from；电费 spec/unit/qty/price），
 // 由分类字段配置携带、随 subs JSON 透传，前端明细区按此动态渲染列与回显，
@@ -183,6 +192,15 @@ type FleetCategorySub struct {
 	Builtin bool `json:"builtin,omitempty"`
 	// SubFields 明细子列定义（仅 data_type=items 时使用）；随 subs JSONB 一并持久化。
 	SubFields []FleetItemSubField `json:"sub_fields,omitempty"`
+	// EnumOptions 枚举可选值（仅 data_type=enum 时使用，第 108 轮）。
+	//
+	// 与 SubFields 同一条持久化通道（subs JSONB），因此重启、迁移、导出导入都不会丢。
+	// 不按 DataType 门控读取：用户把类型改回 text 再切回 enum 时选项要能原样恢复，
+	// 门控会在中间那次保存里把配置抹掉。
+	EnumOptions []FleetEnumOption `json:"enum_options,omitempty"`
+	// EnumMultiple 是否多选（仅 data_type=enum 有意义）。false 为单选。
+	// omitempty 保证普通字段的序列化形态与新增前逐字节一致。
+	EnumMultiple bool `json:"enum_multiple,omitempty"`
 	// Filterable 是否出现在**筛选栏**（第 29 轮）。
 	//
 	// 语义与 IsDefault（列表默认显示）完全独立：一个分类可能有 20 个字段，

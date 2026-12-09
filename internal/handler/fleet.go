@@ -1264,6 +1264,9 @@ var fleetSubDataTypes = map[string]bool{
 	// 白名单漏了它会被静默降级成 text —— 真机表现「责任限额的金额显示为单行文本」。
 	"amount": true,
 	"date": true, "array": true, "items": true,
+	// 第 108 轮：枚举。白名单漏了它会被静默降级成 text ——
+	// 真机表现「字段定义里选的是枚举，保存刷新后变回单行文本，选项却还在」。
+	"enum": true,
 }
 
 // sanitizeFleetSubs 校验并修正字段定义（subs）。
@@ -1312,6 +1315,27 @@ func sanitizeFleetSubs(subs []types.FleetCategorySub) ([]types.FleetCategorySub,
 		// ——「界面能填、保存无效」（第 44 轮）。
 		if sub.Width < 0 || sub.Width > 600 {
 			sub.Width = 0
+		}
+		// 第 108 轮：枚举选项同样在入口清洗（与前端 normalizeEnumOptions 同口径）。
+		// 空文案会让下拉出现一个点不动的空项；重复项让用户分不清选了哪一个。
+		if len(sub.EnumOptions) > 0 {
+			cleaned := make([]types.FleetEnumOption, 0, len(sub.EnumOptions))
+			seenOpt := make(map[string]bool, len(sub.EnumOptions))
+			for _, o := range sub.EnumOptions {
+				label := strings.TrimSpace(o.Label)
+				if label == "" || seenOpt[label] {
+					continue
+				}
+				seenOpt[label] = true
+				if len([]rune(label)) > 40 {
+					label = string([]rune(label)[:40])
+				}
+				cleaned = append(cleaned, types.FleetEnumOption{Label: label, Enabled: o.Enabled})
+				if len(cleaned) >= 50 {
+					break
+				}
+			}
+			sub.EnumOptions = cleaned
 		}
 		out = append(out, sub)
 	}

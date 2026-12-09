@@ -172,6 +172,9 @@ export function buildFleetColumns(
           return n > 0 ? `${n} 个` : ''
         }
         if (dataType === 'month') return String(v).slice(0, 7)
+        // 第 108 轮：多选枚举存的是 string[]，直接落 String(v) 会显示成
+        // `高中,大学`（甚至 `["高中"]`）。列表/目录/打印同源，统一用顿号紧凑展示。
+        if (Array.isArray(v)) return v.map((x) => String(x ?? '').trim()).filter(Boolean).join('、')
         if (dataType === 'number') {
           // 金额语义：千分位 + 两位小数（列表金额必须带千分位，52,015.90 才读得出来）；
           // 其余数量原值，纯整数不补 .00

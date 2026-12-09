@@ -28,6 +28,8 @@ export const DATA_TYPE_LABEL: Record<string, string> = {
   month: '月份',
   status: '状态',
   attachment: '附件',
+  /** 第 108 轮：枚举。真实类型行会再拼上可选值与单/多选口径。 */
+  enum: '枚举',
 }
 
 export interface PromptField {
@@ -37,6 +39,15 @@ export interface PromptField {
   enabled?: boolean
   required?: boolean
   group?: string
+  /**
+   * 枚举可选值（仅 dataType=enum，第 108 轮）。
+   *
+   * 必须出现在提示词里：只写「枚举」而不给范围时，模型会自由发挥
+   * （把「大学」写成「本科」），值落到下拉之外，编辑抽屉回显就是空白。
+   */
+  enumOptions?: readonly string[]
+  /** 枚举是否多选；缺省 = 单选。 */
+  enumMultiple?: boolean
 }
 
 /** 按基础 / 扩展把字段切成两段，保持各自原有顺序（顺序即用户拖拽后的顺序）。 */
@@ -94,7 +105,12 @@ export function buildExtractPrompt(input: {
   const subject = scope ? `「${scope}」` : '当前单据'
 
   const lines = enabled.map((f, i) => {
-    const type = DATA_TYPE_LABEL[f.dataType] || f.dataType || '单行文本'
+    // 枚举：类型描述直接换成「枚举(单选)，可选值：[…]」，
+    // 不再拼「枚举，枚举(单选)…」这种同词重复。
+    const opts = (f.enumOptions || []).map((o) => String(o ?? '').trim()).filter(Boolean)
+    const type = f.dataType === 'enum' && opts.length
+      ? `枚举(${f.enumMultiple ? '多选' : '单选'})，可选值：${opts.join(' / ')}`
+      : DATA_TYPE_LABEL[f.dataType] || f.dataType || '单行文本'
     const tags = [type]
     if (f.required) tags.push('必填')
     const rule = String(input.rules?.[f.name] || '').trim()

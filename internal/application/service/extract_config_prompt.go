@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -17,6 +18,44 @@ func EnabledExtractFieldNames(fields []types.ExtractFieldConfig) []string {
 		names = append(names, n)
 	}
 	return names
+}
+
+// enumSchemaFragment 生成枚举字段的 JSON Schema 片段（第 108 轮）。
+//
+// 单选：{"type": "string", "enum": [...], "description": "枚举(单选)，可选值：[a, b]"}
+// 多选：{"type": "array", "items": {"type": "string", "enum": [...]}, "description": "枚举(多选)，…"}
+//
+// 没有配置选项时退化为普通字符串：输出空的 `"enum": []` 会被部分模型直接拒收
+// （OpenAI 兼容层会报参数校验错误），整次提取直接失败，比不写枚举更糟。
+func enumSchemaFragment(f types.ExtractFieldConfig) string {
+	labels := make([]string, 0, len(f.EnumOptions))
+	for _, o := range f.EnumOptions {
+		if v := strings.TrimSpace(o); v != "" {
+			labels = append(labels, v)
+		}
+	}
+	if len(labels) == 0 {
+		return `"type": "string"`
+	}
+	// 逐项 JSON 转义后按 ", " 拼接：标签可能含引号/反斜杠，
+	// 整段 json.Marshal 会把逗号也压紧成 `["a","b"]`，提示词里可读性差。
+	quoted := make([]string, 0, len(labels))
+	for _, l := range labels {
+		b, err := json.Marshal(l)
+		if err != nil {
+			return `"type": "string"`
+		}
+		quoted = append(quoted, string(b))
+	}
+	list := "[" + strings.Join(quoted, ", ") + "]"
+	mode := "单选"
+	shape := `"type": "string", "enum": ` + list
+	if f.EnumMultiple {
+		mode = "多选"
+		shape = `"type": "array", "items": {"type": "string", "enum": ` + list + `}`
+	}
+	brief := strings.Join(labels, ", ")
+	return shape + `, "description": "枚举(` + mode + `)，可选值：[` + brief + `]"`
 }
 
 // BuildFieldsSchema 生成 JSON Schema 片段：严格约束输出字段名与类型，
@@ -41,6 +80,11 @@ func BuildFieldsSchema(fields []types.ExtractFieldConfig) string {
 			sb.WriteString(`"type": "number"`)
 		case "date":
 			sb.WriteString(`"type": "string", "format": "date"`)
+		case "enum":
+			// 第 108 轮：枚举字段把可选范围写进 Schema。
+			// 只给 `"type": "string"` 时模型会自由发挥（把「大学」写成「本科」），
+			// 值落到下拉之外的选项上，编辑抽屉回显就变成空白。
+			sb.WriteString(enumSchemaFragment(f))
 		default:
 			sb.WriteString(`"type": "string"`)
 		}

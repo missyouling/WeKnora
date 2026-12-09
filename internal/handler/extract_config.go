@@ -239,7 +239,11 @@ func (h *BusinessExtractHandler) GetExtractConfig(c *gin.Context) {
 		if scope == types.FleetCategoryScopeInvoice && certType != "" {
 			if synth := h.synthesizeInvoiceRuleConfig(ctx, certType); synth != nil {
 				// 第 107 轮：一并回传内置业务 Prompt，供前端「恢复内置默认」使用
-				c.JSON(http.StatusOK, gin.H{"success": true, "data": withBuiltinPrompt(synth, scope, certType)})
+				// 第 108 轮：再回传本次提取实际会注入的 {{fields_schema}}（含枚举可选值），
+				// 让用户在高级模式里看到的就是模型真正收到的约束。
+				data := withBuiltinPrompt(synth, scope, certType)
+				data = attachFieldsSchema(data, h.fieldsSchemaPreview(ctx, synth, scope, certType))
+				c.JSON(http.StatusOK, gin.H{"success": true, "data": data})
 				return
 			}
 		}
@@ -264,7 +268,9 @@ func (h *BusinessExtractHandler) GetExtractConfig(c *gin.Context) {
 	if scope == EnergyScope && ec != nil && certType != "" {
 		ec = h.alignEnergyConfigWithSubs(ctx, ec, certType)
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": withBuiltinPrompt(ec, scope, certType)})
+	// 第 108 轮：{{fields_schema}} 预览（含枚举措注入后的可选范围）
+	data := attachFieldsSchema(withBuiltinPrompt(ec, scope, certType), h.fieldsSchemaPreview(ctx, ec, scope, certType))
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": data})
 }
 
 // alignExtractConfigWithCategory 把一份提取规则配置按**最新分类 subs** 对齐（只改内存副本）。
@@ -397,6 +403,11 @@ func extractTypeOfSubDataType(dataType string) string {
 		return "items"
 	case "textarea":
 		return "textarea"
+	// 第 108 轮：枚举原样保留（与前端 fieldTypeOfSub 同口径）。
+	// 归一成 string 会让提取规则面板显示「单行文本」，用户在字段定义里
+	// 明明选了枚举，两处口径对不上。
+	case "enum":
+		return "enum"
 	default:
 		return "string"
 	}

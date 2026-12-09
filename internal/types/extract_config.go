@@ -15,6 +15,11 @@ type ExtractFieldConfig struct {
 	// SubFields 明细行子列口径（仅 Type=items 时使用）：提取时由 handler 从分类
 	// categories.subs 的 items 字段实时注入（单一权威源），用于生成明细行 JSON Schema。
 	SubFields []FleetItemSubField `json:"sub_fields,omitempty"`
+	// EnumOptions 枚举可选值（仅 Type=enum 时使用，第 108 轮）：由 handler 从分类
+	// categories.subs 的 enum 字段注入**启用项**，用于在 {{fields_schema}} 里写出可选范围。
+	EnumOptions []string `json:"enum_options,omitempty"`
+	// EnumMultiple 是否多选（仅 Type=enum 有意义）。true 时 Schema 生成 array + items.enum。
+	EnumMultiple bool `json:"enum_multiple,omitempty"`
 }
 
 // KbExtractConfig 用户可配置的字段提取规则（知识库 × scope × 证照类型维度）。

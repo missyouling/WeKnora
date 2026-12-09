@@ -596,6 +596,9 @@ const typeOptions = [
   { label: '数组', value: 'array' },
   { label: '日期', value: 'date' },
   { label: '数字', value: 'number' },
+  // 第 108 轮：枚举。可选值以「字段定义」里的配置为准（提取时由后端从分类注入），
+  // 这里只负责让面板显示的品类型与字段定义一致。
+  { label: '枚举', value: 'enum' },
 ]
 const slots = ['{{fields_schema}}', '{{document_text}}']
 

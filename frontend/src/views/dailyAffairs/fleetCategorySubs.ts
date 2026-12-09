@@ -28,15 +28,32 @@ export interface FleetCategorySub {
   enabled: boolean
   /** 列表默认展示（与 filterable 完全独立）。 */
   is_default: boolean
-  /** text | textarea | number | date | array | items */
+  /** text | textarea | number | date | array | items | enum */
   data_type: string
   /** 列表列宽（px）：0=按内容自适应。 */
   width?: number
   /** 系统内置字段：禁止删除（可改文案/宽度）。 */
   builtin?: boolean
   sub_fields?: EditableSubField[]
+  /** 枚举可选值（仅 data_type=enum，第 108 轮）。 */
+  enum_options?: EnumOptionPayload[]
+  /** 是否多选（仅 data_type=enum 有意义）；缺省/false = 单选。 */
+  enum_multiple?: boolean
   /** 是否出现在筛选栏（第 29 轮）。 */
   filterable?: boolean
+}
+
+/** 枚举可选值（后端 JSONB 形态，snake_case 键）。 */
+export interface EnumOptionPayload {
+  label: string
+  /** 缺省 = 启用；只有显式关闭才落 false（与 sub_fields 同口径）。 */
+  enabled?: boolean
+}
+
+/** 枚举可选值（前端编辑态形态）。 */
+export interface EditableEnumOption {
+  label: string
+  enabled?: boolean
 }
 
 /** 明细子列（前端编辑态形态）。 */
@@ -107,6 +124,15 @@ export interface EditableField {
   /** 仅 dataType === 'items' 时有值；随 subs 一并持久化，是明细子列的权威源。 */
   subFields?: EditableSubField[]
   /**
+   * 枚举可选值（第 108 轮，仅 dataType === 'enum' 时使用）。
+   *
+   * 不按 dataType 门控存取：用户把类型改回 text 再切回 enum 时选项要能原样恢复，
+   * 门控会在中间那次保存里把配置静默抹掉。
+   */
+  enumOptions?: EditableEnumOption[]
+  /** 是否多选（缺省/false = 单选）。 */
+  enumMultiple?: boolean
+  /**
    * 业务分组（仅能耗类 scope 使用；空 = 主分组/未分组）。
    *
    * 市电账单一个分类下挂 12 个费用分项（账单概况/市场化购电费/…），共 79+ 字段。
@@ -157,6 +183,10 @@ export interface SubPayload {
     rule?: string
     regex?: string
   }>
+  /** 枚举可选值（仅 data_type=enum；空不下发）。 */
+  enum_options?: EnumOptionPayload[]
+  /** 是否多选；只有 true 才下发（false 与缺省同形）。 */
+  enum_multiple?: boolean
   /** 业务分组键（仅能耗类 scope；空/缺省 = 无分组，与改造前数据结构一致）。 */
   group?: string
   /** 分组中文名。 */
@@ -169,6 +199,9 @@ export interface SubPayload {
 
 const SUB_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 const MAX_SUB_FIELDS = 64
+/** 枚举选项上限：单项 40 字、单字段 50 项（见 normalizeEnumOptions）。 */
+const MAX_ENUM_LABEL = 40
+const MAX_ENUM_OPTIONS = 50
 // 列宽上限（第 31 轮从 400 放宽到 600）：长文本字段（经营地址/经营范围）需要更宽，
 // 与设置面板输入框 max 保持一致，避免「界面能填 600、保存却被悄悄截成 400」。
 const MAX_WIDTH = 600
@@ -305,6 +338,38 @@ export function normalizeSubFields(raw: unknown): EditableSubField[] {
 }
 
 /**
+ * 清洗枚举选项（第 108 轮）。
+ *
+ * 与 `normalizeSubFields` 同口径：不抛异常，脏数据最坏结果是少几个选项，
+ * 而不是整块面板打不开。兼容字符串形态（历史上选项可能被写成 `["小学","初中"]`）。
+ *
+ * 上限 50 项 / 单项 40 字：枚举是给人选的下拉，不是自由文本仓库；
+ * 超长的值会让下拉宽度失控、也会让 {{fields_schema}} 里那一行变成一大段。
+ */
+export function normalizeEnumOptions(raw: unknown): EditableEnumOption[] {
+  if (!Array.isArray(raw)) return []
+  const out: EditableEnumOption[] = []
+  const seen = new Set<string>()
+  for (const it of raw) {
+    const r = it === null || it === undefined
+      ? ''
+      : typeof it === 'object'
+        ? String((it as Record<string, unknown>).label ?? (it as Record<string, unknown>).value ?? '')
+        : String(it)
+    const label = r.trim().slice(0, MAX_ENUM_LABEL)
+    if (!label || seen.has(label)) continue
+    seen.add(label)
+    const opt: EditableEnumOption = { label }
+    if (typeof it === 'object' && it !== null && (it as Record<string, unknown>).enabled === false) {
+      opt.enabled = false
+    }
+    out.push(opt)
+    if (out.length >= MAX_ENUM_OPTIONS) break
+  }
+  return out
+}
+
+/**
  * subs（后端形态）→ 编辑态字段列表。
  * 容忍三种脏输入：字符串名（旧 seed 形态）、缺字段、重复名。
  */
@@ -330,6 +395,7 @@ export function fromSubsPayload(raw: unknown): EditableField[] {
     const dataType = String(r.data_type ?? r.dataType ?? 'text').trim() || 'text'
     const width = Number(r.width)
     const subFields = normalizeSubFields(r.sub_fields)
+    const enumOptions = normalizeEnumOptions(r.enum_options ?? r.enumOptions)
     const label = String(r.label ?? '').trim()
     const field: EditableField = {
       name,
@@ -395,6 +461,12 @@ export function fromSubsPayload(raw: unknown): EditableField[] {
     }
     // sub_fields 只在 items 字段上有意义；其他字段携带它属于脏数据，丢弃。
     if (dataType === 'items' && subFields.length) field.subFields = subFields
+    // 枚举配置**不按 dataType 门控**：类型在 text ⇄ enum 之间来回切换时，
+    // 选项必须能原样恢复（门控会在中间那次保存里把用户配好的选项抹掉）。
+    if (enumOptions.length) field.enumOptions = enumOptions
+    if (r.enum_multiple === true || (r as Record<string, unknown>).enumMultiple === true) {
+      field.enumMultiple = true
+    }
     out.push(field)
   }
   return out
@@ -478,6 +550,16 @@ export function toSubsPayload(fields: readonly EditableField[]): SubPayload[] {
         return out
       })
     }
+    const enumOpts = normalizeEnumOptions(f.enumOptions)
+    // omitempty 语义：空选项 / 单选都不下发，非枚举字段的序列化形态与改造前逐字节一致。
+    if (enumOpts.length) {
+      payload.enum_options = enumOpts.map((o) => {
+        const oo: EnumOptionPayload = { label: o.label }
+        if (o.enabled === false) oo.enabled = false
+        return oo
+      })
+    }
+    if (f.enumMultiple === true) payload.enum_multiple = true
     out.push(payload)
   }
   return out

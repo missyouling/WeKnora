@@ -1421,6 +1421,14 @@ const loadKb = async () => {
     const found = Array.isArray(list) ? list.find((kb: any) => kb.name === KB_NAME) : null
     kbId.value = found?.id || ''
     if (kbId.value) {
+      // 第 108 轮：知识库 id 晚到时必须补一次列表加载，且**必须放在辅助加载之前**。
+      //
+      // ① `loadFiles` 开头是 `if (!kbId.value) return`，首屏那次请求发生在 kbId
+      //    还是空串的时刻（知识库列表接口还没回来），此后没有任何 watcher 会因
+      //    kbId 变化重试 —— 真机表现：库里 97 张当月发票，页面永久「暂无数据」。
+      // ② 放在 loadTags/loadTaxRates 之后也不行：其中任一接口抛错就会跳到 catch，
+      //    这一行永远不执行（真机取证：整页一个 /invoices 请求都没发出）。
+      void loadFiles(true)
       await loadTags()
       await loadTaxRates()
       await loadTypeOptions()
@@ -1438,6 +1446,8 @@ const loadKb = async () => {
 const onKbCreated = async (kb: any) => {
   kbId.value = kb?.id || ''
   if (kbId.value) {
+    // 同上：新建知识库后先拉列表，再补辅助数据（辅助接口失败不影响列表）
+    void loadFiles(true)
     await loadTags()
     await loadTaxRates()
     await loadTypeOptions()
@@ -2830,7 +2840,13 @@ const catalogValueOf = (row: InvoiceRow, key: string): string => {
     case 'buyerTaxNo': return row.buyerTaxNo || ''
     case 'items': return itemsTextOf(row)
     case 'fileName': return row.fileName || ''
-    default: return String((row as any)[key] ?? '')
+    default: {
+      const v = (row as any)[key]
+      // 第 108 轮：多选枚举是 string[]，String() 会打印成「高中,大学」。
+      // 导出目录/打印清单与列表用同一套顿号口径，避免同一份数据两种写法。
+      if (Array.isArray(v)) return v.map((x) => String(x ?? '').trim()).filter(Boolean).join('、')
+      return String(v ?? '')
+    }
   }
 }
 const handleBatchCatalog = async () => {

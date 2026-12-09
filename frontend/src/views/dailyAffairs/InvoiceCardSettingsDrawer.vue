@@ -170,6 +170,65 @@
               </div>
               <div v-else class="ics-sub-empty">暂无子字段，点右上角「新增子字段」添加</div>
             </div>
+
+            <!-- 第 108 轮：枚举选项配置区。与「明细子字段」同一套视觉与坐标系：
+                 白卡片 + 8px 圆角 + hairline 描边，顶栏「标题 + 计数 + 操作」，
+                 行内 7 列 grid 与主字段行完全对齐（列模板与负边距补偿都复用）。
+                 顶栏右侧两个控件各司其职：单选/多选是**字段级**语义，
+                 新增选项是**选项列表**操作，放在同一行是为了让「配一组枚举」
+                 这件事在一屏内完成，不再多一层弹窗。 -->
+            <div v-if="row.dataType === 'enum' && expandedItems[subHost(row)]" class="ics-enum"
+              :data-ics-enum-list="subHost(row)">
+              <div class="ics-enum-head">
+                <span class="ics-enum-title">枚举选项</span>
+                <span class="ics-enum-count">{{ enumOptionsOf(subHost(row)).length }}</span>
+                <span class="ics-enum-mode" data-ics-enum-multiple>
+                  <t-radio-group :value="enumMultipleOf(subHost(row)) ? 'multi' : 'single'" size="small"
+                    variant="default"
+                    @change="(v: any) => setEnumMultiple(subHost(row), v === 'multi')">
+                    <t-radio-button value="single">单选</t-radio-button>
+                    <t-radio-button value="multi">多选</t-radio-button>
+                  </t-radio-group>
+                </span>
+                <t-button size="small" variant="text" class="ics-enum-add" data-ics-enum-add
+                  @click="addEnumOption(subHost(row))">
+                  <template #icon><t-icon name="add" size="14px" /></template>
+                  新增选项
+                </t-button>
+              </div>
+
+              <div v-if="enumOptionsOf(subHost(row)).length" class="ics-enum-list">
+                <div v-for="(op, i) in enumOptionsOf(subHost(row))" :key="i"
+                  class="ics-enum-row" :class="{ 'is-dragging': enumDragIndex === i }"
+                  data-ics-enum-row draggable="true"
+                  @dragstart="enumDragIndex = i"
+                  @dragover.prevent
+                  @drop.prevent="moveEnumOption(subHost(row), i)"
+                  @dragend="enumDragIndex = null">
+                  <span class="ics-enum-drag" title="拖动调整顺序"><t-icon name="move" size="13px" /></span>
+                  <t-input :model-value="op.label" size="small" class="ics-enum-label"
+                    placeholder="选项文案"
+                    @update:model-value="(v: string) => updateEnumOption(subHost(row), i, { label: v })" />
+                  <t-tooltip content="关闭后该选项不出现在下拉与提取范围" placement="top">
+                    <span class="ics-enum-swcell">
+                      <t-switch :model-value="op.enabled !== false" size="small"
+                        @update:model-value="(v: any) => updateEnumOption(subHost(row), i, { enabled: !!v })" />
+                    </span>
+                  </t-tooltip>
+                  <CompactConfirm manual :visible="enumDelIndex === i" placement="left"
+                    :content="`确定删除选项「${op.label || '未命名'}」？`"
+                    @confirm="removeEnumOption(subHost(row), i)"
+                    @cancel="enumDelIndex = null"
+                    @update:visible="(v: boolean) => { if (!v) enumDelIndex = null }">
+                    <t-button variant="text" size="small" shape="square" class="ics-enum-del"
+                      data-ics-enum-del title="删除选项" @click.stop="enumDelIndex = i">
+                      <template #icon><t-icon name="delete" size="14px" /></template>
+                    </t-button>
+                  </CompactConfirm>
+                </div>
+              </div>
+              <div v-else class="ics-enum-empty" data-ics-enum-empty>暂无枚举选项，点右上角「新增选项」添加</div>
+            </div>
           </template>
 
           <!-- 第 104 轮：「+ 新增字段」入口。
@@ -225,6 +284,15 @@
                     :data-ics-prompt="g.name"
                     @update:model-value="(v: string) => onPromptInput(g.name, v)" />
                 </div>
+                <!-- 第 108 轮：实际注入的 {{fields_schema}} 预览。
+                     用原生 <details> 折叠：默认不占空间，需要核对时展开，
+                     看到的就是模型真正收到的字段约束（枚举可选值、明细子列都在里面）。 -->
+                <details v-if="fieldSchemas[g.name]" class="ics-schema" data-ics-schema>
+                  <!-- 文案不写花括号字面量：`{{ '{{x}}' }}` 会让 Vue 模板编译器报
+                       「Unterminated string constant」，整个组件 500、页面白屏（本轮踩过）。 -->
+                  <summary class="ics-schema-sum">实际注入的字段 Schema 预览</summary>
+                  <pre class="ics-schema-body" data-ics-schema-preview>{{ fieldSchemas[g.name] }}</pre>
+                </details>
                 <!-- 第 101 轮：必须等该分类 Prompt **加载完成**才判缺失。
                      旧实现直接用 prompts[name]（尚未加载 → 空串）计算缺失，
                      展开瞬间必然先闪一条「缺少必需变量」，等接口返回才消失。 -->
@@ -265,7 +333,7 @@ import {
 } from '@/api/fleet'
 import {
   fromSubsPayload, toSubsPayload, copyFieldUniqueName,
-  type EditableField, type EditableSubField,
+  type EditableField, type EditableSubField, type EditableEnumOption,
 } from './fleetCategorySubs'
 import { buildExtractPrompt, missingPromptSlots, PROMPT_SLOTS } from './demo/demoSettings'
 import { invoiceFieldLabel } from './invoiceFieldLabels'
@@ -310,6 +378,8 @@ const dataTypeOptions = [
   { label: '数字', value: 'number' }, { label: '金额', value: 'amount' },
   { label: '日期', value: 'date' }, { label: '数组', value: 'array' },
   { label: '明细', value: 'items' },
+  // 第 108 轮：枚举。可选值在行内展开区里配（单选 / 多选 + 选项列表）。
+  { label: '枚举', value: 'enum' },
 ]
 
 interface GroupDef {
@@ -490,6 +560,14 @@ const promptEdited = ref<Record<string, boolean>>({})
  * 备注栏拆车牌等）写在 Go 侧 `defaultInvoicePromptTemplate`，前端不再维护副本。
  */
 const builtinPrompts = ref<Record<string, string>>({})
+/**
+ * 后端算好的 {{fields_schema}}（第 108 轮）。
+ *
+ * 不在前端拼：Schema 的权威源是 Go 的 BuildFieldsSchema（枚举可选值、明细子列、
+ * 金额类型都在那里），前端再写一份必然漂移 —— 预览一旦和模型收到的不一致，
+ * 预览就变成误导。
+ */
+const fieldSchemas = ref<Record<string, string>>({})
 
 /**
  * 各分类 Prompt **是否已完成首轮加载**。
@@ -665,6 +743,7 @@ async function loadRules(category: string) {
     // 第 107 轮：内置业务 Prompt 由后端回传（出厂口径的唯一真相源），
     // 供「恢复内置默认」使用；不再用前端拼的规则转储顶替。
     builtinPrompts.value = { ...builtinPrompts.value, [category]: String(data.builtin_prompt || '') }
+    fieldSchemas.value = { ...fieldSchemas.value, [category]: String(data.fields_schema || '') }
     ruleBaseline.value = { ...ruleBaseline.value, [category]: ruleSnapOf(category) }
     promptLoaded.value = { ...promptLoaded.value, [category]: true }
   } catch {
@@ -686,6 +765,21 @@ function ruleSnapOf(category: string): string {
     p: prompts.value[category] || '',
   })
 }
+
+/**
+ * kbId 晚到补偿（第 108 轮）。
+ *
+ * `loadRules` 在 kbId 为空时会把 `loadedKeys` 置真后**直接返回**（防重复请求），
+ * 于是页面先挂载、知识库列表后返回的那几秒里打开设置抽屉，就再也不会请求
+ * 提取规则/高级 Prompt —— 内置 Prompt、{{fields_schema}} 预览、恢复默认全部静默空白。
+ * 真机取证：同一页面等 15s 再开抽屉能拿到 schema，早开就只有空对象。
+ */
+watch(() => props.kbId, (v, old) => {
+  if (!v || v === old) return
+  loadedKeys.value = {}
+  promptLoaded.value = {}
+  if (props.visible && activeGroup.value) void loadRules(activeGroup.value)
+})
 
 watch(() => props.visible, (v) => {
   if (!v) return
@@ -897,7 +991,11 @@ function onLabelChange(row: any, v: string) {
 }
 function onTypeChange(row: any, v: string) {
   const f = findField(row.name)
-  if (f && !row.locked) f.dataType = v
+  const type = String(v || '')
+  if (f && !row.locked) f.dataType = type
+  // 第 108 轮：刚切成枚举时自动展开，让用户立刻看到「去配选项」的入口；
+  // 已有字段的切换不动其它行（不强制关闭别人正在看的明细区）。
+  if (type === 'enum') expandedItems.value = { ...expandedItems.value, [subHost(row)]: true }
 }
 function onWidthChange(row: any, v: number) {
   const f = findField(row.name)
@@ -1068,7 +1166,11 @@ const fieldRows = computed<StandardFieldRow[]>(() => activeDraft.value.map((f, i
 const expandedItems = ref<Record<string, boolean>>({})
 const expandedItemsKeys = computed(() => Object.keys(expandedItems.value).filter((k) => expandedItems.value[k]))
 /** 可展开的行：只有 items（项目明细）有下一级结构。 */
-const expandableKeys = computed(() => activeDraft.value.filter((f) => f.dataType === 'items').map((f) => f.name))
+// 第 108 轮：枚举与明细同款「行内展开」——两者都需要在字段行下方配一串子项
+// （明细=子列，枚举=可选值），塞进弹窗会打断用户看上下文字段。
+const expandableKeys = computed(() => activeDraft.value
+  .filter((f) => f.dataType === 'items' || f.dataType === 'enum')
+  .map((f) => f.name))
 
 /** 子字段支持的数据类型：明细行只有这几种语义（没有 items 套 items）。 */
 const subTypeOptions = [
@@ -1088,7 +1190,10 @@ function onToggleItems(row: StandardFieldRow) {
   if (!name) return
   const next = !expandedItems.value[name]
   expandedItems.value = { ...expandedItems.value, [name]: next }
-  if (!next) subDelKey.value = ''
+  if (!next) {
+    subDelKey.value = ''
+    enumDelIndex.value = null
+  }
 }
 
 /**
@@ -1147,6 +1252,72 @@ function addSubField(fieldName: string) {
 function removeSubField(fieldName: string, key: string) {
   subDelKey.value = ''
   mutateSubFields(fieldName, (list) => list.filter((sf) => sf.key !== key))
+}
+
+// ---- 第 108 轮：枚举选项编辑 ----
+//
+// 选项没有独立 id（持久化形态只有 label + enabled），拖拽/编辑/删除一律用下标。
+// 与明细子字段的差别：子字段有 key 可以稳定定位，选项只有文案 ——
+// 所以文案编辑必须就地写回同一下标，不能按 label 查（改名途中就查不到了）。
+const enumDelIndex = ref<number | null>(null)
+const enumDragIndex = ref<number | null>(null)
+
+function enumFieldOf(fieldName: string): EditableField | undefined {
+  return activeDraft.value.find((f) => f.name === fieldName)
+}
+
+function enumOptionsOf(fieldName: string): EditableEnumOption[] {
+  return enumFieldOf(fieldName)?.enumOptions || []
+}
+
+function enumMultipleOf(fieldName: string): boolean {
+  return enumFieldOf(fieldName)?.enumMultiple === true
+}
+
+/** 就地改选项数组（不重建字段列表，避免打断正在输入的行）。 */
+function mutateEnumOptions(fieldName: string, fn: (list: EditableEnumOption[]) => EditableEnumOption[]) {
+  const field = enumFieldOf(fieldName)
+  if (!field) return
+  // 这里**不**调用 normalizeEnumOptions：它会把空文案的选项丢掉，
+  // 用户按退格清空那一瞬间整行就消失了，输入框随之卸载（真机必踩）。
+  // 清洗统一放在保存侧（toSubsPayload）做，那里才是落库前的最后一道。
+  field.enumOptions = fn(Array.isArray(field.enumOptions) ? field.enumOptions : [])
+}
+
+function addEnumOption(fieldName: string) {
+  const list = enumOptionsOf(fieldName)
+  // 默认文案按序号起名：空文案的选项在保存时会被清掉（normalizeEnumOptions），
+  // 用户点「新增」却什么都没多出来会以为按钮坏了。
+  const label = `选项${list.length + 1}`
+  mutateEnumOptions(fieldName, (cur) => [...cur, { label }])
+}
+
+function updateEnumOption(fieldName: string, index: number, patch: Partial<EditableEnumOption>) {
+  mutateEnumOptions(fieldName, (list) => list.map((op, i) => (i === index ? { ...op, ...patch } : op)))
+}
+
+function removeEnumOption(fieldName: string, index: number) {
+  enumDelIndex.value = null
+  mutateEnumOptions(fieldName, (list) => list.filter((_op, i) => i !== index))
+}
+
+function moveEnumOption(fieldName: string, to: number) {
+  const from = enumDragIndex.value
+  enumDragIndex.value = null
+  if (from === null || from === to) return
+  mutateEnumOptions(fieldName, (list) => {
+    const next = [...list]
+    const [moved] = next.splice(from, 1)
+    if (!moved) return list
+    next.splice(to, 0, moved)
+    return next
+  })
+}
+
+function setEnumMultiple(fieldName: string, multiple: boolean) {
+  const field = enumFieldOf(fieldName)
+  if (!field) return
+  field.enumMultiple = !!multiple
 }
 
 /** 拖拽排序：把 from 项移到 to 位置（与主字段列表同一套「落点即目标」语义）。 */
@@ -1233,6 +1404,10 @@ function resetPrompt(category?: string) {
       label: String(f.label || '').trim() || invoiceFieldLabel(f.name),
       dataType: f.dataType,
       enabled: !!f.enabled,
+      // 第 108 轮：枚举把可选值与单/多选带进 {{fields_schema}} 预览，
+      // 用户在这里就能看到模型实际会拿到的约束文本。
+      enumOptions: (f.enumOptions || []).filter((o) => o.enabled !== false).map((o) => o.label),
+      enumMultiple: f.enumMultiple === true,
     })),
     rules: rules.value[cat] || {},
   })
@@ -1690,6 +1865,114 @@ defineExpose({ saveAll, activeGroup })
 .ics-sub-del { grid-column: 7; justify-self: center; color: var(--td-text-color-secondary); }
 .ics-sub-del:hover { color: var(--td-error-color); }
 .ics-sub-empty {
+  margin-top: 6px;
+  padding: 10px 0;
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+  text-align: center;
+}
+
+/* 第 108 轮：{{fields_schema}} 预览。原生 details，默认收起；展开后等宽字体、
+   浅底、限高滚动 —— 它是一段给机器看的 JSON，不该和正文抢视觉重量。 */
+.ics-schema { margin-top: 6px; }
+.ics-schema-sum {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  list-style-position: inside;
+}
+.ics-schema-sum:hover { color: var(--td-brand-color); }
+.ics-schema-body {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 6px;
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-family: var(--td-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: pre;
+}
+
+/* ---- 第 108 轮：枚举选项编辑区 ----
+   与 .ics-sub（明细子字段）**同一套**视觉与坐标：白卡片 + 8px 圆角 + hairline
+   描边，行网格直接复用主字段行的 7 列模板，并用同一组负边距抵消祖先缩进 ——
+   两处面板上下相邻，任何一处错位都会立刻被看出来。 */
+.ics-enum {
+  margin: 8px 0 4px 24px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 8px;
+  background: var(--td-bg-color-container);
+}
+.ics-enum-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.ics-enum-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+.ics-enum-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* 单选/多选推到右侧，与「新增选项」同组：前者是字段语义，后者是列表操作，
+   视觉上并排但不混排（中间留 gap，不加分隔线）。 */
+.ics-enum-mode { margin-left: auto; display: inline-flex; align-items: center; }
+.ics-enum-add { flex: 0 0 auto; }
+.ics-enum-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.ics-enum-row {
+  display: grid;
+  grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  /* 与 .ics-sub-row 完全相同的补偿量：24(margin)+1(border)+10(padding)=35 左，
+     10(padding)+1(border)=11 右 —— 网格区才能回到主字段行的内容盒。 */
+  margin: 0 -11px 0 -35px;
+  padding: 0 10px;
+  border-radius: 6px;
+  transition: background-color 0.15s ease;
+}
+.ics-enum-row:hover { background: var(--td-bg-color-container-hover); }
+.ics-enum-row.is-dragging { opacity: 0.5; }
+/* 枚举行没有「类型 / 列宽 / 表头」三列，用空轨道占位保持列位一致：
+   1 拖拽 | 2 文案 | 3 类型(空) | 4 列宽(空) | 5 表头(空) | 6 启用开关 | 7 删除 */
+.ics-enum-drag {
+  grid-column: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--td-text-color-placeholder);
+  cursor: grab;
+}
+.ics-enum-label { grid-column: 2; min-width: 0; }
+.ics-enum-swcell {
+  grid-column: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ics-enum-del { grid-column: 7; justify-self: center; color: var(--td-text-color-secondary); }
+.ics-enum-del:hover { color: var(--td-error-color); }
+.ics-enum-empty {
   margin-top: 6px;
   padding: 10px 0;
   font-size: 12px;

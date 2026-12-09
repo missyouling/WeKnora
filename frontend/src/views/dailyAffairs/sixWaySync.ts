@@ -31,6 +31,10 @@ export interface SubEntry {
   dataType?: string
   width?: number
   builtin?: boolean
+  /** 枚举可选值（第 108 轮）。 */
+  enum_options?: Array<{ label?: string; enabled?: boolean } | string>
+  /** 枚举是否多选。 */
+  enum_multiple?: boolean
   /**
    * 字段所属业务分组（仅能耗类 scope 使用；空 = 主分组/未分组）。
    *
@@ -64,6 +68,10 @@ export interface SyncedField {
   remarkPart?: string
   /** 该字段在 subs 中的原始名（未经 fieldKeyOf 归一），供 remark 片段等处回查。 */
   rawName?: string
+  /** 枚举可选值（仅 dataType=enum，第 108 轮）；只含启用项。 */
+  enumOptions?: string[]
+  /** 枚举是否多选；缺省 = 单选。 */
+  enumMultiple?: boolean
 }
 
 export interface DeriveOptions {
@@ -244,6 +252,18 @@ export function buildDrawerFieldsFromSubs(
       rawName: raw,
     }
     if (opts.isRemarkPart?.(raw)) field.remarkPart = raw
+    // 第 108 轮：枚举可选值随字段一路透传到编辑抽屉。
+    // 只取启用项：禁用选项一旦进下拉，用户能选到「已关闭」的值，
+    // 保存后再回设置抽屉会看到开关是关的而值却存在，两边语义打架。
+    if (dataTypeOf(s) === 'enum') {
+      const raw2 = Array.isArray((s as any).enum_options) ? (s as any).enum_options : []
+      const labels = (raw2 as any[])
+        .filter((o) => !(o && typeof o === 'object' && o.enabled === false))
+        .map((o) => String((o && typeof o === 'object' ? o.label : o) ?? '').trim())
+        .filter(Boolean)
+      if (labels.length) field.enumOptions = labels
+      if ((s as any).enum_multiple === true) field.enumMultiple = true
+    }
     out.push(field)
   }
   return out
@@ -317,6 +337,9 @@ export function fieldTypeOfSub(dataType: string): string {
     // textarea 原样保留（与后端 extractTypeOfSubDataType / invoiceRuleTypeFor 同口径）：
     // 归一成 string 会让「字段定义」显示多行文本、「提取规则」显示单行文本，六同步断裂。
     case 'textarea': return 'textarea'
+    // 第 108 轮：枚举保留原值，否则「提取规则」面板会把它显示成单行文本，
+    // 与字段定义里的「枚举」不一致（六同步断裂）。
+    case 'enum': return 'enum'
     default: return 'string'
   }
 }

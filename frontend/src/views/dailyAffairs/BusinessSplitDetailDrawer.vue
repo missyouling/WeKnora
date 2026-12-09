@@ -102,6 +102,16 @@
                      用 format 去尾零：`28` 就显示 `28`，`2.196` 仍是 `2.196`（单价保留到厘）。 -->
                 <t-input-number v-else-if="f.dataType === 'number'" v-model="form.data[f.name]"
                   :min="0" :decimal-places="4" :allow-input="false" :format="trimNumberDisplay" theme="normal" />
+                <!-- 第 108 轮：多选枚举。必须排在单选分支**之前** ——
+                     两者都用 f.options，先命中单选会把多选字段渲染成单值下拉，
+                     保存时把已有数组覆盖成字符串，用户的选择直接丢一半。
+                     取值走 arrayValueOf（兼容改类型前存下的「甲、乙」字符串），
+                     写回走 normalizeArrayValue（按换行/分号/顿号拆成 string[]）。 -->
+                <t-select v-else-if="f.multiple && f.options && f.options.length" :multiple="true"
+                  :value="arrayValueOf(f.name)" clearable filterable placeholder="请选择"
+                  @change="(v: any) => (form.data[f.name] = normalizeArrayValue(v))">
+                  <t-option v-for="opt in f.options" :key="opt" :label="opt" :value="opt" />
+                </t-select>
                 <!-- 第 52 轮：内置枚举字段统一走可搜索下拉（选项由业务字段契约注入） -->
                 <t-select v-else-if="f.options && f.options.length" v-model="form.data[f.name]"
                   clearable filterable placeholder="请选择">
