@@ -238,7 +238,8 @@ func (h *BusinessExtractHandler) GetExtractConfig(c *gin.Context) {
 		// 合成前同样走 matchInvoiceRuleTemplate 的类型校验，类型对不上只给通用规则。
 		if scope == types.FleetCategoryScopeInvoice && certType != "" {
 			if synth := h.synthesizeInvoiceRuleConfig(ctx, certType); synth != nil {
-				c.JSON(http.StatusOK, gin.H{"success": true, "data": synth})
+				// 第 107 轮：一并回传内置业务 Prompt，供前端「恢复内置默认」使用
+				c.JSON(http.StatusOK, gin.H{"success": true, "data": withBuiltinPrompt(synth, scope, certType)})
 				return
 			}
 		}
@@ -263,7 +264,7 @@ func (h *BusinessExtractHandler) GetExtractConfig(c *gin.Context) {
 	if scope == EnergyScope && ec != nil && certType != "" {
 		ec = h.alignEnergyConfigWithSubs(ctx, ec, certType)
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": ec})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": withBuiltinPrompt(ec, scope, certType)})
 }
 
 // alignExtractConfigWithCategory 把一份提取规则配置按**最新分类 subs** 对齐（只改内存副本）。

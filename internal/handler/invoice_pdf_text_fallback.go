@@ -39,9 +39,13 @@ import (
 //
 // fileName 由调用方传入（knowledge.FileName）：先用它做**零 IO 快筛**，
 // 非 PDF 直接返回，避免为了判断格式而白取一次远端文件。
+//
+// fullText 是本次提取所依据的全文（第 107 轮新增）：补出整张票之后，
+// 还要用「表格金额合计 == 票面合计」把明细行与不含税金额补回去 ——
+// 否则 P2 只有票号没有明细，详情抽屉的「项目明细」整块消失。
 func (h *BusinessExtractHandler) fillInvoiceNosFromPDFText(
 	ctx context.Context,
-	kbID, knowledgeID, fileName string,
+	kbID, knowledgeID, fileName, fullText string,
 	invoices []service.InvoiceExtractionItem,
 ) []service.InvoiceExtractionItem {
 	// 零 IO 快筛：非 PDF 没有文本层可读，直接返回
@@ -89,6 +93,16 @@ func (h *BusinessExtractHandler) fillInvoiceNosFromPDFText(
 		}
 		logger.Infof(ctx, "invoice pdf-text fallback: patched %d invoice_no (knowledge=%s kb=%s)",
 			len(patches), knowledgeID, kbID)
+	}
+
+	// ③ 用「表格明细金额合计 == 票面合计」回填明细行与不含税金额 / 税额（第 107 轮）。
+	//
+	// 为什么必须有这一步：②补出来的整张票只有标量字段。真机 P2 因此缺 5 行
+	// 代征基金明细，详情抽屉「项目明细」整块消失。明细在本轮之前没有任何
+	// 补全路径（LLM 没看到这张票，正则也不产 items）。
+	if n := service.FillInvoiceItemsByTableTotal(invoices, fullText); n > 0 {
+		logger.Infof(ctx, "invoice items fallback: filled %d invoice(s) from html table totals (knowledge=%s)",
+			n, knowledgeID)
 	}
 	return invoices
 }

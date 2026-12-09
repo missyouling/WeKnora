@@ -222,8 +222,9 @@ try {
   const btnTexts = (popupInfo?.btns || []).map((x) => x.text)
   ok('B1 重新提取气泡不含「删除」按钮', !!popupInfo && !btnTexts.includes('删除'),
     JSON.stringify(popupInfo))
-  ok('B2 气泡按序含「取消 / 仅提取 / 确定」三按钮',
-    btnTexts.length === 3 && btnTexts[0] === '取消' && btnTexts[1] === '仅提取' && btnTexts[2] === '确定',
+  // 第 107 轮契约变更：三按钮收敛为两按钮（去掉「取消」——点外部/Esc 即可关闭）
+  ok('B2 气泡按序含「仅提取 / 确定」两按钮（无「取消」）',
+    btnTexts.length === 2 && btnTexts[0] === '仅提取' && btnTexts[1] === '确定',
     JSON.stringify(btnTexts))
   // 「确定」必须是主题绿实心（primary），「仅提取」是描边
   const confirmBtn = (popupInfo?.btns || []).find((x) => x.text === '确定')

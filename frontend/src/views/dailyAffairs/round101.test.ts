@@ -147,15 +147,18 @@ test('R101-12 缺必需变量时拦截保存并定位到该分类', () => {
   assert.match(DRAWER, /expandedPromptCat\.value\s*=/, '必须自动展开缺失分类')
 })
 
-test('R101-13 发票详情不再渲染废弃的必填校验红条', () => {
-  // 必须改绑经过滤的 detailQuality，而不是原始 quality 快照
-  assert.match(DETAIL, /v-if="detailQuality"[^>]*:quality="detailQuality"/,
-    '必须绑定过滤后的 detailQuality')
-  assert.doesNotMatch(DETAIL, /:quality="quality"/, '不得直接绑定原始 quality')
-  // 过滤规则必须是「剔除 missing + error」
-  assert.match(DETAIL, /=== 'missing'/, '必须识别 missing 类问题')
-  assert.match(DETAIL, /=== 'error'/, '必须只剔除 error 级')
-  assert.match(DETAIL, /const detailQuality = computed\(/, '必须是 computed 派生')
+test('R101-13 发票详情不再渲染任何校验横幅（第 107 轮升级为彻底移除）', () => {
+  // 第 101 轮曾用 detailQuality 过滤「必填缺失」后保留格式/交叉校验；
+  // 第 107 轮按真机反馈**整体弃用**横幅：它不随补录消失、也无法定位到字段，
+  // 数据问题改由字段级内联校验提示。因此这里改断言「完全不渲染」。
+  // 否定断言必须用去注释源码：注释里解释了「为什么要删」并引用了旧文案
+  const detailCode = DETAIL
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  assert.doesNotMatch(detailCode, /ExtractQualityPanel/, '不得再渲染质量横幅组件')
+  assert.doesNotMatch(detailCode, /detailQuality/, '不得保留 detailQuality 派生逻辑')
+  assert.doesNotMatch(detailCode, /字段格式需核对|字段校验未通过/, '不得残留横幅文案')
 })
 
 // ---------------------------------------------------------------------------

@@ -32,9 +32,20 @@
         <div class="ics-groupbar demo-groups" data-ics-groupbar>
           <div ref="groupsEl" class="ics-groups" data-ics-groups @wheel="onGroupsWheel">
             <template v-for="g in groups" :key="g.id">
-              <span v-if="renamingId === g.id" class="ics-rename-wrap">
+              <!-- 第 107 轮：改名输入框的退出路径必须三条全通。
+                   真机根因：TDesign `t-input` 的 `formatAndEmitBlur` 在「清空图标」
+                   分支里会重新 `focus()` 并**跳过** `onBlur` 回调，于是 `@blur`
+                   在部分失焦路径下根本不触发 —— 实测改名后点面板空白处，
+                   既不提交也没有退出编辑态，输入框就一直留成白色方框。
+                   对策：在外层 `<span>` 上再加一条原生 `focusout`（**会冒泡**，
+                   不受组件内部实现影响），与 `@blur` 形成双保险；
+                   `confirmRename` 用 `renamingId` 做幂等守卫，重复调用只生效一次。 -->
+              <span v-if="renamingId === g.id" class="ics-rename-wrap"
+                @focusout="confirmRename(g)">
                 <t-input v-model="renameValue" size="small" class="ics-rename-input"
-                  :data-ics-rename-input="g.name" @enter="confirmRename(g)" @blur="confirmRename(g)" />
+                  :data-ics-rename-input="g.name"
+                  @enter="confirmRename(g)" @blur="confirmRename(g)"
+                  @keydown.esc="cancelRename(g)" />
               </span>
               <button v-else type="button" class="sfcf-group-tab"
                 :class="{ active: g.name === activeGroup }" :data-ics-group="g.name"
@@ -199,7 +210,14 @@
                   <span v-for="slot in PROMPT_SLOTS" :key="slot" class="ics-slot" role="button" tabindex="0"
                     :data-ics-slot="slot" @click="insertSlot(slot)" @keydown.enter="insertSlot(slot)">{{ slot }}</span>
                   <span class="ics-slot-hint">点击插入变量</span>
-                  <t-button variant="text" size="small" data-ics-prompt-reset @click="resetPrompt(g.name)">恢复默认模板</t-button>
+                  <!-- 第 107 轮：两个入口语义彻底分开（此前只有「恢复默认模板」，
+                       而且它恢复的是「字段+正则」转储，不是出厂业务口径）：
+                       · 复制通用提示词模板 —— 元提示词，拿去大模型里生成新分类的 Prompt；
+                       · 恢复内置默认       —— 把当前分类还原成出厂的业务提取 Prompt。 -->
+                  <t-button variant="text" size="small" data-ics-prompt-copy-generic
+                    @click="copyGenericPrompt">复制通用提示词模板</t-button>
+                  <t-button variant="text" size="small" data-ics-prompt-reset
+                    @click="resetPrompt(g.name)">恢复内置默认</t-button>
                 </div>
                 <div :ref="(el) => setPromptWrap(g.name, el)" class="ics-prompt-wrap">
                   <t-textarea :model-value="prompts[g.name] || ''" class="ics-prompt"
@@ -442,6 +460,9 @@ onBeforeUnmount(() => {
   if (bounceTimer) clearTimeout(bounceTimer)
   if (snapTimer) clearTimeout(snapTimer)
   if (groupsRaf) cancelAnimationFrame(groupsRaf)
+  // 改名兜底监听必须随组件销毁移除，否则抽屉关闭后点页面任何地方都会
+  // 触发一次 confirmRename（对已卸载组件写状态）
+  clearRenameOutside()
 })
 
 const promptWrapEls = ref<Record<string, HTMLElement | null>>({})
@@ -462,6 +483,13 @@ const draftRules = computed<Record<string, string>>(() => rules.value[activeGrou
 const expandedPromptCat = ref('')
 /** 各分类 Prompt 是否被改过（用于标题行「已修改」标记，提示未保存）。 */
 const promptEdited = ref<Record<string, boolean>>({})
+/**
+ * 后端回传的内置业务 Prompt（第 107 轮）。
+ *
+ * 「恢复内置默认」必须用它 —— 出厂口径（电费票的购销方判断依据、通行费票
+ * 备注栏拆车牌等）写在 Go 侧 `defaultInvoicePromptTemplate`，前端不再维护副本。
+ */
+const builtinPrompts = ref<Record<string, string>>({})
 
 /**
  * 各分类 Prompt **是否已完成首轮加载**。
@@ -634,6 +662,9 @@ async function loadRules(category: string) {
     rules.value = { ...rules.value, [category]: map }
     advancedFlags.value = { ...advancedFlags.value, [category]: !!data.advanced_enabled }
     prompts.value = { ...prompts.value, [category]: String(data.prompt_template || '') }
+    // 第 107 轮：内置业务 Prompt 由后端回传（出厂口径的唯一真相源），
+    // 供「恢复内置默认」使用；不再用前端拼的规则转储顶替。
+    builtinPrompts.value = { ...builtinPrompts.value, [category]: String(data.builtin_prompt || '') }
     ruleBaseline.value = { ...ruleBaseline.value, [category]: ruleSnapOf(category) }
     promptLoaded.value = { ...promptLoaded.value, [category]: true }
   } catch {
@@ -741,13 +772,66 @@ async function confirmAddGroup() {
     MessagePlugin.error(e?.message || '创建分组失败')
   }
 }
+/**
+ * 胶囊改名的「点外部即提交」兜底（第 107 轮）。
+ *
+ * 为什么必须在文档层面兜：TDesign `t-input` 的 `formatAndEmitBlur` 在
+ * `isClearIcon()` 为真时会**重新 focus()** 并跳过 `onBlur` 回调 ——
+ * 实测「改名后点击抽屉空白处」正是走这条分支：既没有 blur 事件，
+ * 也没有 focusout（焦点被抢回输入框），于是输入框永远留在编辑态。
+ *
+ * 用捕获阶段的 `mousedown` 判断点击点是否落在输入框外，是唯一不依赖
+ * 组件内部实现的可靠信号（mousedown 早于 focus 变化，且一定发生）。
+ */
+let renameOutsideHandler: ((e: MouseEvent) => void) | null = null
+function clearRenameOutside() {
+  if (renameOutsideHandler) {
+    document.removeEventListener('mousedown', renameOutsideHandler, true)
+    renameOutsideHandler = null
+  }
+}
 function startRename(g: GroupDef) {
   renamingId.value = g.id
   renameValue.value = g.name
+  clearRenameOutside()
+  // 延到下一个宏任务再注册：本次双击的 mousedown 已经发生，
+  // 立刻注册会被同一次交互立刻判成「点外部」而当场提交。
+  setTimeout(() => {
+    if (renamingId.value !== g.id) return
+    renameOutsideHandler = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && t.closest('.ics-rename-wrap')) return
+      void confirmRename(g)
+    }
+    document.addEventListener('mousedown', renameOutsideHandler, true)
+  }, 0)
 }
-async function confirmRename(g: GroupDef) {
-  const name = renameValue.value.trim()
+/**
+ * 取消改名（Esc）：丢弃改动，恢复胶囊外观。
+ *
+ * 与 `confirmRename` 共用「先退出编辑态」的顺序 —— 用户按 Esc 的意图是
+ * 「不要这次修改」，界面必须立刻回到胶囊，不能等任何异步结果。
+ */
+function cancelRename(g: GroupDef) {
+  if (renamingId.value !== g.id) return
+  clearRenameOutside()
   renamingId.value = ''
+  renameValue.value = ''
+}
+/**
+ * 提交改名。
+ *
+ * 幂等守卫：`renamingId !== g.id` 说明本次编辑已经结束（可能是 `@blur` 与
+ * `@focusout` 对同一次失焦各触发一次，或 Enter 之后又紧跟一次 blur），
+ * 直接返回，避免重复发请求 / 重复弹提示。
+ */
+async function confirmRename(g: GroupDef) {
+  if (renamingId.value !== g.id) return
+  clearRenameOutside()
+  const name = renameValue.value.trim()
+  // 先退出编辑态：无论后面保存成功还是失败，输入框都必须立刻变回胶囊
+  renamingId.value = ''
+  renameValue.value = ''
   if (!name || name === g.name) return
   if (groups.value.some((x) => x.name === name)) {
     MessagePlugin.warning('分组名称已存在')
@@ -1113,10 +1197,29 @@ function insertSlot(slot: string) {
   })
 }
 
-/** 按分类恢复默认模板（默认模板按该分类自己的字段与规则生成）。 */
+/**
+ * 恢复内置默认（第 107 轮重写）。
+ *
+ * 优先级：**后端内置业务 Prompt** > 前端按字段生成（兜底）。
+ *
+ * 为什么必须以前端拼装为兜底而不是首选：`buildExtractPrompt` 生成的是
+ * 「字段清单 + 逐字段正则」的规则转储，它不含任何票种业务判断（例如电费票
+ * 「购买方为用电企业、销售方为国家电网」、通行费票「车牌号藏在备注栏需拆分」）。
+ * 用户点一次「恢复默认」就把出厂口径覆盖成规则列表，提取质量直接退化 ——
+ * 这正是本轮任务 7 的根因。
+ *
+ * 兜底场景：自建分类在后端没有出厂 Prompt（`defaultInvoicePromptTemplate`
+ * 只对内置票种给专属文案），此时才回落到按字段生成。
+ */
 function resetPrompt(category?: string) {
   const cat = category || expandedPromptCat.value || activeGroup.value
   if (!cat) return
+  const builtin = String(builtinPrompts.value[cat] || '').trim()
+  if (builtin) {
+    onPromptInput(cat, builtin)
+    MessagePlugin.success('已恢复内置默认')
+    return
+  }
   const fields = drafts.value[cat] || []
   if (!fields.some((f) => f.enabled)) {
     MessagePlugin.warning('当前分组没有启用字段，无法生成默认模板')
@@ -1139,6 +1242,49 @@ function resetPrompt(category?: string) {
   }
   onPromptInput(cat, tpl)
   MessagePlugin.success('已恢复默认模板')
+}
+
+/**
+ * 通用 AI 提示词生成模板（第 107 轮）。
+ *
+ * 用途：给**新建的自定义分类**生成专属 Prompt —— 用户把它整段复制到豆包 /
+ * DeepSeek 等大模型里，模型会产出一份符合本系统插槽规范的业务 Prompt，
+ * 用户再粘回输入框保存。
+ *
+ * 与「内置业务 Prompt」的分工：
+ *   · 内置 Prompt = 某个票种**怎么读票**（业务口径），出厂写好，用于真实提取；
+ *   · 通用模板   = **怎么让别人帮你写 Prompt**（元提示词），只用于生成过程。
+ * 两者不可互相替代，这也是本轮把入口拆成两个按钮的原因。
+ */
+const GENERIC_PROMPT_TEMPLATE = [
+  '你是企业票据信息提取专家。请为我生成一份用于「{{scope}}」分类的提取提示词。',
+  '',
+  '【我的分类要提取的字段】',
+  '{{fields_schema}}',
+  '',
+  '【你产出的提示词必须满足】',
+  '1. 开头用一句话说明角色与该票种的识别要点（票面长什么样、哪些信息容易藏在哪里）；',
+  '2. 必须原样保留这两个变量插槽，不得改名、不得省略：',
+  '   {{fields_schema}} —— 运行时会替换成字段定义与逐字段规则；',
+  '   {{document_text}} —— 运行时会替换成待提取的原文。',
+  '3. 明确输出规范：只输出 JSON，键名与字段定义完全一致；',
+  '   文档中没有的字段一律输出 null（数组输出 []），严禁编造或推测；',
+  '   日期统一 YYYY-MM-DD，金额去掉千分位与货币符号，只保留数值。',
+  '4. 列出该票种常见的坑（如金额与税额混排、购销方写反、票号与机器编号混淆）。',
+  '',
+  '【输入原文】',
+  '{{document_text}}',
+].join('\n')
+
+/** 复制通用模板到剪贴板（失败时降级为「选中提示用户手动复制」）。 */
+async function copyGenericPrompt() {
+  const text = GENERIC_PROMPT_TEMPLATE.replace('{{scope}}', expandedPromptCat.value || activeGroup.value || '当前分类')
+  try {
+    await navigator.clipboard.writeText(text)
+    MessagePlugin.success('已复制通用提示词模板，可粘贴到大模型中生成')
+  } catch {
+    MessagePlugin.warning('浏览器拒绝了剪贴板访问，请手动选中模板复制')
+  }
 }
 
 // ---------------------------------------------------------------------------

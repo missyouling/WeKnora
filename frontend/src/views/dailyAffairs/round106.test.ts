@@ -104,7 +104,9 @@ test('R106-5 卡片删除气泡打开期间操作组不得被 v-if 卸载', () =
   const opsIdx = MGMT.indexOf('card-hover-ops')
   assert.ok(opsIdx > 0, '必须有卡片悬浮操作组')
   const opsLine = MGMT.slice(Math.max(0, opsIdx - 500), opsIdx + 200)
-  assert.match(opsLine, /deleteCardVisible/, '操作组显隐必须受 deleteCardVisible 保持')
+  // 第 107 轮：改为直接判 deleteCardTarget（本地响应式），不再依赖下一帧才到的 pinnedKey
+  assert.match(opsLine, /deleteCardTarget\?\.key === card\.key/,
+    '操作组显隐必须直接判 deleteCardTarget（消除一帧卸载窗口）')
 
   // DashboardKpiGroup 必须暴露主动锁定能力（父级打开气泡前调用，避免一帧卸载）
   assert.match(code(KPI), /defineExpose/, 'DashboardKpiGroup 必须 defineExpose')

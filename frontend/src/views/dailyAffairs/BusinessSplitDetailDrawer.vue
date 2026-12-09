@@ -2,7 +2,7 @@
   BusinessSplitDetailDrawer —— 详情抽屉中台组件（蓝图 P1-5，单栏重构）。
 
   布局（单栏垂直流，标准抽屉宽度 ~654px）：
-    1. 顶部：提取质量溯源面板（ExtractQualityPanel，无告警/补洞时自动隐藏）；
+    1. 顶部：无横幅（第 107 轮起弃用提取质量横幅，改由字段级内联校验）；
     2. 中部：双列网格动态字段表单（标准字段 + 扩展字段）；
     3. 中下部：项目明细子项只读表格（仅 supportsSubFields 且存在明细时展示）；
     4. **最底部**：源文件预览（可折叠，**折叠时（默认）不挂载** DocumentPreview，避免
@@ -38,13 +38,14 @@
 
     <!-- 单栏垂直流：自顶部向下依次为 质量 / 表单 / 明细 / 源预览 -->
     <div class="bsd-body">
-      <!-- 第 101 轮：不再无条件展示提取期快照里的「必填缺失」错误。
-           真机反馈：表单里发票号码已有值，顶部仍挂红色「字段校验未通过（1 处）
-           #2 发票号码：缺少发票号码与发票代码」。根因是 extract_issues 是**上次提取
-           的静态快照**，用户手工补录后它不会自动消失 —— 因此这类已弃用的必填校验
-           不能作为阻断横幅常驻。格式类 warn 与交叉校验 error 仍然保留（它们反映
-           真实的数据一致性风险，不是「填没填」）。 -->
-      <ExtractQualityPanel v-if="detailQuality" :quality="detailQuality" :label-of="labelOf" compact />
+      <!-- 第 107 轮：**彻底移除详情顶部校验横幅**。
+           历史：第 101 轮已把「必填缺失」从横幅里滤掉，但保留了格式 warn 与
+           交叉校验 error。真机反馈仍然是噪音 —— 用户打开详情是为了核对/补录数据，
+           顶部挂一条「字段格式需核对（2 处）」既不能定位（抽屉里没有锚点跳转），
+           也不会随补录消失（它是提取期快照）。
+           决策：横幅整体弃用；数据问题改由**字段级内联校验**在对应输入框下提示，
+           用户改哪个字段就在哪里看到反馈。`quality` / `labelOf` 两个 prop 保留
+           （其它模块仍在传，删除会波及非本轮范围），只是不再渲染成横幅。 -->
 
       <!-- 第 58 轮：有 groups / 无 groups 归一化为**同一条**渲染链。
            `normalizedSections` 把「无分组」的 fields 包装成单组，
@@ -136,10 +137,18 @@
         </div>
       </section>
 
-      <!-- 明细子项：只读表格（编辑走列表/浮层，避免抽屉里再叠一层可编辑表格） -->
-      <section v-if="supportsSubFields && itemRows.length" class="bsd-block">
+      <!-- 明细子项：只读表格（编辑走列表/浮层，避免抽屉里再叠一层可编辑表格）。
+           第 107 轮：**区块恒渲染**（只要该分类启用了明细子字段）。
+           旧条件 `supportsSubFields && itemRows.length` 在明细为空时整块消失，
+           真机表现为「这张票的详情里根本没有『项目明细』这一节」——
+           用户无法区分「该分类没有明细字段」与「有字段但这张票没提到明细」。
+           现在无行时渲染一行极简空态，语义明确且版面稳定。 -->
+      <section v-if="supportsSubFields" class="bsd-block" data-bsd-items-block>
         <div class="bsd-block-title">{{ itemLabel }}</div>
-        <div class="bsd-items">
+        <div v-if="!itemRows.length" class="bsd-items-empty" data-bsd-items-empty>
+          暂未提取到明细
+        </div>
+        <div v-else class="bsd-items">
           <table class="bsd-items-table">
             <thead>
               <tr>
@@ -197,7 +206,6 @@ import { computed, ref, watch } from 'vue'
 import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 import FleetAttachmentBag from './FleetAttachmentBag.vue'
 import DocumentPreview from '@/components/document-preview.vue'
-import ExtractQualityPanel from './ExtractQualityPanel.vue'
 import { formatItemCell, itemCellClass } from './businessFormat'
 import { hasSumColumn, totalRowTexts } from './itemTotals'
 import { normalizeArrayValue, type DetailFieldMeta } from './businessDetailForm'
@@ -222,7 +230,7 @@ const props = withDefaults(defineProps<{
   subFields?: any[]
   supportsSubFields?: boolean
   itemLabel?: string
-  /** 提取质量（ExtractQualityPanel；无则静默） */
+  /** 提取质量（第 107 轮起不再渲染横幅；prop 保留供其它模块沿用） */
   quality?: any
   labelOf?: (f: string) => string
   /** 脏检查：false 时禁用保存；不传则不禁用 */
@@ -288,22 +296,6 @@ const emit = defineEmits<{
   (e: 're-extract'): void
   (e: 'cancel'): void
 }>()
-
-/**
- * 详情抽屉展示用的质量数据（第 101 轮）。
- *
- * 过滤规则：剔除 `kind === 'missing' && severity === 'error'` 的「必填缺失」项 ——
- * 它们来自提取期快照，用户手工补录后不会消失，作为常驻红条属于误报。
- * 保留全部 warn（格式需核对）与其它 error（如明细合计与不含税金额不相等）。
- */
-const detailQuality = computed(() => {
-  const q = props.quality as any
-  if (!q || !Array.isArray(q.issues)) return q
-  const issues = q.issues.filter(
-    (i: any) => !(String(i?.kind || '') === 'missing' && String(i?.severity || '') === 'error'),
-  )
-  return { ...q, issues }
-})
 
 const innerVisible = computed({
   get: () => props.visible,
@@ -688,6 +680,17 @@ function close() {
 .bsd-fields :deep(.bsd-field--full) { grid-column: 1 / -1; }
 /* 明细表格：只保留本容器自身的横向滚动条，且不超过父级宽度（杜绝双滚动条） */
 .bsd-items { overflow-x: auto; max-width: 100%; }
+/* 明细空态（第 107 轮）：区块存在但没有行。
+   刻意做成「一行浅色文字 + 极细描边容器」，不是大块灰色占位 ——
+   它要说明「这里有这个字段、只是这张票没有明细」，
+   而不是让人以为内容加载失败。 */
+.bsd-items-empty {
+  padding: 10px 12px;
+  border: 1px dashed var(--td-component-stroke);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+}
 .bsd-items-table {
   border-collapse: collapse;
   font-size: 12px;

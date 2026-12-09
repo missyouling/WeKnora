@@ -38,16 +38,16 @@
 -->
 <template>
   <!--
-    三按钮形态（第 106 轮）：
-      Popconfirm 原生只有「取消 / 确认」两个按钮。需要三个动作时
-      （重新提取：取消 / 仅提取 / 确定）改用自绘操作区 ——
-      仍在同一个 Popup 气泡里，只是底部按钮由本组件渲染。
+    双按钮形态（第 107 轮，替代第 106 轮的三按钮）：
+      Popconfirm 原生只有「取消 / 确认」，而「重新提取」只需要两个真实意图
+      ——跳过解析直接提取、走全流程。第 106 轮曾额外渲染「取消」，用户反馈
+      三个按钮里「取消」是多余噪音（点外部或按 Esc 就能关），故收敛为两个。
 
-    为什么不用两个 Popconfirm 或叠两个按钮：
-      气泡里必须一次看全三个选项，用户才能比较「跳过解析」与「走全流程」的差别；
-      拆成两处入口会让人只点更明显的那个（与第 102 轮合并二合一的教训同源）。
+    **必须显式 `trigger="click"`**：TDesign `Popup` 的 props 默认值是
+    `trigger: "hover"`（`es/popup/props.mjs`），第 106 轮没传这个 prop，
+    结果鼠标划过「重新提取」气泡就自动弹出。这是本轮任务 1① 的根因。
   -->
-  <t-popup v-if="hasExtra" v-bind="extraPopupBind" :placement="placement"
+  <t-popup v-if="hasExtra" v-bind="extraPopupBind" trigger="click" :placement="placement"
     :popup-props="popupProps" @visible-change="onPopupVisibleChange">
     <template #content>
       <div class="cc-extra" data-cc-extra>
@@ -64,8 +64,8 @@
             <template v-else>{{ content }}</template>
           </span>
         </div>
+        <!-- 只保留两个动作：仅提取（描边，次操作）→ 确定（主题绿实心，主操作） -->
         <div class="cc-extra-actions">
-          <t-button size="small" variant="outline" data-cc-cancel @click="onCancel">{{ cancelText }}</t-button>
           <t-button size="small" variant="outline" data-cc-extra-btn @click="onExtra">{{ extraBtn!.content }}</t-button>
           <t-button size="small" theme="primary" data-cc-confirm @click="onConfirm">{{ confirmText }}</t-button>
         </div>
@@ -86,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, useSlots } from 'vue'
+import { computed, getCurrentInstance, ref, useSlots, watch } from 'vue'
 
 const props = withDefaults(defineProps<{
   /** 单行文案；使用 #content 插槽时可省略 */
@@ -112,13 +112,26 @@ const props = withDefaults(defineProps<{
    */
   manual?: boolean
   /**
-   * 第三按钮（第 106 轮）。传了它就切到三按钮形态：
-   *   `取消`（描边，左） / `{extraBtn.content}`（描边，中） / `{confirmText}`（主题绿实心，右）
+   * 第三按钮（第 107 轮起为「次操作」按钮）。传了它就切到双按钮自绘形态：
+   *   `{extraBtn.content}`（描边，次操作） / `{confirmText}`（主题绿实心，主操作）
    *
-   * 用于「重新提取」这类有三个真实意图的操作（取消 / 跳过解析只提取 / 走全流程）。
-   * 不传时保持 Popconfirm 原生两按钮，既有用法零回归。
+   * 用于「重新提取」这类有两个真实意图的操作（跳过解析直接提取 / 走全流程）。
+   * 不传时保持 Popconfirm 原生「取消 / 确认」两按钮，既有用法零回归。
+   *
+   * 注：第 106 轮它曾带出「取消」凑成三个，第 107 轮按用户反馈删掉「取消」。
    */
   extraBtn?: { content: string }
+  /**
+   * 打开后的保护窗口（毫秒）。窗口内**忽略** `visible-change(false)`。
+   *
+   * 为什么需要：点确认气泡的触发器时，同一次 `click` 会继续冒泡到 document，
+   * TDesign 的「点外部关闭」监听随即判定为 outside → 气泡刚开就被关掉
+   * （真机表现为「一闪而逝」）。给一个短窗口把这次冒泡的关闭信号滤掉，
+   * 之后用户点外部依然能正常关闭。
+   *
+   * 默认 0 = 不启用，老用法行为完全不变。
+   */
+  guardMs?: number
 }>(), {
   content: '',
   confirmText: '删除',
@@ -129,6 +142,7 @@ const props = withDefaults(defineProps<{
   visible: undefined,
   manual: false,
   extraBtn: undefined,
+  guardMs: 0,
 })
 
 const emit = defineEmits<{
@@ -183,9 +197,28 @@ const popupProps = computed<Record<string, unknown>>(
  *
  * 受控态只向上通知，不本地改状态（父级改 `visible` 才会真的关）；
  * 非受控态 Popconfirm 自己管，这里不转发，否则会凭空多出 update:visible 事件。
+ *
+ * 打开后 `guardMs` 窗口内的**关闭请求**一律丢弃：它们来自触发按钮那次 click
+ * 继续冒泡到 document 后被「点外部」监听捕获，不是用户真想去点外面。
  */
+const openedAt = ref(0)
+/**
+ * 受控态下 `visible` 由父级 prop 置真时，TDesign **不会**再发一次
+ * `visible-change(true)`（它只在内部触发源变化时发）。
+ * 因此保护窗口的起点必须从 prop 变化里取，否则 `openedAt` 永远是 0，
+ * `Date.now() - 0` 远大于窗口值 → 保护失效 → 气泡被同一次 click 的冒泡关掉
+ * （真机表现为点删除图标后气泡完全不出现）。
+ */
+watch(() => props.visible, (v) => {
+  if (v) openedAt.value = Date.now()
+})
 function onPopupVisibleChange(v: boolean) {
   if (!controlled.value) return
+  if (v) {
+    openedAt.value = Date.now()
+  } else if (props.guardMs > 0 && Date.now() - openedAt.value < props.guardMs) {
+    return // 保护窗口内的冒泡关窗：忽略
+  }
   emit('update:visible', v)
 }
 

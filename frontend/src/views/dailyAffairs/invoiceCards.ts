@@ -148,9 +148,47 @@ export function orderCardsHistoryLast(cards: readonly InvoiceCard[]): InvoiceCar
 // ---------------------------------------------------------------------------
 // store：单例 + 一次拉取
 // ---------------------------------------------------------------------------
-const cards = ref<InvoiceCard[]>([])
-const loaded = ref(false)
-let inflight: Promise<InvoiceCard[]> | null = null
+/**
+ * 卡片结构本地缓存键（第 107 轮）。
+ *
+ * 为什么需要它：`cards` 初值是空数组时，首屏 `overviewCards` 也是空数组，
+ * `DashboardKpiGroup` 只能渲染 5 个**没有任何文字的灰色骨架块** ——
+ * 真机反馈「顶部卡片一片空白，看不出是哪几张卡」。卡片结构（名称/图标/顺序）
+ * 变化极低频，完全可以先用上次的快照渲染出完整标题与排版，
+ * 只有**计数**等接口返回。
+ */
+const CACHE_KEY = 'weknora:invoice-cards:v1'
+
+/** 读缓存：任何异常（隐私模式/脏数据）都返回空数组，绝不抛错。 */
+export function readCachedCards(): InvoiceCard[] {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY)
+    if (!raw) return []
+    const rows = JSON.parse(raw)
+    if (!Array.isArray(rows) || !rows.length) return []
+    return normalizeCards(rows as InvoiceCardRow[])
+  } catch {
+    return []
+  }
+}
+
+/** 写缓存：只存后端原始行（不含运行时派生的 recordCounts 语义假设）。 */
+export function writeCachedCards(rows: readonly InvoiceCardRow[]): void {
+  try {
+    if (!Array.isArray(rows) || !rows.length) return
+    localStorage.setItem(CACHE_KEY, JSON.stringify(rows))
+  } catch {
+    // 超配额/隐私模式：缓存只是加速，失败不影响功能
+  }
+}
+
+/** 首屏同步初值：缓存优先，其次静态兜底四卡。**永不为空数组**。
+ *  必须放在 `fallbackCards()` 之后调用，否则 `FALLBACK_ROWS` 处于 TDZ。 */
+function initialCards(): InvoiceCard[] {
+  const cached = readCachedCards()
+  return cached.length ? cached : fallbackCards()
+}
+
 
 /** 兜底卡片（接口失败时保证页面不空白；与第 97 轮静态常量同构）。 */
 const FALLBACK_ROWS: InvoiceCardRow[] = [
@@ -180,6 +218,12 @@ export function fallbackCards(): InvoiceCard[] {
   return normalizeCards(FALLBACK_ROWS)
 }
 
+// store 状态必须在此处初始化 —— `initialCards()` 会调用 `fallbackCards()`，
+// 而后者依赖上方的 `FALLBACK_ROWS`；把 ref 放在 const 之前会触发 TDZ。
+const cards = ref<InvoiceCard[]>(initialCards())
+const loaded = ref(false)
+let inflight: Promise<InvoiceCard[]> | null = null
+
 /**
  * 拉取卡片（并发去重）。
  *
@@ -193,6 +237,9 @@ export async function loadInvoiceCards(force = false): Promise<InvoiceCard[]> {
       const res: any = await listInvoiceCards()
       const rows: InvoiceCardRow[] = Array.isArray(res?.data) ? res.data : []
       cards.value = rows.length ? normalizeCards(rows) : fallbackCards()
+      // 只缓存「后端真实返回」的结构：兜底四卡是硬编码，缓存它没有收益
+      // （下次仍然会走同样的兜底），还会在用户真正建卡后短暂显示旧结构。
+      if (rows.length) writeCachedCards(rows)
     } catch {
       // 接口不可用（离线 / 未部署）时退回静态四卡，页面仍可操作
       if (!cards.value.length) cards.value = fallbackCards()
@@ -209,6 +256,7 @@ export async function loadInvoiceCards(force = false): Promise<InvoiceCard[]> {
 export function setInvoiceCards(rows: readonly InvoiceCardRow[]): InvoiceCard[] {
   cards.value = rows.length ? normalizeCards(rows) : fallbackCards()
   loaded.value = true
+  if (rows.length) writeCachedCards(rows)
   return cards.value
 }
 

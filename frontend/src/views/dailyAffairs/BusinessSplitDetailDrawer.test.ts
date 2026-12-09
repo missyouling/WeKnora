@@ -30,14 +30,18 @@ test('单栏抽屉：不再随预览加宽（无 1180px 分屏逻辑）', () => 
   assert.match(src, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
 })
 
-test('单栏抽屉：质量溯源 / 动态字段 / 明细 / 扩展插槽齐全', () => {
-  assert.match(src, /<ExtractQualityPanel v-if="detailQuality" :quality="detailQuality"/)
+test('单栏抽屉：动态字段 / 明细 / 扩展插槽齐全（第 107 轮移除质量横幅）', () => {
+  // 第 107 轮：详情顶部校验横幅整体弃用（它不随补录消失、也无法定位）。
+  // 数据问题改由字段级内联校验提示。
+  assert.doesNotMatch(src, /ExtractQualityPanel/, '详情抽屉不得再渲染质量横幅')
   // 主表单只渲染 formFields（已剔除 items 占位行）；
   // 第 58 轮起经 normalizedSections 归一化（有 groups 分块 / 无 groups 包成单组）
   assert.match(src, /v-for="f in sec\.fields"/)
   assert.match(src, /fields: formFields\.value/)
   assert.match(src, /:name="`field-\$\{f\.name\}`"/)
-  assert.match(src, /v-if="supportsSubFields && itemRows\.length"/)
+  // 第 107 轮：明细区块恒渲染（无行时给空态），不再「有行才显示」
+  assert.match(src, /v-if="supportsSubFields" class="bsd-block" data-bsd-items-block/)
+  assert.match(src, /data-bsd-items-empty/)
   assert.match(src, /slot name="extra"/)
   assert.match(src, /slot name="footer-left"/)
 })

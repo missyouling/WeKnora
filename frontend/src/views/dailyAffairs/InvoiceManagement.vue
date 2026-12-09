@@ -23,29 +23,45 @@
            ② 非内置卡在右上角提供悬浮操作组（改名 + 删除），比长按更易发现；
               长按仍保留为兼容入口。 -->
       <div class="overview-group">
-        <DashboardKpiGroup ref="kpiGroupRef" :loading="!cardsReady" :cards="overviewCards" :active-type="activeCard"
+        <!-- 第 107 轮：`loading` 只在**连卡片结构都没有**时才为真。
+             旧写法 `:loading="!cardsReady"` 会在接口返回前渲染骨架（5 个无文字的
+             灰色方块），标题完全不可见。现在 store 初值已由本地缓存/兜底四卡填充，
+             卡片结构立即可用，只有**计数**等接口 —— 不该再退回骨架。 -->
+        <DashboardKpiGroup ref="kpiGroupRef" :loading="!cardsReady && !invoiceCards.length" :cards="overviewCards" :active-type="activeCard"
           :long-press-ms="3000" :hover-reveal-ms="CARD_HOVER_REVEAL_MS"
           :pinned-key="deleteCardVisible ? String(deleteCardTarget?.key || '') : ''"
           @card-click="onOverviewCardClick" @card-long-press="onCardLongPress">
           <template #card-overlay="{ card, hoverRevealed }">
             <!-- 悬浮操作组：仅自定义卡（内置卡不可改名/删除）。
                  第 104 轮：**不再一移入就浮现** —— 只有指针持续悬停满 3 秒
-                 （hoverRevealed）或该卡的删除气泡正打开（pinnedKey 锁定）时才显示。
-                 锁定这一条是「删除气泡一闪而逝」的根治点：鼠标移向气泡会离开卡片，
-                 若此刻收起操作组，气泡锚点被卸载 → 气泡立即消失。 -->
-            <div v-if="!card.builtin && (hoverRevealed || deleteCardVisible)"
+                 （hoverRevealed）或该卡的删除气泡正打开时才显示。
+                 第 107 轮：显隐条件直接判 `deleteCardTarget?.key === card.key`，
+                 **不再依赖 `pinnedKey` 这个下一帧才到的 prop**。
+                 历史根因：点删除后指针移向气泡会先触发 pointerleave，
+                 那一帧里 hoverRevealedKey 已清空、pinnedKey 还没到，
+                 `isHoverRevealed()` 返回 false → 操作组被 v-if 卸载 → 锚点消失
+                 → 气泡一闪而逝。直接判本地 target 就没有这个时间差。 -->
+            <div v-if="!card.builtin && (hoverRevealed || deleteCardTarget?.key === card.key)"
               class="card-hover-ops" data-card-hover-ops @click.stop>
               <button type="button" class="card-op-btn" data-card-rename-btn
                 :title="`修改「${card.label}」名称`" @click.stop="startRenameCard(card)">
                 <t-icon name="edit" size="12px" />
               </button>
+              <!-- 第 107 轮：删除按钮三重防护。
+                   ①`@click.stop.prevent` + `@mousedown.stop`：点击事件不再冒泡到
+                     卡片（触发切卡）与 document（触发「点外部关闭」）；
+                   ②父级在 `askDeleteCard` 里同步置 `deleteCardTarget`，操作组的
+                     v-if 直接判它（不等下一帧 pinnedKey）；
+                   ③CompactConfirm 传 `guard-ms` 滤掉同一次 click 冒泡带来的关闭信号。
+                   三者共同保证气泡点开后稳定停留，直到用户明确选择。 -->
               <CompactConfirm :visible="deleteCardVisible && deleteCardTarget?.key === card.key"
-                placement="bottom-right"
+                placement="bottom-right" :guard-ms="200"
                 :content="`确定删除卡片「${card.label}」？该卡片下的分组与字段配置将一并清除。`"
                 @confirm="doDeleteCard" @cancel="closeDeleteCard"
                 @update:visible="(v: boolean) => { if (!v) closeDeleteCard() }">
                 <button type="button" class="card-op-btn is-danger" data-card-delete
-                  :title="`删除「${card.label}」`" @click.stop="askDeleteCard(card)">
+                  :title="`删除「${card.label}」`"
+                  @mousedown.stop @click.stop.prevent="askDeleteCard(card)">
                   <t-icon name="delete" size="12px" />
                 </button>
               </CompactConfirm>
@@ -306,9 +322,17 @@
 
     <!-- 设置抽屉：第 98 轮改为「一卡一设」—— 标题 `{当前卡片名}设置`，
          每个业务卡片一个独立抽屉（历史记录卡用它自己的面板设置，见 InvoiceHistoryPanel）。 -->
+    <!-- 第 107 轮：`cards-changed` 必须强制重拉。
+         旧写法 `@cards-changed="reloadInvoiceCards"` 把 emit 的**无参**当成了
+         `force` 形参 → `force=undefined` → `loadInvoiceCards(false)` 命中
+         「已加载且非空」的缓存分支直接返回旧数组 —— 于是删掉胶囊分组后，
+         左侧方块标签仍显示已删除的分组（六同步断点）。
+         这里显式传 true，让后端最新分类结构真正回灌。
+         注意：注释必须写在标签**外面** —— 写进属性列表会让 Vue 编译器直接报错
+         （模板解析失败 → dev server 返回 500，整页白屏，本轮真机踩过）。 -->
     <InvoiceCardSettingsDrawer v-model:visible="invoiceSettingsVisible" :kb-id="kbId || ''"
       :card="settingsCard" :active-category="settingsCategory"
-      @saved="() => reloadColumns(true)" @cards-changed="reloadInvoiceCards"
+      @saved="() => reloadColumns(true)" @cards-changed="() => reloadInvoiceCards(true)"
       @width-preview="onSettingsWidthPreview" />
 
     <!-- 删除卡片的二次确认已内联到卡片右上角删除按钮（CompactConfirm 包裹 trigger），
@@ -744,6 +768,12 @@ const reloadInvoiceCards = async (force = false) => {
 
 const overviewCards = computed(() => {
   const st = overviewStats.value || {}
+  // 第 107 轮：计数未就绪时给 `--` 占位。
+  //
+  // 旧实现用 `st || {}` 兜底 → 所有计数算成 0，首屏显示「0 张 / 0 份」，
+  // 数据到达后再跳成真实数字（假 0 比占位更误导：用户会以为真的没有数据）。
+  // 卡片**标题与图标**则由 store 的缓存/兜底四卡同步渲染，不等接口。
+  const countsReady = !!overviewStats.value
   const catCount: Record<string, number> = {}
   for (const c of (st.by_category || [])) catCount[String(c.category)] = Number(c.count) || 0
   const fileCount = Number(st.file_count || 0)
@@ -765,7 +795,9 @@ const overviewCards = computed(() => {
     if (c.system) {
       // 历史记录卡：计数是已上传文件数（含解析失败），点击切到页面内文件台账
       return {
-        key: c.key, label: c.label, icon: c.icon, value: `${fileCount}`, unit: '份',
+        key: c.key, label: c.label, icon: c.icon,
+        // 计数未就绪给占位符：`--` 比假 0 诚实（假 0 会让用户以为真没有数据）
+        value: countsReady ? `${fileCount}` : '--', unit: '份',
         sub: historySub, cls: failed > 0 ? 'is-warn-surface' : '', action: 'type', typeValue: c.key,
         builtin: true,
       }
@@ -774,7 +806,9 @@ const overviewCards = computed(() => {
       key: c.key,
       label: c.label,
       icon: c.icon,
-      value: `${cardCountOfCards(invoiceCards.value, c.key, (n) => catCount[n] || 0)}`,
+      value: countsReady
+        ? `${cardCountOfCards(invoiceCards.value, c.key, (n) => catCount[n] || 0)}`
+        : '--',
       unit: '张',
       sub: '',
       cls: 'is-type',
@@ -2463,22 +2497,16 @@ async function settleInBatches<T>(items: readonly T[], limit: number, fn: (item:
   return results
 }
 
-const selectedSingle = computed(() => {
-  const rows = selectedRows.value
-  return rows.length === 1 ? rows[0] : null
-})
-
-// 批量确认文案：单选显示文件名，多选显示文件数（selectedIds 已按 knowledgeId 去重）。
+// 重新提取确认文案（第 107 轮：严格 ≤ 25 字）。
 //
-// 第 106 轮：气泡改成三按钮，文案必须把「确定」与「仅提取」的差别说清 ——
-// 两个按钮都会覆盖已有结果，区别只在**要不要重新拆页解析源文件**。
-// 旧文案只说「先解析再提取」，用户在只有两个按钮时无从判断还有第三种可能。
+// 约束来自真机反馈：气泡里只有两个动作，文案必须一眼说清它们的差别 ——
+// 「确定」= 先重新解析源文件再提取；「仅提取」= 跳过解析直接用已有 chunk。
+// 旧文案把这条差别写成两句长句（>45 字），气泡被撑到三行且读不完。
 const extractConfirmText = computed(() => {
-  const ids = selectedIds.value
-  const who = ids.length === 1
-    ? `「${selectedRows.value[0]?.fileName || selectedSingle.value?.fileName || '该文件'}」`
-    : `选中的 ${ids.length} 个文件`
-  return `确定对${who}重新提取？「确定」将先重新解析源文件再提取，「仅提取」跳过解析直接提取。已有结果会被覆盖。`
+  const n = selectedIds.value.length
+  return n > 1
+    ? `重新提取所选${n}条？「确定」含解析，「仅提取」跳过`
+    : '重新提取所选记录？「确定」含解析，「仅提取」跳过'
 })
 
 /**
@@ -2963,6 +2991,14 @@ onMounted(() => {
   dateRange.value = defaultRollingMonthRange()
   if (route.query.failed === '1') activeCard.value = HISTORY_CARD_KEY
   loadKb()
+  // 第 107 轮补漏：卡片列表必须**显式**加载。
+  //
+  // 真机取证：`onMounted` 此前只调 `loadKb()` + `reloadColumns()`，两者都不碰
+  // `fleet/invoice-cards`；而 `overviewCards` 完全由 store 派生 —— 于是真实卡片
+  // （含用户自建卡）永远不会出现在顶部，页面长期停在 store 初值上。
+  // 现在改成「先渲染缓存/兜底结构（标题立即可见）→ 立刻拉真实数据覆盖」。
+  // 放在 `reloadColumns()` 之前：路由 `?type=` 的反查依赖卡片集合。
+  void reloadInvoiceCards()
   reloadColumns()
   measureTableHeaderFix()
   // 六同步：设置页字段/分类保存后全局事件 -> 重建动态列/类型卡/下拉

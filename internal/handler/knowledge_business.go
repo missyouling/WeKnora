@@ -1426,7 +1426,10 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	//   · 合并后才有完整的 invoices 列表，能判断哪些记录缺票号；
 	//   · 补到的票号可参与后续锚点缺失判定，避免误报「少提取了一张」。
 	if extractErr == nil {
-		merged.Invoices = h.fillInvoiceNosFromPDFText(extractCtx, kbID, knowledgeID, knowledge.FileName, merged.Invoices)
+		// 第 107 轮：额外传入全文 —— 补出整张票之后还要按「表格合计 == 票面合计」
+		// 回填明细行，否则补出来的票没有 items（详情抽屉「项目明细」整块消失）。
+		merged.Invoices = h.fillInvoiceNosFromPDFText(
+			extractCtx, kbID, knowledgeID, knowledge.FileName, invoiceBatchesFullText(batches), merged.Invoices)
 	}
 	// 二次定向补提：整份 LLM 跑完仍少于锚点数，就按「缺哪张票、在哪一页」逐页补提。
 	// 整份调用在长文档上会因上下文挤占再次漏票，逐页片段小、信噪比高，命中率更高。
