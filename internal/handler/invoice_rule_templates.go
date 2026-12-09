@@ -40,9 +40,20 @@ var invoiceRuleTemplates = []invoiceRuleTemplate{
 	{Key: "gas", Keywords: []string{"气费", "燃气", "天然气"}, CoreFields: []string{"invoiceNo", "amount", "totalAmount"}, MinCore: 2},
 	{Key: "fuel", Keywords: []string{"油费", "加油", "柴油", "汽油"}, CoreFields: []string{"invoiceNo", "amount", "totalAmount"}, MinCore: 2},
 	{Key: "utility", Keywords: []string{"水电", "电费", "水费"}, CoreFields: []string{"invoiceNo", "amount", "totalAmount"}, MinCore: 2},
+	// 第 106 轮：办公费 / 快递费原先**不在任何 Keywords 里**，
+	// matchInvoiceRuleTemplate 恒返回 nil → 16 个字段 0 条正则。
+	// 生产库实证：办公费 / 快递费 / 其它发票 三类 any_regex 都是 0，
+	// 而字段集与「收据类」（8 条正则）完全一致 —— 差异只在分类名没命中模板。
+	// 这两类都是**普通增值税/数电票**，票面字段与 standard 相同，
+	// 因此 CoreFields 取 invoiceNo + totalAmount，MinCore=1 与 standard 对齐。
+	{Key: "office", Keywords: []string{"办公费", "办公用品"}, CoreFields: []string{"invoiceNo", "totalAmount"}, MinCore: 1},
+	{Key: "express", Keywords: []string{"快递费", "快递", "物流费", "运费"}, CoreFields: []string{"invoiceNo", "totalAmount"}, MinCore: 1},
 	{Key: "vat", Keywords: []string{"增值税专用", "专用发票"}, CoreFields: []string{"invoiceNo", "taxRate", "totalAmount"}, MinCore: 2},
 	{Key: "standard", Keywords: []string{"普通发票", "电子发票", "数电票"}, CoreFields: []string{"invoiceNo", "totalAmount"}, MinCore: 1},
-	{Key: "misc", Keywords: []string{"其它票据", "其他票据", "三联", "收据"}, CoreFields: []string{"invoiceNo"}, MinCore: 1},
+	// 第 106 轮：misc 的 Keywords 补「其它发票 / 其他发票」。
+	// 旧写法只有「其它票据 / 其他票据 / 三联 / 收据」—— 「票据」≠「发票」，
+	// 于是名为「其它发票」的分类一个字都不命中（生产库实证 any_regex=0）。
+	{Key: "misc", Keywords: []string{"其它票据", "其他票据", "其它发票", "其他发票", "三联", "收据"}, CoreFields: []string{"invoiceNo"}, MinCore: 1},
 }
 
 // invoiceCoreFieldAliases 语义键的等价写法（含中文自定义键）。

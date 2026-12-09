@@ -429,7 +429,27 @@ const scrollToEnd = () => {
   }, 400)
 }
 
-defineExpose({ scrollToEnd })
+/**
+ * 主动把某张卡「钉住」（第 106 轮）。
+ *
+ * 为什么需要它：卡片右上角的删除确认气泡是受控态，父级点「删除」图标时
+ * 立刻置 `deleteCardVisible=true`，但 `pinnedKey` 是 **prop**，要等下一帧
+ * 父级重渲染才传进来。而指针移向气泡会先触发 `pointerleave` ——
+ * 那一帧里 `hoverRevealedKey` 已被清空、`pinnedKey` 还没到，
+ * `isHoverRevealed()` 返回 false → 操作组被 `v-if` 卸载 → Popper 锚点消失
+ * → 气泡一闪而逝。
+ *
+ * 父级在打开气泡**之前**同步调用它，把 `hoverRevealedKey` 就地钉住，
+ * 中间那一帧就不会出现「既没悬停也没 pin」的空洞。
+ */
+const pinCard = (key: string) => {
+  if (!key) return
+  hoverKey = key
+  clearHoverTimer()
+  hoverRevealedKey.value = key
+}
+
+defineExpose({ scrollToEnd, pinCard })
 
 const SCROLL_STEP = 260
 const scrollByStep = (dir: -1 | 1) => {

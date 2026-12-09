@@ -39,6 +39,10 @@ type RegexFieldPatch struct {
 const (
 	regexPatchSourceConfig  = "config"
 	regexPatchSourceBuiltin = "builtin"
+	// regexPatchSourcePDFText 值来自 PDF 文本层直读（第 106 轮）：
+	// docreader 把票面抬头图化导致 chunk 里没有票号时，回源读 PDF 补齐。
+	// 单独一个来源值便于前端/日志区分「这个值不是从解析文本补的」。
+	regexPatchSourcePDFText = "pdf_text"
 )
 
 // builtinInvoiceFieldRegexes 内置兜底正则，按「标签优先、形状其次」排序。

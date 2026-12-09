@@ -33,6 +33,13 @@ func SchemaRegexPatch(
 		return nil
 	}
 	patches := make([]RegexFieldPatch, 0, 4)
+	// 第 106 轮：多票场景先走「按票独立片段」补洞。
+	//
+	// 为什么必须先跑它：下面三个阶段都依赖 uniqueRegexCapture（全文唯一命中），
+	// 一份 PDF 有多张票时全文必然匹配出多个不同票号 → 整批放弃兜底，
+	// P2 的票号就永远补不上（真机：2026.11月电费发票.pdf 的 P2 为空）。
+	// 该函数在单票场景直接返回 nil（片段数 ≤ 1），不改变任何既有行为。
+	patches = append(patches, schemaPatchStandardFieldsPerSegment(records, text, cfg, schema)...)
 	patches = append(patches, schemaPatchStandardFields(records, text, cfg, schema)...)
 	patches = append(patches, schemaPatchConfiguredFields(records, text, cfg, schema)...)
 	patches = append(patches, schemaPatchItemSubFields(records, text, cfg, schema)...)

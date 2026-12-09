@@ -27,9 +27,14 @@
       @select-all-columns="selectAllColumns" @filter-change="applyFilter"
       @settings="settingsVisible = true" @clear-selection="clearSelection">
       <template #batch-actions>
-        <!-- 单一「重新提取」= 先重新解析源文件，完成后再提取业务字段 -->
-        <CompactConfirm content="确定对所选记录重新提取？将先重新解析源文件，再提取业务字段，已有结果会被覆盖"
-          @confirm="retryReparseThenExtract">
+        <!-- 第 106 轮：「重新提取」升级为三按钮（取消 / 仅提取 / 确定）。
+             此前只传 content，CompactConfirm 用默认 confirmText='删除' + danger，
+             于是「重新提取」的确认气泡里出现红底「删除」—— 文案与操作完全错位。
+             现在显式声明：确定 = 全流程（先重新解析 → 再提取）；
+             仅提取 = 跳过解析，直接对已有 chunk 提取业务字段。 -->
+        <CompactConfirm content="确定对所选记录重新提取？「确定」将先重新解析源文件再提取，「仅提取」跳过解析直接提取"
+          confirm-text="确定" confirm-theme="default" :extra-btn="{ content: '仅提取' }"
+          @confirm="retryReparseThenExtract" @extra="retryExtractOnly">
           <t-button theme="default" variant="outline" size="small" :loading="extractBusy"
             :disabled="!selectedKeys.length" data-hist-batch-reextract>重新提取</t-button>
         </CompactConfirm>
@@ -692,7 +697,6 @@ async function saveDetail() {
 }
 
 // ---- 单一「重新提取」= 先重新解析 → 再提取业务字段 ----
-//
 // 阶段状态（用于状态列实时渲染）：
 //   parsing    → 解析中…（解析状态列显示「解析中」）
 //   parsed     → 已完成（解析列显示「已完成」，提取列显示「待提取」）
@@ -781,8 +785,57 @@ async function retryReparseThenExtract() {
   }
 }
 
+/**
+ * 「仅提取」：**跳过源文件重新解析**，直接对已有解析结果执行业务字段提取。
+ *
+ * 与 `retryReparseThenExtract` 的分工：
+ *   · 仅提取 —— 解析结果没变（换了提取规则 / 上次提取失败），只要重跑提取；
+ *     省掉几十秒的 PDF 重新拆页，是日常最高频的场景。
+ *   · 确定 —— 源文件换了内容或解析本身出了问题，必须先从源文件重解析。
+ *
+ * 为什么必须单独成函数而不是给 reparse 加开关：
+ *   两条链路的**进度语义不同**（一条有「解析中」阶段，一条直接进「提取中」），
+ *   状态列的实时反馈也要跟着分叉，混在一个函数里必然写错阶段。
+ */
+async function retryExtractOnly() {
+  const targets = selectedRows.value
+  if (!targets.length) return
+  extractBusy.value = true
+  // 直接进「提取中」，不经过 parsing 阶段
+  const next: Record<string, 'parsing' | 'parsed' | 'extracting' | 'done' | 'failed'> = {}
+  for (const r of targets) next[r.id] = 'extracting'
+  phase.value = { ...phase.value, ...next }
+  let okCount = 0
+  let failCount = 0
+  try {
+    for (const r of targets) {
+      try {
+        await extractBusinessDocument(props.kbId, r.id, { scope: 'invoice', cert_type: r.docType || undefined })
+        phase.value = { ...phase.value, [r.id]: 'done' }
+        okCount++
+      } catch (e: any) {
+        // 409 = 已有提取任务在途，属重复提交而非失败
+        if (isExtractInProgress(e)) {
+          phase.value = { ...phase.value, [r.id]: 'done' }
+          okCount++
+        } else {
+          phase.value = { ...phase.value, [r.id]: 'failed' }
+          failCount++
+        }
+      }
+    }
+    if (failCount === 0) MessagePlugin.success(`已重新提取 ${okCount} 个文件`)
+    else if (okCount === 0) MessagePlugin.error(`重新提取失败（${failCount} 个文件）`)
+    else MessagePlugin.warning(`完成 ${okCount} 个，失败 ${failCount} 个`)
+    emit('changed')
+    await refresh()
+  } finally {
+    extractBusy.value = false
+    setTimeout(() => { phase.value = {} }, 3000)
+  }
+}
+
 // ---- 删除（真删：从知识库移除，联动清理已解析记录） ----
-//
 // 第 99 轮安全守卫：**仍有关联发票记录的源文件严禁删除**。
 //
 // 为什么必须挡：源文件是发票记录的唯一溯源凭据（详情页「源文件预览」、

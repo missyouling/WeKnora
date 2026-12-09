@@ -42,9 +42,22 @@
                 @click="pickGroup(g.name)" @dblclick.stop="startRename(g)">
                 {{ g.name }}
                 <span class="sfcf-group-count">{{ g.fieldCount }}</span>
-                <span v-if="canDeleteGroup(g)" class="ics-group-del" title="删除分组" @click.stop="askDeleteGroup(g)">
-                  <t-icon name="close" size="11px" />
-                </span>
+                <!-- 第 106 轮：删除确认气泡必须**锚在这个 × 上**。
+                     旧实现用一个游离的 <span class="ics-confirm-anchor" />（宽高 0、
+                     挂在组件根部）当触发器，Popper 只能锚到文档流末尾 ——
+                     真机表现为气泡瞬间闪现在**页面左下角**然后消失。
+                     现在把 CompactConfirm 直接包住 ×，锚点 = 被点击的按钮本身。
+                     受控 visible 按分组名精确匹配，多个 × 不会同开。 -->
+                <CompactConfirm v-if="canDeleteGroup(g)" manual
+                  :visible="deleteGroupName === g.name" placement="top"
+                  :content="`确定删除分组「${g.name}」？该分组下的字段配置将一并清除。`"
+                  @confirm="doDeleteGroup(g)" @cancel="deleteGroupName = ''"
+                  @update:visible="(v: boolean) => { if (!v) deleteGroupName = '' }">
+                  <span class="ics-group-del" title="删除分组" data-ics-group-del
+                    @click.stop="askDeleteGroup(g)">
+                    <t-icon name="close" size="11px" />
+                  </span>
+                </CompactConfirm>
               </button>
             </template>
             <!-- 新增胶囊分组：末尾轻量 + -->
@@ -52,9 +65,10 @@
               title="新增分组" @click="startAddGroup">
               <t-icon name="add" size="13px" />
             </button>
-            <span v-if="addingGroup" class="ics-rename-wrap">
-              <t-input v-model="newGroupName" size="small" class="ics-rename-input" data-ics-new-group
-                placeholder="分组名称" @enter="confirmAddGroup" @blur="confirmAddGroup" />
+            <span v-if="addingGroup" class="ics-rename-wrap is-open">
+              <t-input ref="newGroupInput" v-model="newGroupName" size="small" class="ics-rename-input" data-ics-new-group
+                placeholder="分组名称" @enter="confirmAddGroup" @blur="confirmAddGroup"
+                @keydown.esc="cancelAddGroup" />
             </span>
           </div>
         </div>
@@ -101,7 +115,6 @@
               <div class="ics-sub-head">
                 <span class="ics-sub-title">明细子字段</span>
                 <span class="ics-sub-count">{{ subFieldsOf(subHost(row)).length }}</span>
-                <span class="ics-sub-hint">这些列会同时出现在发票详情的「项目明细」与提取骨架里</span>
                 <t-button size="small" variant="text" class="ics-sub-add" data-ics-sub-add
                   @click="addSubField(subHost(row))">
                   <template #icon><t-icon name="add" size="14px" /></template>
@@ -216,13 +229,9 @@
     </template>
   </StandardSettingDrawer>
 
-  <!-- 删除分组二次确认（全站唯一 CompactConfirm） -->
-  <CompactConfirm manual :visible="deleteGroupVisible" placement="top"
-    :content="`确定删除分组「${deleteTarget?.name || ''}」？该分组下的字段配置将一并清除。`"
-    @confirm="doDeleteGroup" @cancel="deleteGroupVisible = false"
-    @update:visible="(v: boolean) => { if (!v) deleteGroupVisible = false }">
-    <span class="ics-confirm-anchor" />
-  </CompactConfirm>
+  <!-- 第 106 轮：删除分组的确认气泡已内联到每个胶囊的 × 上（CompactConfirm 直接
+       包住触发器）。此前这里是全站唯一一份游离 <span class="ics-confirm-anchor" />，
+       宽高 0 且位于文档流末尾 —— Popper 锚不到被点击的 ×，气泡会飘到页面左下角。 -->
 </template>
 
 <script setup lang="ts">
@@ -314,7 +323,7 @@ const addingGroup = ref(false)
 const newGroupName = ref('')
 const renamingId = ref('')
 const renameValue = ref('')
-const deleteGroupVisible = ref(false)
+const deleteGroupName = ref('')
 const deleteTarget = ref<GroupDef | null>(null)
 /**
  * 第 100 轮：手风琴各分类的 textarea 挂载点（按分类名索引）。
@@ -322,6 +331,7 @@ const deleteTarget = ref<GroupDef | null>(null)
  */
 /** 胶囊栏 DOM（滚轮横滚用）。 */
 const groupsEl = ref<HTMLElement | null>(null)
+const newGroupInput = ref<any>(null)
 
 /**
  * 第 101 轮：胶囊栏滚轮横滚。
@@ -346,6 +356,9 @@ function paintBounce(px: number, withTransition: boolean) {
   const el = groupsEl.value
   if (!el) return
   el.classList.toggle('is-snapping', withTransition)
+  // 第 106 轮：will-change 只在**动效期间**挂，静止态立刻摘掉。
+  // 常驻会让胶囊栏永远是合成层 → 文字发糊（本轮任务 4① 的根因）。
+  if (px) el.style.willChange = 'transform'
   el.style.transform = px ? `translateX(${px}px)` : ''
 }
 
@@ -354,8 +367,13 @@ function releaseBounce() {
   bounceOffset = 0
   paintBounce(0, true)
   if (snapTimer) clearTimeout(snapTimer)
-  // 过渡结束后摘掉 class，避免下次累积位移被过渡拖慢
-  snapTimer = setTimeout(() => { paintBounce(0, false) }, 220)
+  // 过渡结束后摘掉 class 与 will-change，避免下次累积位移被过渡拖慢，
+  // 也避免胶囊栏长期停在合成层（字体发糊）。
+  snapTimer = setTimeout(() => {
+    paintBounce(0, false)
+    const el = groupsEl.value
+    if (el) el.style.willChange = ''
+  }, 220)
 }
 
 // 胶囊栏的平滑滚动（第 104 轮）：与卡片栏共用同一套 rAF 缓动口径。
@@ -647,7 +665,7 @@ watch(() => props.visible, (v) => {
   promptLoaded.value = {}
   addingGroup.value = false
   renamingId.value = ''
-  deleteGroupVisible.value = false
+  deleteGroupName.value = ''
   void loadAll()
 }, { immediate: true })
 
@@ -661,15 +679,46 @@ function pickGroup(name: string) {
 // ---------------------------------------------------------------------------
 // 胶囊分组：新增 / 重命名 / 删除
 // ---------------------------------------------------------------------------
+/**
+ * 点 `+`：展开新增分组输入框。
+ *
+ * 第 106 轮补齐三件事（此前只是 `v-if` 直接出现，没有任何交互）：
+ *  ① 平滑展开 —— `.ics-rename-wrap.is-open` 由 0 → 目标宽度过渡，与「添加卡片」同款动效；
+ *  ② **自动滚到最右端** —— `+` 永远在胶囊栏末尾，展开后输入框若被右边界裁掉，
+ *     用户就看不到自己在输什么。滚动把已有胶囊向左推，输入框完整露出；
+ *  ③ 自动 focus —— 用户点 `+` 的意图就是要输入，不该再点一次输入框。
+ */
 function startAddGroup() {
   addingGroup.value = true
   newGroupName.value = ''
+  nextTick(() => {
+    const el = groupsEl.value
+    if (el) {
+      // 滚到最右端：输入框展开后一定在最末，滚到底才能完整露出
+      el.scrollTo({ left: el.scrollWidth, behavior: motionAllowed() ? 'smooth' : 'auto' })
+    }
+    // TDesign 的 t-input 把原生 input 包在内部，需要拿 focus() 方法
+    nextTick(() => newGroupInput.value?.focus?.())
+  })
 }
-async function confirmAddGroup() {
-  const name = newGroupName.value.trim()
+
+/** 取消新增（Esc）：不创建，直接收起。 */
+function cancelAddGroup() {
   addingGroup.value = false
   newGroupName.value = ''
-  if (!name) return
+}
+
+async function confirmAddGroup() {
+  const name = newGroupName.value.trim()
+  // 第 106 轮：空值（或仅空白）必须**先收起再返回** —— 否则输入框留在原地，
+  // 用户以为操作卡住了。收起即恢复成 `+` 按钮。
+  if (!name) {
+    addingGroup.value = false
+    newGroupName.value = ''
+    return
+  }
+  addingGroup.value = false
+  newGroupName.value = ''
   if (groups.value.some((g) => g.name === name)) {
     MessagePlugin.warning('分组名称已存在')
     return
@@ -734,17 +783,17 @@ function askDeleteGroup(g: GroupDef) {
     return
   }
   deleteTarget.value = g
-  deleteGroupVisible.value = true
+  deleteGroupName.value = g.name
 }
-async function doDeleteGroup() {
-  const g = deleteTarget.value
-  deleteGroupVisible.value = false
+async function doDeleteGroup(g?: GroupDef) {
+  const target = g || deleteTarget.value
+  deleteGroupName.value = ''
   deleteTarget.value = null
-  if (!g) return
+  if (!target) return
   try {
-    await deleteFleetCategory(g.id)
-    groups.value = groups.value.filter((x) => x.id !== g.id)
-    if (activeGroup.value === g.name) activeGroup.value = groups.value[0]?.name || ''
+    await deleteFleetCategory(target.id)
+    groups.value = groups.value.filter((x) => x.id !== target.id)
+    if (activeGroup.value === target.name) activeGroup.value = groups.value[0]?.name || ''
     MessagePlugin.success('分组已删除')
     emit('cards-changed')
   } catch (e: any) {
@@ -1250,8 +1299,13 @@ defineExpose({ saveAll, activeGroup })
      只有 4 个胶囊、根本没溢出时，左端 12px 仍在做透明渐变，
      真机上表现为「第一个胶囊左边莫名发白」。
      溢出的可发现性交给「碰壁回弹 + 箭头/滚轮」表达，不再靠遮罩。 */
+
+  /* 第 106 轮：**删掉常驻 will-change: transform**。
+     它会让整个胶囊栏常驻独立合成层，Windows/Chromium 下子像素定位 +
+     非整数缩放 → 所有胶囊文字发糊（真机肉眼可见，计算样式里 transform
+     是 none 但 willChange 仍是 transform）。
+     现在只在回弹动效期间由 paintBounce 动态加/摘，静止态是 auto。 */
   transition: transform 0.18s cubic-bezier(0.22, 1.2, 0.36, 1);
-  will-change: transform;
 }
 /* 回弹过渡只在「松手」时启用：滚轮累积阶段若带过渡，位移会明显滞后于手指 */
 .ics-groups.is-snapping { transition: transform 0.18s cubic-bezier(0.22, 1.2, 0.36, 1); }
@@ -1278,6 +1332,19 @@ defineExpose({ saveAll, activeGroup })
 .ics-switch-label--gap { margin-left: 10px; }
 .ics-rename-wrap { display: inline-flex; }
 .ics-rename-input { width: 120px; }
+/* 第 106 轮：新增分组输入框的展开动效。
+   与「添加卡片」同款口径（宽度 0 → 148px + 透明度），时长 180ms 同一条缓动曲线。
+   不用 transform: scaleX —— 那会把输入框文字一起横向拉伸，视觉上像被压扁。 */
+.ics-rename-wrap.is-open {
+  animation: ics-add-expand 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes ics-add-expand {
+  from { opacity: 0; width: 0; }
+  to { opacity: 1; width: 148px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ics-rename-wrap.is-open { animation: none; }
+}
 .ics-ref-row { display: flex; align-items: center; gap: 6px; }
 .ics-ref-badge {
   flex: none;
@@ -1381,7 +1448,9 @@ defineExpose({ saveAll, activeGroup })
   font-size: 12px;
 }
 .ics-ref-search { margin-top: 2px; }
-.ics-confirm-anchor { display: block; width: 0; height: 0; }
+/* 第 106 轮：`.ics-confirm-anchor` 已彻底删除 —— 那是旧实现里给「删除分组气泡」
+   当锚点的 0×0 空 span，挂在组件根部导致 Popper 飘到页面左下角。
+   现在气泡直接锚在每个胶囊的 × 上，不再需要任何空锚点。 */
 
 /* ---- 第 103 轮：明细子字段编辑区 ----
    视觉语言与主字段行一致（白卡片 + 8px 圆角 + hairline 描边），
@@ -1419,26 +1488,37 @@ defineExpose({ saveAll, activeGroup })
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.ics-sub-hint {
-  flex: 1;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--td-text-color-placeholder);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ics-sub-add { flex: 0 0 auto; }
+/* 第 106 轮：删掉 `.ics-sub-hint`（「这些列会同时出现在…」废话文案的样式）。
+   标题 + 数量徽标 + 新增按钮已经说清这块区域是什么，再加一句解释是噪音。
+   `margin-left: auto` 把「新增子字段」推到最右，保持与主字段行「操作」列同一视觉锚点。 */
+.ics-sub-add { flex: 0 0 auto; margin-left: auto; }
 .ics-sub-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+/* 第 106 轮：子字段行改为 **grid**，列模板与主字段行完全同一套坐标。
+   旧实现是 flex + 定宽（名称 1fr / 类型 96px / 开关 40px），
+   与主行的 grid（24 / minmax(120px,1fr) / 108 / 58 / 56 / 60 / 68）
+   三处都对不齐 —— 真机上「数据类型」下拉框与上方主字段的类型列错开 12px，
+   开关与删除图标同样错位，看起来像两个不相干的列表。
+
+   **必须精确抵消祖先容器的缩进**（真机实测几何）：
+     主行（.sfcf-row）border-box 宽 616，padding 0 10px → 网格区 596，起点 x=1282；
+     子行所在的 .ics-sub 有 margin-left:24 + border:1 + padding:10，网格区因此
+     比主行窄 12px、右移 24px —— 直接套同一套列模板会整体错位。
+     补偿量 = 左 (24+1+10)=35 / 右 (10+1)=11，再补 padding 0 10px，
+     子行网格区即与主行**完全重合**（同宽 596、同起点 1282）。 */
 .ics-sub-row {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
   gap: 8px;
+  align-items: center;
   min-height: 32px;
-  padding: 0 4px;
+  margin: 0 -11px 0 -35px;
+  padding: 0 10px;
   border-radius: 6px;
   transition: background-color 0.15s ease;
 }
+/* 子行没有「列宽 / 表头」两列，用空轨道占位（不放元素，列宽自然留白） */
+.ics-sub-row::before,
+.ics-sub-row::after { content: none; }
 .ics-sub-row:hover { background: var(--td-bg-color-container-hover); }
 .ics-sub-row.is-dragging { opacity: 0.5; }
 .ics-sub-drag {
@@ -1448,17 +1528,20 @@ defineExpose({ saveAll, activeGroup })
   color: var(--td-text-color-placeholder);
   cursor: grab;
 }
-/* 名称列吃满剩余宽度，类型/开关/删除三列定宽：四列在每个子行严格对齐 */
-.ics-sub-label { flex: 1 1 auto; min-width: 0; }
-.ics-sub-type { flex: 0 0 96px; width: 96px; }
+/* 子字段各列显式落到主行同一套列位（grid-column 1-based）：
+   1 拖拽 | 2 名称 | 3 类型 | (4 列宽占位) | (5 表头占位) | 6 字段开关 | 7 操作
+   占位两列不放元素，列宽由模板保证 —— 这样类型 / 开关 / 操作三列的左缘
+   与上方主字段行像素级重合。 */
+.ics-sub-drag { grid-column: 1; display: inline-flex; align-items: center; justify-content: center; }
+.ics-sub-label { grid-column: 2; min-width: 0; }
+.ics-sub-type { grid-column: 3; }
 .ics-sub-swcell {
-  flex: 0 0 auto;
+  grid-column: 6;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
 }
-.ics-sub-del { flex: 0 0 auto; color: var(--td-text-color-secondary); }
+.ics-sub-del { grid-column: 7; justify-self: center; color: var(--td-text-color-secondary); }
 .ics-sub-del:hover { color: var(--td-error-color); }
 .ics-sub-empty {
   margin-top: 6px;

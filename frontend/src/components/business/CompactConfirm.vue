@@ -37,7 +37,44 @@
   自定义正文（如发票多页文件的三选一）用 #content 插槽，图标仍由组件渲染。
 -->
 <template>
-  <t-popconfirm v-bind="controlledBind" :theme="theme" :placement="placement"
+  <!--
+    三按钮形态（第 106 轮）：
+      Popconfirm 原生只有「取消 / 确认」两个按钮。需要三个动作时
+      （重新提取：取消 / 仅提取 / 确定）改用自绘操作区 ——
+      仍在同一个 Popup 气泡里，只是底部按钮由本组件渲染。
+
+    为什么不用两个 Popconfirm 或叠两个按钮：
+      气泡里必须一次看全三个选项，用户才能比较「跳过解析」与「走全流程」的差别；
+      拆成两处入口会让人只点更明显的那个（与第 102 轮合并二合一的教训同源）。
+  -->
+  <t-popup v-if="hasExtra" v-bind="extraPopupBind" :placement="placement"
+    :popup-props="popupProps" @visible-change="onPopupVisibleChange">
+    <template #content>
+      <div class="cc-extra" data-cc-extra>
+        <div class="cc-extra-body">
+          <span class="cc-extra-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+              <circle cx="8" cy="8" r="7.2" stroke="currentColor" stroke-width="1.4" />
+              <path d="M8 4.6v4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <circle cx="8" cy="11.4" r="0.9" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="cc-extra-text">
+            <slot v-if="hasContentSlot" name="content" />
+            <template v-else>{{ content }}</template>
+          </span>
+        </div>
+        <div class="cc-extra-actions">
+          <t-button size="small" variant="outline" data-cc-cancel @click="onCancel">{{ cancelText }}</t-button>
+          <t-button size="small" variant="outline" data-cc-extra-btn @click="onExtra">{{ extraBtn!.content }}</t-button>
+          <t-button size="small" theme="primary" data-cc-confirm @click="onConfirm">{{ confirmText }}</t-button>
+        </div>
+      </div>
+    </template>
+    <slot />
+  </t-popup>
+
+  <t-popconfirm v-else v-bind="controlledBind" :theme="theme" :placement="placement"
     :content="hasContentSlot ? undefined : content"
     :confirm-btn="{ content: confirmText, theme: confirmTheme }"
     :cancel-btn="{ content: cancelText }"
@@ -74,6 +111,14 @@ const props = withDefaults(defineProps<{
    * 不传时保留 click 触发（直接点击型：点 × / 按钮先交给父级校验再弹）。
    */
   manual?: boolean
+  /**
+   * 第三按钮（第 106 轮）。传了它就切到三按钮形态：
+   *   `取消`（描边，左） / `{extraBtn.content}`（描边，中） / `{confirmText}`（主题绿实心，右）
+   *
+   * 用于「重新提取」这类有三个真实意图的操作（取消 / 跳过解析只提取 / 走全流程）。
+   * 不传时保持 Popconfirm 原生两按钮，既有用法零回归。
+   */
+  extraBtn?: { content: string }
 }>(), {
   content: '',
   confirmText: '删除',
@@ -83,16 +128,20 @@ const props = withDefaults(defineProps<{
   placement: 'top',
   visible: undefined,
   manual: false,
+  extraBtn: undefined,
 })
 
 const emit = defineEmits<{
   (e: 'confirm'): void
   (e: 'cancel'): void
+  (e: 'extra'): void
   (e: 'update:visible', v: boolean): void
 }>()
 
 const slots = useSlots()
 const hasContentSlot = computed(() => !!slots.content)
+/** 是否走三按钮形态（由是否传 `extraBtn` 决定）。 */
+const hasExtra = computed(() => !!props.extraBtn && !!props.extraBtn.content)
 
 /**
  * 是否受控 —— 看 `visible` 是否真的出现在 vnode.props 里。
@@ -147,4 +196,55 @@ function onConfirm() {
 function onCancel() {
   emit('cancel')
 }
+
+function onExtra() {
+  emit('extra')
+}
+
+/**
+ * 三按钮形态（`t-popup`）的绑定。
+ *
+ * 与 `controlledBind` 的差别：t-popup 的受控 prop 也叫 `visible`，语义一致，
+ * 但**没有** `theme` / `confirm-btn` / `cancel-btn` 这些 Popconfirm 专属 prop，
+ * 因此只透传 `visible`。
+ */
+const extraPopupBind = computed<Record<string, unknown>>(
+  () => (controlled.value ? { visible: !!props.visible } : {}),
+)
 </script>
+
+<style>
+/* 三按钮确认气泡（第 106 轮）。
+   视觉基准 = TDesign Popconfirm 原生气泡（白底 / 8px 圆角 / hairline 描边 /
+   橙色警示图标 + 右对齐操作区），只是把底部操作区从两个按钮扩到三个。
+   所有尺寸走 4px 栅格，颜色取设计令牌，不引入新色值。 */
+.cc-extra {
+  max-width: 340px;
+  padding: 12px;
+}
+.cc-extra-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cc-extra-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  /* 与首行文字视觉居中对齐：正文行高 20、图标 16，差 4 的一半 */
+  margin-top: 2px;
+  color: var(--td-warning-color);
+}
+.cc-extra-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--td-font-size-body-medium);
+  line-height: 20px;
+  color: var(--td-text-color-primary);
+}
+.cc-extra-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+</style>

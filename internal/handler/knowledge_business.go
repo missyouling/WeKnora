@@ -1415,6 +1415,19 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 			sawInvoice = len(merged.Invoices) > 0
 		}
 	}
+	// 第 106 轮：PDF 文本层票号兜底。
+	//
+	// 为什么必须在这里补：docreader 的版面分析会把票面抬头判成图片
+	// （真机：2026.11月电费发票.pdf 的 P2 抬头输出成 ![](resource://...)），
+	// 票号从未进入 chunk 文本 —— 任何基于 chunk 的正则都补不到。
+	// 而 PDF 文本层里票号是存在的（pdftotext 可提取），所以回源读 PDF 补齐。
+	//
+	// 位置选在「合并完成、二次补提之前」：
+	//   · 合并后才有完整的 invoices 列表，能判断哪些记录缺票号；
+	//   · 补到的票号可参与后续锚点缺失判定，避免误报「少提取了一张」。
+	if extractErr == nil {
+		merged.Invoices = h.fillInvoiceNosFromPDFText(extractCtx, kbID, knowledgeID, knowledge.FileName, merged.Invoices)
+	}
 	// 二次定向补提：整份 LLM 跑完仍少于锚点数，就按「缺哪张票、在哪一页」逐页补提。
 	// 整份调用在长文档上会因上下文挤占再次漏票，逐页片段小、信噪比高，命中率更高。
 	// 每轮最多 8 页（成本上限），最多两轮（覆盖 15 页级汇总单）；某轮无进展立即停，

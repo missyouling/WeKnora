@@ -116,16 +116,18 @@
               <!-- 第 102 轮：合并「重新解析 + 重新提取」为单一「重新提取」（二合一串联）。
                    用户视角只有一个意图「让这些文件重新出结果」；拆成两个按钮会让人
                    只点后一个 —— 而提取读的是**已解析**的 chunk，源文件换了内容也不会重解析。
-                   内部流程：重新解析 → 轮询到解析完成 → 自动衔接提取。 -->
-              <t-popconfirm theme="warning"
-                :content="extractConfirmText"
-                :confirm-btn="{ content: '重新提取', theme: 'warning' }" :cancel-btn="{ content: '取消' }" placement="top"
-                @confirm="handleReExtract">
-                <t-button theme="default" variant="outline" size="small" :loading="extractBusy" :disabled="!selectedIds.length" @click.stop>
+                   第 106 轮：升级为三按钮（取消 / 仅提取 / 确定）。
+                   此前只传 content，CompactConfirm 用默认 confirmText='删除' + danger，
+                   于是气泡里出现红底「删除」—— 文案与操作完全错位。 -->
+              <CompactConfirm :content="extractConfirmText"
+                confirm-text="确定" confirm-theme="default" :extra-btn="{ content: '仅提取' }"
+                @confirm="handleReExtract" @extra="handleExtractOnly">
+                <t-button theme="default" variant="outline" size="small" :loading="extractBusy" :disabled="!selectedIds.length"
+                  data-invoice-batch-reextract @click.stop>
                   <template #icon><t-icon name="cloud-upload" size="14px" /></template>
                   重新提取
                 </t-button>
-              </t-popconfirm>
+              </CompactConfirm>
               <t-button theme="default" variant="outline" size="small" @click="handleBatchPrint">
                 <template #icon><t-icon name="print" size="14px" /></template>
                 单页打印
@@ -828,7 +830,7 @@ const addCardExpanded = ref(false)
 let addCardTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 卡片栏组件句柄：展开添加卡时需要它把视口滚到最右（第 105 轮）。 */
-const kpiGroupRef = ref<{ scrollToEnd: () => void } | null>(null)
+const kpiGroupRef = ref<{ scrollToEnd: () => void; pinCard: (key: string) => void } | null>(null)
 
 /**
  * 展开添加卡并把它滚进可视区（第 105 轮）。
@@ -1045,6 +1047,10 @@ function askDeleteCard(card: any) {
     MessagePlugin.warning('历史记录卡片不可删除')
     return
   }
+  // 第 106 轮：先同步钉住这张卡的操作组，再置气泡可见。
+  // 否则指针移向气泡时先触发 pointerleave，而 pinnedKey 是 prop、下一帧才到，
+  // 中间那一帧「既没悬停也没 pin」→ 操作组被 v-if 卸载 → 气泡一闪而逝。
+  kpiGroupRef.value?.pinCard(String(target.key || ''))
   deleteCardTarget.value = target
   deleteCardVisible.value = true
 }
@@ -2463,15 +2469,16 @@ const selectedSingle = computed(() => {
 })
 
 // 批量确认文案：单选显示文件名，多选显示文件数（selectedIds 已按 knowledgeId 去重）。
-// 第 102 轮：只剩一个「重新提取」按钮，文案要把「先解析、再提取」的串联流程说全，
-// 否则用户会以为只是重跑一次模型。
+//
+// 第 106 轮：气泡改成三按钮，文案必须把「确定」与「仅提取」的差别说清 ——
+// 两个按钮都会覆盖已有结果，区别只在**要不要重新拆页解析源文件**。
+// 旧文案只说「先解析再提取」，用户在只有两个按钮时无从判断还有第三种可能。
 const extractConfirmText = computed(() => {
   const ids = selectedIds.value
-  if (ids.length === 1) {
-    const name = selectedRows.value[0]?.fileName || selectedSingle.value?.fileName || '该文件'
-    return `确定对「${name}」重新提取吗？将先重新解析源文件，再按最新规则提取全部字段，已有结果会被覆盖。`
-  }
-  return `确定对选中的 ${ids.length} 个文件重新提取吗？将先重新解析源文件，再按最新规则提取全部字段，已有结果会被覆盖。`
+  const who = ids.length === 1
+    ? `「${selectedRows.value[0]?.fileName || selectedSingle.value?.fileName || '该文件'}」`
+    : `选中的 ${ids.length} 个文件`
+  return `确定对${who}重新提取？「确定」将先重新解析源文件再提取，「仅提取」跳过解析直接提取。已有结果会被覆盖。`
 })
 
 /**
@@ -2506,6 +2513,75 @@ async function waitParseSettled(kid: string): Promise<boolean> {
     if (st === 'failed') return false
   }
   return false
+}
+
+/**
+ * 「仅提取」：**跳过源文件重新解析**，直接对已有解析结果执行业务字段提取。
+ *
+ * 与 `handleReExtract`（全流程）的分工：
+ *   · 仅提取 —— 换了提取规则 / 上次提取失败，但解析结果本身没问题。
+ *     省掉几十秒的 PDF 重新拆页，是日常最高频的场景。
+ *   · 确定 —— 源文件换了内容或解析本身出了问题，必须先从源文件重解析。
+ *
+ * 状态条口径：直接进「提取中」阶段，不出现「解析中」——
+ * 否则用户会以为又在拆页，与实际行为不符。
+ */
+const handleExtractOnly = async () => {
+  const all = selectedIds.value
+  if (!all.length) { MessagePlugin.info('请先选中要重新提取的发票'); return }
+  // 跳过已在提取中的文件（后端 extractMu 按文件防重入，重复提交会 409）
+  const ids = all.filter(kid => !extractInFlight.value.has(kid))
+  const skipped = all.length - ids.length
+  if (!ids.length) {
+    MessagePlugin.info('所选文件均正在提取中，请稍候')
+    return
+  }
+  extractBusy.value = true
+  const nameOfKid = (kid: string) => {
+    const row = invoiceRows.value.find(r => String(r.knowledgeId) === kid)
+    const hit = getUploadHistoryFiles('invoice').find((r: any) => String(r.id) === kid)
+    return String(row?.fileName || (hit as any)?.file_name || (hit as any)?.title || kid)
+  }
+  // 直接进「提取中」阶段（不经过 parsing）
+  uploadProgress.value = ids.map(kid => ({
+    name: nameOfKid(kid),
+    stage: 'extracting' as const,
+    percent: null,
+  }))
+  for (const kid of ids) extractInFlight.value.add(kid)
+  let ok = 0
+  let conflict = 0
+  try {
+    for (const kid of ids) {
+      extractFailed.value.delete(kid)
+      try {
+        await extractBusinessDocument(kbId.value, kid, 'invoice', filterInvoiceType.value || undefined)
+        ok++
+      } catch (e: unknown) {
+        if (isExtractInProgress(e)) { conflict++; continue }
+        extractFailed.value.set(kid, Date.now())
+      }
+    }
+    const fail = ids.length - ok - conflict
+    if (fail === 0 && conflict === 0 && skipped === 0) {
+      MessagePlugin.success(`已重新提取 ${ok} 个文件`)
+    } else {
+      const parts: string[] = []
+      if (ok) parts.push(`${ok} 个已提交`)
+      if (conflict) parts.push(`${conflict} 个正在提取中`)
+      if (fail) parts.push(`${fail} 个提交失败`)
+      if (skipped) parts.push(`${skipped} 个已在提取中，未重复提交`)
+      MessagePlugin.warning(parts.join('，'))
+    }
+    scanOnce()
+    loadFiles(true)
+    loadInvoiceOverview()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '重新提取失败')
+  } finally {
+    extractBusy.value = false
+    uploadProgress.value = []
+  }
 }
 
 const extractBusy = ref(false)

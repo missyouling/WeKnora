@@ -198,7 +198,20 @@ test('R98-12 胶囊：末尾 + 新增、双击重命名、非末组且空分组�
   assert.match(DRAWER, /function canDeleteGroup\(g: GroupDef\): boolean \{/)
   assert.match(DRAWER, /return groups\.value\.length > 1 && Number\(g\.recordCount \|\| 0\) === 0/)
   assert.match(DRAWER, /groups\.value\.length <= 1/)
-  assert.match(DRAWER, /<CompactConfirm manual :visible="deleteGroupVisible"/)
+  // 第 106 轮：删除分组的气泡改为**内联在每个胶囊的 × 上**（受控 visible
+  // 按分组名精确匹配），不再用组件根部游离的 0×0 空锚点 —— 那个锚点让
+  // Popper 飘到页面左下角，气泡一闪而逝。
+  assert.match(DRAWER, /<CompactConfirm v-if="canDeleteGroup\(g\)" manual/,
+    '删除确认必须内联在胶囊的 × 上')
+  assert.match(DRAWER, /:visible="deleteGroupName === g\.name"/,
+    '受控 visible 必须按分组名精确匹配（多个 × 不同开）')
+  // 否定断言必须用去注释源码：注释里会写明「已删除 ics-confirm-anchor」这件事
+  const drawerCode = DRAWER
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  assert.doesNotMatch(drawerCode, /ics-confirm-anchor/,
+    '不得再用游离空锚点（样式与模板都不得残留）')
   // 新增/改名/删除都通知页面刷新方块标签
   assert.equal((DRAWER.match(/emit\('cards-changed'\)/g) || []).length >= 3, true, '三处变更都必须通知页面')
 })
