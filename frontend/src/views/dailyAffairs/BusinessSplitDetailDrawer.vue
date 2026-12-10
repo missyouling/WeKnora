@@ -108,8 +108,8 @@
                      取值走 arrayValueOf（兼容改类型前存下的「甲、乙」字符串），
                      写回走 normalizeArrayValue（按换行/分号/顿号拆成 string[]）。 -->
                 <t-select v-else-if="f.multiple && f.options && f.options.length" :multiple="true"
-                  :value="arrayValueOf(f.name)" clearable filterable placeholder="请选择"
-                  @change="(v: any) => (form.data[f.name] = normalizeArrayValue(v))">
+                  :model-value="arrayValueOf(f.name)" clearable filterable placeholder="请选择"
+                  @update:model-value="(v: any) => (form.data[f.name] = normalizeArrayValue(v))">
                   <t-option v-for="opt in f.options" :key="opt" :label="opt" :value="opt" />
                 </t-select>
                 <!-- 第 52 轮：内置枚举字段统一走可搜索下拉（选项由业务字段契约注入） -->
@@ -410,7 +410,23 @@ const isLongTextField = (f: DetailFieldMeta): boolean => {
  * 不做 computed 缓存——它随 form.data 的编辑实时变化，直接函数调用最省心
  * （t-tag-input 的 :value 每次重渲染都会取最新值）。
  */
-const arrayValueOf = (name: string): string[] => normalizeArrayValue(form.value.data?.[name])
+/**
+ * 数组字段的稳定取值（第 109 轮）。
+ *
+ * 为什么必须缓存：`normalizeArrayValue` 每次调用都新建数组。多选下拉每次渲染
+ * 都收到一个「内容相同但引用不同」的新数组，TDesign 会判定为「外部改值」并
+ * 重置内部选中态 —— 真机表现：先选「高中」再选「大学」，第二次点击后只剩「大学」。
+ * 以源值引用做键缓存后，同一次渲染内引用不变，选中态才能累积。
+ */
+const arrayValueCache = new Map<string, { src: any; out: string[] }>()
+const arrayValueOf = (name: string): string[] => {
+  const src = form.value.data?.[name]
+  const hit = arrayValueCache.get(name)
+  if (hit && hit.src === src) return hit.out
+  const out = normalizeArrayValue(src)
+  arrayValueCache.set(name, { src, out })
+  return out
+}
 /**
  * 第 68 轮：字段 Label 一律置顶（`label-align="top"`），不再按最长标签算左栏宽度。
  *

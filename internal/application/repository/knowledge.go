@@ -126,6 +126,10 @@ func (r *knowledgeRepository) ListKnowledgeProfileRows(
 // KnowledgeListFilter to a GORM query. Tenant / knowledge base scoping must be
 // applied by the caller before invoking this helper.
 func applyKnowledgeListFilter(query *gorm.DB, filter types.KnowledgeListFilter) *gorm.DB {
+	// 第 109 轮：发票列表的开票日期区间下推到 SQL（方言不匹配时自动跳过）。
+	if clause, args := InvoiceDatePushdownClause(query.Dialector.Name(), filter.InvoiceDateFrom, filter.InvoiceDateTo); clause != "" {
+		query = query.Where(clause, args...)
+	}
 	if len(filter.TagIDs) > 0 {
 		query = query.Where(
 			"knowledges.id IN (SELECT knowledge_id FROM knowledge_tag_relations WHERE tag_id IN (?))",

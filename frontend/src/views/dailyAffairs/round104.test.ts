@@ -54,8 +54,10 @@ test('R104-2 编辑态：失焦/回车保存并立即退出，Esc 取消，事�
 
 test('R104-3 删除气泡打开时锁定操作图标区保持挂载（不因 hover 消失而闪退）', () => {
   // 操作组的显示条件必须与「该卡删除气泡是否打开」联动
-  assert.match(MGMT, /deleteCardVisible\s*&&\s*deleteCardTarget\?\.key === card\.key/,
-    '操作组显示必须与删除气泡打开态联动')
+  // 第 109 轮：删除确认升级为页面级 <t-dialog>，操作组只需在「该卡处于待确认态」
+  // 时保持挂载即可（不再需要 deleteCardVisible 参与，弹窗不依附角标）。
+  assert.match(MGMT, /deleteCardTarget\?\.key === card\.key/,
+    '操作组显示必须与待删除卡片联动')
   // 悬停区容器不得用 v-if 卸载（否则气泡锚点消失）
   assert.doesNotMatch(code(MGMT), /<div v-if="hoverCardKey === card\.key" class="card-hover-ops"/,
     '操作组不得用 v-if 随 hover 卸载')

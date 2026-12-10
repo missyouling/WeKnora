@@ -285,8 +285,14 @@ test('字段行严格 7 列：不得再有独立来源徽标节点', () => {
   // 行首必须是拖拽手柄，紧接着就是字段名/类型/宽度/默认表头/启用/操作
   // 第 85 轮：主字段行收口到 StandardFieldConfigList（.sfcf-row），行首仍是拖拽手柄。
   const sfcl = readFileSync(new URL('../../components/business/StandardFieldConfigList.vue', import.meta.url), 'utf8')
-  const rowStart = sfcl.slice(sfcl.indexOf('class="sfcf-row"'), sfcl.indexOf('class="sfcf-row"') + 900)
-  assert.match(rowStart, /^class="sfcf-row"[\s\S]{0,700}?<span class="sfcf-drag"/, '行首必须是拖拽手柄')
+  const rowStart = sfcl.slice(sfcl.indexOf('class="sfcf-row"'), sfcl.indexOf('class="sfcf-row"') + 2400)
+  // 第 109 轮：第 1 列是「一个轨道两种入口」——可展开行放箭头，普通行放拖拽手柄。
+  // 两者都必须在名称格之前渲染，箭头显式落 grid-column: 1。
+  assert.ok(rowStart.includes('class="sfcf-expand"'), '可展开行必须有展开箭头')
+  assert.ok(rowStart.includes('<span v-else class="sfcf-drag"'), '普通行必须保留拖拽手柄')
+  // 顺序断言用整份源码：template 里这段被注释挤得很长，切片窗口会把名称格切掉。
+  assert.ok(sfcl.indexOf('class="sfcf-expand"') < sfcl.indexOf('class="sfcf-name-cell"'),
+    '箭头必须在名称格之前（第 1 列）')
   assert.ok(!/fc-origin-badge/.test(rowStart), '字段行内不得出现徽标')
 })
 

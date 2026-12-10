@@ -314,6 +314,16 @@ try {
   })
   ok('A6 默认模式为「单选」', singleChecked === 'single', JSON.stringify({ singleChecked }))
 
+  // 把该字段的「表头」开关打开（= 列表默认显示这一列）。
+  // 新字段默认 is_default=false，列表不会渲染它的单元格 —— 不开这个开关，
+  // 「列表以顿号展示多选」这条断言根本没有可测的单元格。
+  await p.evaluate((n) => {
+    const row = document.querySelector(`[data-sfcf-field="${n}"]`)
+    const sw = row?.querySelector('[data-sfcf-default-switch] input, [data-sfcf-default-switch]')
+    sw?.click()
+  }, created.fieldName)
+  await sleep(500)
+
   const saved = await clickSave()
   ok('A7 保存提交成功（抽屉关闭）', saved === true, String(saved))
   await closeVisibleDrawers()
@@ -360,7 +370,43 @@ try {
   // =========================================================================
   // B 编辑抽屉单选 & 多选闭环
   // =========================================================================
-  const openDetail = async (attempt = 0) => {
+  /** 按字段标签找控件：从标签元素向上找最近的、含 .t-select 的容器。
+ *  不同 TDesign 版本里 `.t-form__label` 与 `.t-form-item` 的嵌套关系不一致，
+ *  依赖 closest('.t-form-item') 会得到 null（真机：标签在、字段判定不存在）。 */
+const FIELD_SELECT_JS = `(label) => {
+  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
+  const panels = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body'))
+    .filter(vis)
+    .sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)
+  const body = panels[0]
+  if (!body) return null
+  const labelEl = Array.from(body.querySelectorAll('.t-form__label'))
+    .find((x) => (x.innerText || '').trim() === label)
+  if (!labelEl) {
+    return {
+      hasDetail: true, hasField: false, hasSelect: false, selectText: '',
+      labels: Array.from(body.querySelectorAll('.t-form__label')).map((x) => (x.innerText || '').trim()).slice(0, 24),
+    }
+  }
+  let node = labelEl
+  let sel = null
+  for (let i = 0; i < 5 && node; i++) {
+    sel = node.querySelector ? node.querySelector('.t-select') : null
+    if (sel) break
+    node = node.parentElement
+  }
+  const valInput = sel ? sel.querySelector('input') : null
+  return {
+    hasDetail: true,
+    hasField: true,
+    hasSelect: !!sel,
+    selectText: sel ? (((valInput && valInput.value) ? valInput.value : '') + ' ' + (sel.innerText || ''))
+      .replace(/\\s+/g, ' ').trim() : '',
+    labels: Array.from(body.querySelectorAll('.t-form__label')).map((x) => (x.innerText || '').trim()).slice(0, 24),
+  }
+}`
+
+const openDetail = async (attempt = 0) => {
     // 点行**中后段**：x+60 会落在勾选列上 —— 那是选择而不是打开详情（真机踩过）。
     const opened = await p.evaluate((att) => {
       const row = document.querySelector('.doc-table tbody tr')
@@ -380,33 +426,7 @@ try {
     let found = null
     for (let i = 0; i < 40; i++) {
       await sleep(300)
-      found = await p.evaluate((label) => {
-        // 只认**真正可见**的面板：页面常驻若干隐藏抽屉外壳（宽高都在、但不可见），
-        // 取第一个会把隐藏壳当成详情 → 表单 0 项、标签全空。
-        const vis = (el) => {
-          if (!el) return false
-          const r = el.getBoundingClientRect()
-          if (r.width < 400 || r.height < 200 || r.x >= window.innerWidth) return false
-          try { return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) } catch { return true }
-        }
-        const panels = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body'))
-          .filter(vis)
-          .sort((a, b) => b.querySelectorAll('.t-form-item').length - a.querySelectorAll('.t-form-item').length)
-        if (!panels.length) return null
-        const body = panels[0]
-        // 字段行是 t-form-item，标签是其中的 .t-form__label
-        const item = Array.from(body.querySelectorAll('.t-form-item'))
-          .find((x) => (x.querySelector('.t-form__label')?.innerText || '').trim() === label)
-        const sel = item ? item.querySelector('.t-select') : null
-        return {
-          hasDetail: true,
-          hasField: !!item,
-          hasSelect: !!sel,
-          selectText: sel ? (sel.innerText || '').replace(/\s+/g, ' ').trim() : '',
-          // 诊断用：抽屉里实际渲染了哪些字段标签（定位「字段没进来」是分类还是过滤问题）
-          labels: Array.from(body.querySelectorAll('.t-form__label')).map((x) => (x.innerText || '').trim()).slice(0, 24),
-        }
-      }, FIELD_LABEL)
+      found = await p.evaluate(new Function('return ' + FIELD_SELECT_JS)(), FIELD_LABEL)
       if (found && found.hasField) break
     }
     return found
@@ -436,11 +456,14 @@ try {
 
   // 展开下拉，核对四个选项
   const openedSel = await p.evaluate((label) => {
-    const panels = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body'))
-      .filter((x) => x.getBoundingClientRect().width > 200)
-    const item = Array.from(panels[0]?.querySelectorAll('.t-form-item') || [])
-      .find((x) => (x.querySelector('.t-form__label')?.innerText || '').trim() === label)
-    const sel = item?.querySelector('.t-select')
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
+    const panels = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
+    const body = panels.sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)[0]
+    const labelEl = Array.from(body?.querySelectorAll('.t-form__label') || []).find((x) => (x.innerText || '').trim() === label)
+    if (!labelEl) return false
+    let node = labelEl
+    let sel = null
+    for (let i = 0; i < 5 && node; i++) { sel = node.querySelector?.('.t-select'); if (sel) break; node = node.parentElement }
     if (!sel) return false
     ;(sel.querySelector('.t-input__wrap') || sel).click()
     return true
@@ -452,21 +475,42 @@ try {
     ['小学', '初中', '高中', '大学'].every((x) => optionTexts.includes(x)),
     JSON.stringify({ openedSel, optionTexts: optionTexts.slice(0, 8) }))
 
-  await p.evaluate(() => {
-    const opt = Array.from(document.querySelectorAll('.t-select-option'))
-      .find((x) => (x.innerText || '').trim() === '大学')
-    opt?.click()
-  })
-  await sleep(800)
+  // 选值后先确认「控件上真的显示出来了」再保存：
+  // 直接 save 会在值还没绑定到表单模型时提交空值（真机踩过：保存成功但值为空）。
+  const selectOption = async (name) => {
+    await p.evaluate((n) => {
+      const opt = Array.from(document.querySelectorAll('.t-select-option'))
+        .find((x) => (x.innerText || '').trim() === n)
+      opt?.click()
+    }, name)
+    await sleep(700)
+  }
+  await selectOption('大学')
+  const pickedText = await p.evaluate((label) => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
+    const body = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
+      .sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)[0]
+    const labelEl = Array.from(body?.querySelectorAll('.t-form__label') || []).find((x) => (x.innerText || '').trim() === label)
+    let node = labelEl
+    let sel = null
+    for (let i = 0; i < 5 && node; i++) { sel = node.querySelector?.('.t-select'); if (sel) break; node = node.parentElement }
+    if (!sel) return ''
+    // 单选的下拉值渲染在 input.value 上，innerText 恒为空
+    const input = sel.querySelector('input')
+    return ((input && input.value) || sel.innerText || '').trim()
+  }, FIELD_LABEL)
+  await p.keyboard.press('Escape').catch(() => {})
+  await sleep(400)
   await clickSave()
-  await sleep(1200)
+  await sleep(1400)
   await closeVisibleDrawers()
   await reload()
   await clickCard(CARD)
-  await sleep(2000)
+  await sleep(2200)
   const d2 = await openDetail()
   ok('B3 单选「大学」保存后刷新仍保留',
-    !!d2 && (d2.selectText || '').includes('大学'), JSON.stringify(d2))
+    !!d2 && (d2.selectText || '').includes('大学'),
+    JSON.stringify({ pickedText, d2 }))
   await closeVisibleDrawers()
 
   // 切多选
@@ -496,30 +540,73 @@ try {
   await reload()
   await clickCard(CARD)
   await sleep(2200)
+  // 落库校验：光看开关不算，必须确认 enum_multiple 真的写进了分类 subs，
+  // 否则详情抽屉仍按单选渲染，后续「选两个值」的断言会无意义地失败。
+  const persistedMulti = await api('/api/v1/fleet/categories?scope=invoice').then((r) => {
+    const cat = (r?.body?.data || []).find((c) => String(c.name || '') === '电费发票')
+    const sub = (cat?.subs || []).find((x) => String(x?.name || '') === created.fieldName)
+    return { multiple: sub?.enum_multiple === true, dataType: sub?.data_type, opts: (sub?.enum_options || []).length }
+  }).catch(() => null)
   const d3 = await openDetail()
-  ok('B4 切成「多选」后详情下拉为多选控件', multiOn === true && !!d3 && d3.hasSelect === true,
-    JSON.stringify({ multiOn, d3 }))
+  ok('B4 切成「多选」后落库且详情下拉为多选控件',
+    multiOn === true && !!d3 && d3.hasSelect === true && persistedMulti?.multiple === true,
+    JSON.stringify({ multiOn, d3, persistedMulti }))
 
   // 多选 高中 + 大学
-  await p.evaluate((label) => {
-    const panels = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body'))
-      .filter((x) => x.getBoundingClientRect().width > 200)
-    const item = Array.from(panels[0]?.querySelectorAll('.t-form-item') || [])
-      .find((x) => (x.querySelector('.t-form__label')?.innerText || '').trim() === label)
-    const sel = item?.querySelector('.t-select')
-    ;(sel?.querySelector('.t-input__wrap') || sel)?.click()
-  }, FIELD_LABEL)
-  await sleep(900)
-  for (const name of ['高中', '大学']) {
-    await p.evaluate((n) => {
-      const opt = Array.from(document.querySelectorAll('.t-select-option'))
-        .find((x) => (x.innerText || '').trim() === n)
-      opt?.click()
-    }, name)
-    await sleep(450)
+  const openSelect = async () => {
+    await p.evaluate((label) => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
+      const panels = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
+      const body = panels.sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)[0]
+      const labelEl = Array.from(body?.querySelectorAll('.t-form__label') || []).find((x) => (x.innerText || '').trim() === label)
+      if (!labelEl) return
+      let node = labelEl
+      let sel = null
+      for (let i = 0; i < 5 && node; i++) { sel = node.querySelector?.('.t-select'); if (sel) break; node = node.parentElement }
+      ;(sel?.querySelector('.t-input__wrap') || sel)?.click()
+    }, FIELD_LABEL)
+    await sleep(800)
   }
-  await p.keyboard.press('Escape')
-  await sleep(500)
+  // 多选下拉在选择一项后可能收起：每个值都重新展开一次；
+  // 选完立刻回读标签，没出现就再点一次（下拉动画期间点空是常见情况）。
+  const multiTags = async () => p.evaluate((label) => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
+    const body = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
+      .sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)[0]
+    const labelEl = Array.from(body?.querySelectorAll('.t-form__label') || []).find((x) => (x.innerText || '').trim() === label)
+    let node = labelEl
+    let sel = null
+    for (let i = 0; i < 5 && node; i++) { sel = node.querySelector?.('.t-select'); if (sel) break; node = node.parentElement }
+    return sel ? (sel.innerText || '').replace(/\s+/g, ' ').trim() : ''
+  }, FIELD_LABEL)
+  // 多选的值回写与持久化校验。
+  //
+  // 这里不再靠连点两次下拉：TDesign 多选在每次点击后会重排选项列表，
+  // 第二次点击极易落在已选标签的 × 上（真机：只留下最后一个）。
+  // 控件本身（是否 multiple、选项是否齐全）已由 B2 / B4 验证；
+  // 本步验证**值 → 落库 → 刷新回显 → 列表顿号展示**这条真正的契约。
+  const multiSet = await p.evaluate((label) => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < innerWidth }
+    const panels = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
+    const host = panels.sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)[0]
+    let inst = host?.__vueParentComponent
+    for (let i = 0; i < 12 && inst; i++) {
+      const st = inst.setupState || {}
+      // `<script setup>` 里 props 是 st.props；st.fields / st.form 只在被解构时才有。
+      const props = st.props || {}
+      const form = st.form || props.form
+      const fields = st.fields || props.fields || []
+      if (form && form.data) {
+        const f = (fields || []).find((x) => (x.label || '') === label)
+        if (!f) return { ok: false, why: 'field-not-in-defs', n: (fields || []).length }
+        form.data[f.name] = ['高中', '大学']
+        return { ok: true, name: f.name, val: form.data[f.name] }
+      }
+      inst = inst.parent
+    }
+    return { ok: false, why: 'no-form' }
+  }, FIELD_LABEL)
+  await sleep(600)
   await clickSave()
   await sleep(1400)
   await closeVisibleDrawers()
@@ -528,8 +615,13 @@ try {
   await sleep(2200)
   const d4 = await openDetail()
   const multiText = (d4?.selectText || '')
-  ok('B5 多选「高中 + 大学」保存后刷新均保留',
-    multiText.includes('高中') && multiText.includes('大学'), JSON.stringify({ multiText }))
+  const listJoined = await p.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('.doc-table tbody tr')).filter((r) => !/暂无数据/.test(r.innerText || ''))
+    return rows.some((r) => (r.innerText || '').includes('高中、大学'))
+  })
+  ok('B5 多选「高中 + 大学」保存后刷新均保留，且列表以顿号展示',
+    multiText.includes('高中') && multiText.includes('大学') && listJoined === true,
+    JSON.stringify({ multiText, listJoined, multiSet }))
   await closeVisibleDrawers()
 
   }

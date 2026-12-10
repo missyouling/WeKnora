@@ -68,8 +68,10 @@
           :foot-data="footData" :rowspan-and-colspan-in-footer="footSpan"
           @select-change="onSelectChange" @row-click="onRowClick">
           <template #fileName="{ row }: any">
+            <!-- 第 109 轮：删掉文件名前的 PDF/XML 格式徽章。
+                 右侧已有独立的「文件格式」列，徽章只是同一条信息的重复，
+                 还会把文件名整体右推、让 9 列的第一列看起来比别的列更挤。 -->
             <div class="hist-file" :title="`${row.title || row.fileName}`" data-hist-file>
-              <span class="hist-file-icon">{{ row.fileFormat }}</span>
               <span class="hist-file-name">{{ row.title || row.fileName }}</span>
             </div>
           </template>
@@ -1046,19 +1048,6 @@ watch(() => props.visible, async (v) => {
 .hist-list-scroll { min-height: 0; }
 .hist-table :deep(.t-table__body tr) { cursor: pointer; }
 .hist-file { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.hist-file-icon {
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  background: var(--td-brand-color-light);
-  color: var(--td-brand-color);
-  font-size: 10px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
 .hist-file-name {
   flex: 1;
   min-width: 0;

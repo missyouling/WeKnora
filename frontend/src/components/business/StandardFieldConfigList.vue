@@ -65,20 +65,28 @@
           @dragover.prevent
           @drop.prevent="$emit('drop', row)"
           @dragend="$emit('drag-end')">
-          <span class="sfcf-drag" title="拖动排序"><t-icon name="move" size="14px" /></span>
+          <!-- 第 109 轮：第 1 列改为「一个轨道，两种入口」的二选一。
+               可展开行（明细 / 枚举）在这里显示展开箭头，普通行显示拖拽手柄 ——
+               两者中心都落在同一条竖线上，绝不占用第 2 列的名称输入框空间。
+               旧实现把箭头塞在 `.sfcf-name-cell` 里（箭头 24 + gap 4），
+               导致这三层横向错位：
+                 · 备注（普通行）名称框 left = 拖拽列之后；
+                 · 项目明细（可展开行）名称框被箭头右推 28px；
+                 · 明细子字段（子行）名称框又回到主行坐标。
+               三行名字、类型下拉因此各错一段，看起来像三张不同的表。 -->
+          <button v-if="expandableKeys.includes(String(row.name || ''))" type="button"
+            class="sfcf-expand" :class="{ 'is-open': expandedKeys.includes(String(row.name || '')) }"
+            :title="expandedKeys.includes(String(row.name || '')) ? '收起下一级配置' : '展开下一级配置'"
+            :data-sfcf-expand="row.name"
+            :aria-expanded="expandedKeys.includes(String(row.name || '')) ? 'true' : 'false'"
+            @click.stop="$emit('toggle-expand', row)">
+            <t-icon :name="expandedKeys.includes(String(row.name || '')) ? 'chevron-down' : 'chevron-right'"
+              size="14px" />
+          </button>
+          <span v-else class="sfcf-drag" title="拖动排序"><t-icon name="move" size="14px" /></span>
 
           <!-- 字段名：默认输入框；调用方可用 #name 插槽替换（引用徽标 / 汇总徽标 / 明细开关） -->
           <div class="sfcf-name-cell">
-            <!-- 第 103 轮：可展开行的层级箭头（opt-in，默认不出现） -->
-            <button v-if="expandableKeys.includes(String(row.name || ''))" type="button"
-              class="sfcf-expand" :class="{ 'is-open': expandedKeys.includes(String(row.name || '')) }"
-              :title="expandedKeys.includes(String(row.name || '')) ? '收起明细子字段' : '展开明细子字段'"
-              :data-sfcf-expand="row.name"
-              :aria-expanded="expandedKeys.includes(String(row.name || '')) ? 'true' : 'false'"
-              @click.stop="$emit('toggle-expand', row)">
-              <t-icon :name="expandedKeys.includes(String(row.name || '')) ? 'chevron-down' : 'chevron-right'"
-                size="14px" />
-            </button>
             <slot name="name" :row="row">
               <t-input :model-value="row.label" size="small" class="sfcf-name"
                 :placeholder="row.itemsToggle ? row.label : '字段名'" :disabled="identityLocked(row)"
@@ -454,14 +462,15 @@ function deletableOf(row: StandardFieldRow): boolean {
 
   .sfcf-name-cell {
     min-width: 0;
-    /* 第 103 轮：名称格里可能有展开箭头（明细行），箭头与输入框同一行居中 */
+    /* 第 109 轮：名称格只放输入框/插槽，不再掺入箭头 ——
+       它必须与普通行、子字段行、枚举选项行共用同一 left/right。 */
     display: flex;
     align-items: center;
-    gap: 4px;
   }
-  /* 展开箭头：24×24 点击区，图标本身走次级文字色，展开态用主题色暗示「已下钻」 */
+  /* 展开箭头：宽度与拖拽列一致（24px）并显式落第 1 列，
+     与 `.sfcf-drag` 共用同一条中心线。 */
   .sfcf-expand {
-    flex: 0 0 auto;
+    grid-column: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;

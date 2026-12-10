@@ -174,9 +174,10 @@ test('R98-11 编辑态：行内改名 + 右上角删除（CompactConfirm）；�
   assert.match(INV, /data-card-rename-input/)
   assert.match(INV, /@enter="commitCardRename" @blur="commitCardRename"/)
   assert.match(INV, /data-card-delete/)
-  // 第 99 轮：删除按钮改挂到悬浮操作组，仍在 CompactConfirm 内
-  assert.match(INV, /<CompactConfirm :visible="deleteCardVisible && deleteCardTarget\?\.key === card\.key"/)
-  assert.match(INV, /@confirm="doDeleteCard"/)
+  // 第 109 轮：卡片删除改用**页面级 t-dialog**（不再在悬停角标上挂 Popper 气泡）
+  assert.ok(INV.includes('data-card-delete-dialog'), '必须有页面级删除确认弹窗')
+  assert.ok(INV.includes('data-card-delete-confirm'), '弹窗必须有确认删除按钮')
+  assert.ok(INV.includes('@click="doDeleteCard"'), '确认按钮必须调用删除')
   assert.match(INV, /await deleteInvoiceCard\(target\.key\)/)
   // 第 99 轮：新增悬浮改名入口
   assert.match(INV, /data-card-rename-btn/)

@@ -548,6 +548,8 @@ try {
   }
   ok('G0 临时卡片悬浮操作组已浮现（前置条件）', opsVisible === true, JSON.stringify({ opsVisible, box }))
 
+  // 第 109 轮：删除确认从悬停角标气泡改为**页面级 t-dialog**，
+  // 断言随之改为「对话框稳定可见 + 点确认删除」，不再找 .t-popup__content。
   let popupAfter = null
   const delHit = await p.evaluate(() => {
     const btn = document.querySelector('[data-card-delete]')
@@ -559,29 +561,28 @@ try {
     await p.mouse.click(delHit.x, delHit.y)
     await sleep(1200)
     popupAfter = await p.evaluate(() => {
-      const pops = Array.from(document.querySelectorAll('.t-popup__content')).filter((x) => {
-        const r = x.getBoundingClientRect()
-        const cs = getComputedStyle(x)
-        return r.width > 40 && r.height > 20 && cs.display !== 'none' && cs.visibility !== 'hidden'
-      })
-      if (!pops.length) return null
-      const r = pops[0].getBoundingClientRect()
+      const el = document.querySelector('[data-card-delete-dialog]')
+      if (!el) return null
+      const box = el.closest('.t-dialog') || el
+      const r = box.getBoundingClientRect()
+      if (r.width < 100) return null
       return {
         left: Math.round(r.left), top: Math.round(r.top),
-        text: (pops[0].innerText || '').replace(/\s+/g, ' ').slice(0, 50),
+        text: (el.innerText || '').replace(/\s+/g, ' ').slice(0, 60),
       }
     })
   }
-  ok('G1 真实点击删除图标后 1200ms 气泡仍可见（不闪退）',
+  ok('G1 真实点击删除图标后 1200ms 确认框仍可见（不闪退）',
     !!popupAfter, JSON.stringify({ delHit, popupAfter }))
-  ok('G2 气泡锚定在按钮附近（非左下角）',
-    !!popupAfter && popupAfter.left > 200 && popupAfter.top > 60, JSON.stringify(popupAfter))
+  ok('G2 确认框在视口内稳定渲染（非 0 尺寸 / 非飘出屏幕）',
+    !!popupAfter && popupAfter.left >= 0 && popupAfter.top >= 0
+      && popupAfter.left < 1920 && popupAfter.top < 1080,
+    JSON.stringify(popupAfter))
   await p.screenshot({ path: `${SHOTS}/d107-g1-carddel.png` })
 
   // 点「删除」完成删除
   const confirmClicked = await p.evaluate(() => {
-    const btns = Array.from(document.querySelectorAll('.t-popup__content button'))
-    const del = btns.find((x) => (x.innerText || '').trim() === '删除')
+    const del = document.querySelector('[data-card-delete-confirm]')
     if (!del) return false
     del.click()
     return true

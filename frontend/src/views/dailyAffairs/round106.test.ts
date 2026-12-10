@@ -182,7 +182,12 @@ test('R106-12 项目明细主行名称框与类型框间距不得被展开箭头
   assert.ok(cellIdx > 0, '必须有 .sfcf-name-cell 规则')
   const ruleEnd = styleBlock.indexOf('}', cellIdx)
   const rule = styleBlock.slice(cellIdx, ruleEnd)
-  // 名称格用 flex，箭头与输入框之间必须有稳定间距
+  // 名称格用 flex
   assert.match(rule, /display:\s*flex/, '名称格必须是 flex')
-  assert.match(rule, /gap:\s*\d+px/, '箭头与输入框之间必须有显式间距')
+  // 第 109 轮：箭头已整体移出名称格、回到第 1 列轨道 ——
+  // 名称格内不再有第二个元素，因此也不需要 gap 补偿。
+  assert.ok(!rule.includes('gap:'), '名称格内已无箭头，不应再有 gap')
+  const expIdx = styleBlock.indexOf('.sfcf-expand')
+  assert.ok(expIdx > 0, '必须有 .sfcf-expand 规则')
+  assert.ok(styleBlock.slice(expIdx, expIdx + 400).includes('grid-column: 1'), '箭头必须落第 1 列')
 })

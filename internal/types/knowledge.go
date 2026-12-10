@@ -112,6 +112,14 @@ type KnowledgeListFilter struct {
 	UpdatedFrom time.Time
 	// UpdatedTo, when non-zero, keeps rows with updated_at <= UpdatedTo.
 	UpdatedTo time.Time
+	// InvoiceDateFrom / InvoiceDateTo：仅发票列表使用（第 109 轮）。
+	//
+	// 非空时把「开票日期区间」下推到 SQL，只取「存在该区间发票」的文档，
+	// 避免把整个知识库的 custom_metadata 全量搬回内存再逐条筛。
+	// 语义等价：内存过滤对区间外的记录一律丢弃（含只能产出占位行的文档），
+	// 因此下推后输出与全量拉取后过滤逐行一致。
+	InvoiceDateFrom string
+	InvoiceDateTo   string
 	// SkipTotalCount 跳过 COUNT(*) 查询。
 	//
 	// 为什么需要：Supabase 跨区 pooler 下**每次数据库往返约 350ms**，而发票聚合

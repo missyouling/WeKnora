@@ -47,24 +47,17 @@
                 :title="`修改「${card.label}」名称`" @click.stop="startRenameCard(card)">
                 <t-icon name="edit" size="12px" />
               </button>
-              <!-- 第 107 轮：删除按钮三重防护。
-                   ①`@click.stop.prevent` + `@mousedown.stop`：点击事件不再冒泡到
-                     卡片（触发切卡）与 document（触发「点外部关闭」）；
-                   ②父级在 `askDeleteCard` 里同步置 `deleteCardTarget`，操作组的
-                     v-if 直接判它（不等下一帧 pinnedKey）；
-                   ③CompactConfirm 传 `guard-ms` 滤掉同一次 click 冒泡带来的关闭信号。
-                   三者共同保证气泡点开后稳定停留，直到用户明确选择。 -->
-              <CompactConfirm :visible="deleteCardVisible && deleteCardTarget?.key === card.key"
-                placement="bottom-right" :guard-ms="200"
-                :content="`确定删除卡片「${card.label}」？该卡片下的分组与字段配置将一并清除。`"
-                @confirm="doDeleteCard" @cancel="closeDeleteCard"
-                @update:visible="(v: boolean) => { if (!v) closeDeleteCard() }">
-                <button type="button" class="card-op-btn is-danger" data-card-delete
-                  :title="`删除「${card.label}」`"
-                  @mousedown.stop @click.stop.prevent="askDeleteCard(card)">
-                  <t-icon name="delete" size="12px" />
-                </button>
-              </CompactConfirm>
+              <!-- 第 109 轮：删除改走**页面级 t-dialog**，彻底摘掉挂在悬停角标上的
+                   Popper 气泡。历史三代问题（107 的 guard 窗口、106 的 pinCard、
+                   更早的 hoverRevealed 竞态）根子都在「确认层依附于会随 hover
+                   显示/隐藏的锚点」：指针一移向气泡，操作组就可能被卸载。
+                   独立弹窗挂载在页面级，与卡片 hover / 滚轮 / 切卡完全无关。
+                   按钮仍保留 stop 语义：点击不切卡、不冒泡。 -->
+              <button type="button" class="card-op-btn is-danger" data-card-delete
+                :title="`删除「${card.label}」`"
+                @mousedown.stop @click.stop.prevent="askDeleteCard(card)">
+                <t-icon name="delete" size="12px" />
+              </button>
             </div>
             <!-- 改名态：整卡遮罩 + 行内输入。失焦 / 回车保存并退出，Esc 取消。
                  两个事件都 .stop：避免冒泡到卡片触发切卡。 -->
@@ -86,7 +79,8 @@
             <div class="card-add-slot" :class="{ 'is-expanded': addCardExpanded }"
               data-card-add-slot :data-card-add-expanded="addCardExpanded ? '1' : '0'"
               @mouseenter="onAddCardEnter" @mouseleave="onAddCardLeave" @click.stop="onAddCardClick">
-              <t-input v-if="addCardEditing" v-model="addCardName" size="small" class="card-add-input"
+              <t-input v-if="addCardEditing" :ref="(el: any) => (addCardInputRef = el)"
+                v-model="addCardName" size="small" class="card-add-input"
                 data-card-add-input placeholder="卡片名称" @enter="commitAddCard" @blur="commitAddCard"
                 @keydown.esc="cancelAddCard" />
               <template v-else>
@@ -99,6 +93,23 @@
             </div>
           </template>
         </DashboardKpiGroup>
+
+        <!-- 第 109 轮：卡片删除确认（页面级独立弹窗）。
+             文案只保留「删哪张 + 连带清什么」；主按钮是唯一的危险色，
+             取消为白底描边，遵循全站控件口径。 -->
+        <t-dialog v-model:visible="deleteCardVisible" width="440" placement="center"
+          :close-on-overlay-click="false" :close-btn="false"
+          :header="`删除卡片「${deleteCardTarget?.label || ''}」`"
+          data-card-delete-dialog @close="closeDeleteCard" @cancel="closeDeleteCard">
+          <div class="card-delete-body">
+            <t-icon name="error-circle-filled" size="18px" class="card-delete-icon" />
+            <span class="card-delete-text">该卡片下的分组与字段配置将一并清除，且不可恢复。</span>
+          </div>
+          <template #footer>
+            <t-button variant="outline" data-card-delete-cancel @click="closeDeleteCard">取消</t-button>
+            <t-button theme="danger" data-card-delete-confirm @click="doDeleteCard">删除</t-button>
+          </template>
+        </t-dialog>
       </div>
 
       <!-- 发票列表 -->
@@ -940,6 +951,10 @@ function onAddCardClick() {
 
 const addCardEditing = ref(false)
 const addCardName = ref('')
+/** 新建卡片输入框实例（进入编辑态后自动聚焦）。 */
+const addCardInputRef = ref<any>(null)
+/** 新建态的文档级监听句柄（点外部 / Esc 收口）。 */
+let addCardOutsideHandler: ((e: MouseEvent) => void) | null = null
 const editingCardKey = ref('')
 const editingCardName = ref('')
 const deleteCardVisible = ref(false)
@@ -985,10 +1000,68 @@ function cancelCardRename() {
 function startAddCard() {
   addCardEditing.value = true
   addCardName.value = ''
+  // 进入编辑态立刻聚焦：用户点「+」的意图就是「现在起个名字」，
+  // 不该再让他点一次输入框（真机反馈的第一处多余动作）。
+  nextTick(() => {
+    const inst: any = addCardInputRef.value
+    try {
+      // TDesign Input 暴露 focus()；拿不到实例时退回原生 $el.focus()
+      if (typeof inst?.focus === 'function') inst.focus()
+      else if (typeof inst?.$el?.focus === 'function') inst.$el.focus()
+    } catch { /* 聚焦失败不影响编辑态 */ }
+  })
+  bindAddCardOutside()
+}
+
+/**
+ * 新建卡片的「点外部即收口」兜底（第 109 轮）。
+ *
+ * 为什么不能只靠输入框的 `@blur`：用户可能根本没点进输入框就移开鼠标去点别处，
+ * 此时输入框从未获得焦点，也就永远不会触发 blur —— 新建态会一直挂着，
+ * 触发条停在展开的输入框形态，看起来像卡死。
+ *
+ * 用文档级 `mousedown` **捕获阶段**判定点击是否落在新建区域之外：
+ * 捕获阶段先于任何冒泡处理执行，不受卡片 `@click.stop` 影响，信号一定到手。
+ */
+function bindAddCardOutside() {
+  clearAddCardOutside()
+  // 延到下一个宏任务：本次「+」点击的 mousedown 已经发生，
+  // 立刻注册会被同一次交互判成点外部而当场取消。
+  setTimeout(() => {
+    if (!addCardEditing.value) return
+    addCardOutsideHandler = (e: MouseEvent) => onAddCardOutside(e)
+    document.addEventListener('mousedown', addCardOutsideHandler, true)
+    document.addEventListener('keydown', addCardEscHandler, true)
+  }, 0)
+}
+
+function clearAddCardOutside() {
+  if (addCardOutsideHandler) {
+    document.removeEventListener('mousedown', addCardOutsideHandler, true)
+    addCardOutsideHandler = null
+  }
+  document.removeEventListener('keydown', addCardEscHandler, true)
+}
+
+/** 点外部：空名收起、非空自动提交（与失焦同一套分流）。 */
+function onAddCardOutside(e: MouseEvent) {
+  if (!addCardEditing.value) return
+  const t = e.target as HTMLElement | null
+  if (t && t.closest('[data-card-add-slot]')) return
+  if (!addCardName.value.trim()) cancelAddCard()
+  else void commitAddCard()
+}
+
+/** Esc：无条件取消并恢复为「+」触发条。 */
+function addCardEscHandler(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !addCardEditing.value) return
+  e.stopPropagation()
+  cancelAddCard()
 }
 
 /** Esc 取消新增（不落库、不残留空卡），并收回触发条。 */
 function cancelAddCard() {
+  clearAddCardOutside()
   addCardEditing.value = false
   addCardName.value = ''
   addCardExpanded.value = false
@@ -1002,6 +1075,7 @@ async function commitAddCard() {
     cancelAddCard()
     return
   }
+  clearAddCardOutside()
   addCardEditing.value = false
   addCardExpanded.value = false
   try {
@@ -2127,6 +2201,9 @@ function stopProgressTimer() {
   if (progressTimer) { clearInterval(progressTimer); progressTimer = null }
 }
 onBeforeUnmount(stopProgressTimer)
+// 新建态的文档级监听必须随页面销毁移除，否则切路由后点任何地方都会
+// 触发一次对已卸载组件的写操作。
+onBeforeUnmount(clearAddCardOutside)
 
 // 解析/提取实时进度（弹窗关闭后兜底数据源）：
 // 后端轮询只返回状态枚举（pending/processing/completed + extract_status），无真实百分比。
@@ -3198,6 +3275,28 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 }
 .card-op-btn:hover { color: var(--td-brand-color); }
 .card-op-btn.is-danger:hover { color: var(--td-error-color); }
+
+/* 第 109 轮：卡片删除确认弹窗正文。
+   图标只做「这是破坏性操作」的一次提示，与文案同一行顶端对齐；
+   不加背景块、不加描边，避免把一句短提示做成告警面板。 */
+.card-delete-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+.card-delete-icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--td-error-color);
+}
+.card-delete-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--td-font-size-body-medium, 14px);
+  line-height: 22px;
+  color: var(--td-text-color-primary);
+}
 
 /* 编辑态：整卡轻微高亮 + 晃动一次，提示「已进入可编辑」 */
 .card-edit-mask {

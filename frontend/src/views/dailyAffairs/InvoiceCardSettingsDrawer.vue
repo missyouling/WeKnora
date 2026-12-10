@@ -87,7 +87,10 @@
         <!-- 第 101 轮：两层上下对调 —— 胶囊分组栏在上（单行可滚轮横滚），
              提取规则/高级模式开关栏在下（精简紧凑）。理由：胶囊是「选择在哪一类
              上工作」的主语义，应最靠近标题；开关是模式修饰，放次行更符合阅读顺序。 -->
-        <div class="ics-modebar" data-ics-modebar>
+        <!-- 第 109 轮：历史记录 9 个字段全是系统自动生成的源文件元数据，
+             不参与正则/LLM 内容提取 —— 开关留在界面上只会误导用户
+             「这里能配提取口径」。字段定义、列宽预览、表头、排序等能力全部保留。 -->
+        <div v-if="!historyScope" class="ics-modebar" data-ics-modebar>
           <span class="ics-switch-label">提取规则</span>
           <t-switch v-model="extractMode" size="small" data-ics-extract-toggle />
           <span class="ics-switch-label ics-switch-label--gap">高级模式</span>

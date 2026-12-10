@@ -92,6 +92,26 @@ func enabledCategorySet(names []string) map[string]struct{} {
 	return out
 }
 
+// invoiceListKnowledgeFilter 把发票列表筛选翻译成知识列表筛选（第 109 轮）。
+//
+// 单独抽出来是为了可单测：日期下推是本轮性能修复的关键，一旦被误删或误置空，
+// `/invoices` 会退回「整库拉回内存过滤」，几秒变几十秒且偶发 500 —— 这种退化
+// 在接口层很难察觉（结果仍然正确，只是慢）。
+func invoiceListKnowledgeFilter(filter types.InvoiceListFilter) types.KnowledgeListFilter {
+	return types.KnowledgeListFilter{
+		// 本函数在内存里重算 total，仓储 COUNT 的结果被直接丢弃 —— 跳过它可
+		// 省一次数据库往返（Supabase 跨区 pooler 下约 350ms）。
+		SkipTotalCount: true,
+		// description 是整篇摘要 Markdown，列表页一个字都不展示。
+		OmitDescription: true,
+		// 日期区间下推到 SQL：默认视图是「近一月」，真实命中十几份文档，
+		// 却要先把整个知识库（含 issues/drawer 大字段）搬回内存。
+		// 下推只保留「存在该区间发票」的文档，语义与内存过滤逐行等价。
+		InvoiceDateFrom: strings.TrimSpace(filter.DateFrom),
+		InvoiceDateTo:   strings.TrimSpace(filter.DateTo),
+	}
+}
+
 // ListInvoiceRecords 实现发票级聚合列表。步骤：
 //  1. 分页拉取知识库下全部 knowledge（含 tags）；
 //  2. 平铺每份文档的 invoices，附上源文件上下文；
@@ -122,13 +142,7 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 	const batch = 1000
 	for {
 		p := &types.Pagination{Page: page, PageSize: batch}
-		knowledges, _, err := s.repo.ListPagedKnowledgeByKnowledgeBaseID(ctx, tenantID, kbID, p, types.KnowledgeListFilter{
-			// 本函数在内存里重算 total，仓储 COUNT 的结果被直接丢弃 —— 跳过它可
-			// 省一次数据库往返（Supabase 跨区 pooler 下约 350ms）。
-			SkipTotalCount: true,
-			// description 是整篇摘要 Markdown，列表页一个字都不展示。
-			OmitDescription: true,
-		})
+		knowledges, _, err := s.repo.ListPagedKnowledgeByKnowledgeBaseID(ctx, tenantID, kbID, p, invoiceListKnowledgeFilter(filter))
 		if err != nil {
 			return nil, fmt.Errorf("list knowledge for invoice records: %w", err)
 		}
