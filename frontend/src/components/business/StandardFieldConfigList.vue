@@ -59,7 +59,10 @@
         <div v-else class="sfcf-row" data-sfcf-row :data-sfcf-field="row.name"
           :data-sfcf-deletable="deletableOf(row) ? '1' : '0'"
           :data-sfcf-builtin="row.builtinToggle ? '1' : '0'"
-          :class="{ 'has-rule': showExtractRule, 'is-locked': row.locked, 'is-dragging': row.key === draggingKey }"
+          :class="{
+            'has-rule': showExtractRule, 'is-locked': row.locked, 'is-dragging': row.key === draggingKey,
+            'is-expanded': isExpandedRow(row),
+          }"
           draggable="true"
           @dragstart="$emit('drag-start', row)"
           @dragover.prevent
@@ -312,6 +315,18 @@ function identityLocked(row: StandardFieldRow): boolean {
   return !!row.locked || !!row.builtinToggle
 }
 
+/**
+ * 该行是否处于展开态（第 110 轮）。
+ *
+ * 展开行要与下方的子面板合并成**一张卡**：行负责上/左/右 1px 描边与上方圆角，
+ * 面板负责下/左/右与下方圆角。旧实现两者各自独立描边、中间还隔着 6px 行距，
+ * 看起来像浮在主行下的一块独立卡片。
+ */
+function isExpandedRow(row: StandardFieldRow): boolean {
+  const name = String(row.name || '')
+  return props.expandableKeys.includes(name) && props.expandedKeys.includes(name)
+}
+
 /** 该行是否可删除（⋮ 菜单「删除」是否可用）—— 供 e2e 断言与调试读取。 */
 function deletableOf(row: StandardFieldRow): boolean {
   return !identityLocked(row) && row.deletable !== false
@@ -451,6 +466,20 @@ function deletableOf(row: StandardFieldRow): boolean {
 
   &.is-dragging { opacity: 0.5; }
   &.is-locked { background: var(--sfcf-card); }
+
+  /* 第 110 轮：展开行 = 「主行 + 下方面板」这张卡的上半部分。
+     描边用 box-shadow 环而不是 border —— border 会吃掉内容盒 1px，
+     让本行的名称框/类型列与上下普通行错开（第 109 轮刚把三层对齐做到 ≤2px）。
+     只画上 / 左 / 右三边，底边交给面板的 border-top 当分割线。 */
+  &.is-expanded {
+    border-radius: 8px 8px 0 0;
+    box-shadow:
+      0 -1px 0 var(--td-component-stroke),
+      -1px 0 0 var(--td-component-stroke),
+      1px 0 0 var(--td-component-stroke);
+    position: relative;
+    z-index: 1;
+  }
 
   .sfcf-drag {
     display: flex;

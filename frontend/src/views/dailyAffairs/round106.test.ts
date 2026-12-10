@@ -165,15 +165,14 @@ test('R106-10 明细子字段头部不得有废话说明文案', () => {
   assert.match(code(DRAWER), /data-ics-sub-add/, '必须保留「新增子字段」按钮')
 })
 
-test('R106-11 明细子字段行必须与主字段行同一套列坐标（grid 对齐）', () => {
-  const styleBlock = DRAWER.slice(DRAWER.indexOf('<style'))
-  const subIdx = styleBlock.indexOf('.ics-sub-row {')
-  assert.ok(subIdx > 0, '必须有 .ics-sub-row 规则')
-  const ruleEnd = styleBlock.indexOf('}', subIdx)
-  const rule = styleBlock.slice(subIdx, ruleEnd)
-  assert.match(rule, /display:\s*grid/, '子字段行必须用 grid（与主行同一套列坐标）')
-  // 主行名称列是 minmax(120px, 1fr)，子行必须同宽
-  assert.match(rule, /minmax\(120px,\s*1fr\)/, '名称列必须与主行同宽 minmax(120px,1fr)')
+test('R106-11 明细子字段行仍是 grid（第 110 轮改用自己的列语义）', () => {
+  const src = code(DRAWER)
+  assert.match(src, /\.ics-sub-row,\n\.ics-enum-row \{[\s\S]{0,120}?display: grid/,
+    '子字段行必须用 grid')
+  // 第 110 轮：子行不再照抄主行 7 列（那会空出「列宽 / 表头」两条空轨道，
+  // 名称与开关之间留出 116px 黑洞），改为自己的 5 列语义。
+  assert.match(src, /\.ics-sub-row \{\s*grid-template-columns: 20px minmax\(0, 1\.5fr\) 112px 44px 28px/,
+    '名称列弹性、类型/开关/删除定宽')
 })
 
 test('R106-12 项目明细主行名称框与类型框间距不得被展开箭头挤压', () => {

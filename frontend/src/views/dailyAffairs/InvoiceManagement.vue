@@ -871,8 +871,35 @@ const onOverviewCardClick = (card: any) => {
  *   展开不引起兄弟节点重排（它在最后一位，历史记录在它左侧），实测无抖动。
  */
 const ADD_CARD_EXPAND_MS = 200
+/**
+ * 收起防抖窗口（第 110 轮）。
+ *
+ * 窄屏（1024~1366）卡片栏横向溢出时，`+` 触发条展开 36 → 220 会同时改变
+ * 容器 scrollWidth 与触发条自身的视口位置；`scrollToEnd()` 的平滑滚动又在
+ * 之后 300~400ms 内持续移动它。指针一动不动，命中测试却会瞬时判成「离开」
+ * → 立刻收起 → 滚动回退 → 指针重新命中 → 展开……形成 1↔0 震荡。
+ *
+ * 所以离开不立即收起，而是等 220ms：期间指针再进入、进入输入态、或
+ * 仍停留在触发条真实 boundingClientRect 内，一律取消收起。
+ */
+const ADD_CARD_COLLAPSE_MS = 220
+/**
+ * 展开 + 滚动期间的免收起窗口（第 110 轮）。
+ *
+ * 覆盖「宽度过渡 180ms + scrollToEnd 首次动画 + 400ms 后的补滚」这三段位移，
+ * 这段时间内的 mouseleave 一律忽略，交给窗口结束后的防抖再判定。
+ */
+const ADD_CARD_LOCK_MS = 460
+
 const addCardExpanded = ref(false)
 let addCardTimer: ReturnType<typeof setTimeout> | null = null
+/** 收起防抖计时器（可取消）。 */
+let addCardCollapseTimer: ReturnType<typeof setTimeout> | null = null
+/** 免收起窗口截止时刻（performance.now 基准）。 */
+let addCardLockUntil = 0
+/** 最近一次指针位置：mouseleave 之后用它复核「指针是否仍在卡片内」。 */
+let addCardPointer: { x: number; y: number } | null = null
+let addCardPointerHandler: ((e: MouseEvent) => void) | null = null
 
 /** 卡片栏组件句柄：展开添加卡时需要它把视口滚到最右（第 105 轮）。 */
 const kpiGroupRef = ref<{ scrollToEnd: () => void; pinCard: (key: string) => void } | null>(null)
@@ -888,6 +915,10 @@ const kpiGroupRef = ref<{ scrollToEnd: () => void; pinCard: (key: string) => voi
 function expandAddCard() {
   if (addCardExpanded.value) return
   addCardExpanded.value = true
+  // 免收起窗口 + 指针跟踪：展开会移动触发条自身，必须由真实指针位置而非
+  // 浏览器的 enter/leave 事件来判定「用户还在不在卡片上」。
+  addCardLockUntil = performance.now() + ADD_CARD_LOCK_MS
+  bindAddCardPointer()
   // 等**宽度真正到位**再滚。
   //
   // 时序陷阱（真机实测）：展开态宽度由 CSS `transition: width .18s` 驱动，
@@ -924,8 +955,89 @@ function clearAddCardTimer() {
   }
 }
 
+function clearAddCardCollapse() {
+  if (addCardCollapseTimer) {
+    clearTimeout(addCardCollapseTimer)
+    addCardCollapseTimer = null
+  }
+}
+
+/** 触发条当前的真实矩形（展开态是整个 220px 卡片）。 */
+function addCardSlotRect(): DOMRect | null {
+  const el = document.querySelector('[data-card-add-slot]') as HTMLElement | null
+  return el ? el.getBoundingClientRect() : null
+}
+
+/** 指针是否仍落在触发条矩形内 —— 兜底判据，杜绝事件与几何不一致导致的抽搐。 */
+function addCardPointerInside(): boolean {
+  const rect = addCardSlotRect()
+  const pt = addCardPointer
+  if (!rect || !pt) return false
+  return pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom
+}
+
+/** 指针跟踪只在展开期间挂载，收起即卸，避免页面级常驻监听。 */
+function bindAddCardPointer() {
+  if (addCardPointerHandler) return
+  addCardPointerHandler = (e: MouseEvent) => {
+    addCardPointer = { x: e.clientX, y: e.clientY }
+    // 只有指针**真的回到触发条矩形内**才撤销待执行的收起。
+    // 无条件撤销会出大问题：mouseleave 之后浏览器还会补发一次目标位置的
+    // mousemove（指针停在页面别处），那一发会把刚排上的收起取消掉，
+    // 触发条就永久停在展开态（第 110 轮真机实测）。
+    if (addCardCollapseTimer && addCardPointerInside()) clearAddCardCollapse()
+  }
+  document.addEventListener('mousemove', addCardPointerHandler, { passive: true })
+}
+
+function unbindAddCardPointer() {
+  if (!addCardPointerHandler) return
+  document.removeEventListener('mousemove', addCardPointerHandler)
+  addCardPointerHandler = null
+  addCardPointer = null
+}
+
+/**
+ * 计划一次收起；到点时再复核四件事，任何一条不满足都不收：
+ * ① 免收起窗口已过；② 不在新建输入态；③ 焦点不在触发条内；
+ * ④ 指针已真正离开触发条矩形（几何兜底）。
+ */
+function scheduleAddCardCollapse(delay: number) {
+  clearAddCardCollapse()
+  addCardCollapseTimer = setTimeout(() => {
+    addCardCollapseTimer = null
+    const waitLeft = addCardLockUntil - performance.now()
+    if (waitLeft > 0) {
+      // 还在展开/滚动窗口里：等窗口结束再判一次，期间绝不收起
+      scheduleAddCardCollapse(waitLeft + 40)
+      return
+    }
+    if (addCardEditing.value) return
+    const active = document.activeElement as HTMLElement | null
+    if (active && active.closest('[data-card-add-slot]')) return
+    if (addCardPointerInside()) return
+    // 四道复核全过才真正收起 —— 与显式收起共用同一个出口
+    collapseAddCard()
+  }, Math.max(0, delay))
+}
+
+/**
+ * 收起触发条（所有显式收起的唯一出口）。
+ *
+ * 计时器与指针监听必须一起清：只置 ref 会把「待执行的收起」与
+ * 页面级 mousemove 监听留在原地，之后任何一次移动都会再触发一次判定。
+ */
+function collapseAddCard() {
+  clearAddCardTimer()
+  clearAddCardCollapse()
+  unbindAddCardPointer()
+  addCardExpanded.value = false
+}
+
 /** 鼠标移入触发条：停留满 200ms 后展开。 */
 function onAddCardEnter() {
+  // 指针回来了：撤销任何待执行的收起（这是防抖的意义所在）
+  clearAddCardCollapse()
   if (addCardExpanded.value || addCardEditing.value) return
   clearAddCardTimer()
   addCardTimer = setTimeout(() => {
@@ -934,11 +1046,16 @@ function onAddCardEnter() {
   }, ADD_CARD_EXPAND_MS)
 }
 
-/** 鼠标离开：收起（输入态保留，避免打断用户输入）。 */
+/**
+ * 鼠标离开：延迟 220ms 再判定是否收起（第 110 轮）。
+ *
+ * 直接置 false 就是震荡的来源：展开/滚动过程中浏览器会补发一次离开，
+ * 收起后位置回退又立刻补发一次进入。
+ */
 function onAddCardLeave() {
   clearAddCardTimer()
   if (addCardEditing.value) return
-  addCardExpanded.value = false
+  scheduleAddCardCollapse(ADD_CARD_COLLAPSE_MS)
 }
 
 /** 点击：立即展开并进入输入态。 */
@@ -1064,7 +1181,7 @@ function cancelAddCard() {
   clearAddCardOutside()
   addCardEditing.value = false
   addCardName.value = ''
-  addCardExpanded.value = false
+  collapseAddCard()
 }
 
 /** 失焦/回车保存新卡片；后端同事务创建 1 个同名初始分组（字段为空）。 */
@@ -1077,7 +1194,7 @@ async function commitAddCard() {
   }
   clearAddCardOutside()
   addCardEditing.value = false
-  addCardExpanded.value = false
+  collapseAddCard()
   try {
     const res: any = await createInvoiceCard({ name })
     const rows = Array.isArray(res?.data) ? res.data : []
@@ -1267,7 +1384,13 @@ const onVisibleColKeysChange = (keys: string[]) => { visibleColKeys.value = keys
 // （车牌号/车辆类型/通行日期起止等 plate_no/vehicle_type/travel_from/travel_to）
 // 实际存在**明细行** items[0][key] 里——新数据不再冗余写 fields 扩展桶，
 // 导致「车牌号」等列长期渲染为空。此处补一层 items[0] 回退，只作用于发票列表。
-const invoiceColValue = (row: any, key: string): any => {
+/**
+ * 列表列取值（原文）。
+ *
+ * 注意这里**不做展示格式化**：调用方（cell / 列宽估算 / 尾行汇总）需要原始值。
+ * 展示口径统一由下面的 invoiceColValue 收口。
+ */
+const invoiceColRawValue = (row: any, key: string): any => {
   const v = colValue(row, key)
   if (v !== '-') return v
   // 键名归一兜底：列 key 可能来自分类 subs 的 snake_case（invoice_code），
@@ -1283,6 +1406,21 @@ const invoiceColValue = (row: any, key: string): any => {
   // 兼容平铺在 items[0][key] 的历史结构。
   const iv = it[key] !== undefined ? it[key] : it.extra?.[key]
   return iv === undefined || iv === null || iv === '' ? '-' : iv
+}
+
+/**
+ * 列表列取值（展示口径，第 110 轮）。
+ *
+ * 多选枚举在记录里是 `string[]`。TDesign 的默认 cell 渲染对数组是「逐项拼文本」，
+ * 于是 `["高中","大学"]` 上屏成「高中大学」——读起来像一个词，用户无法分辨是两项。
+ * 列表、导出、打印必须同一套顿号口径，所以在**唯一出口**收口，而不是每个 cell 各写一遍。
+ */
+const invoiceColValue = (row: any, key: string): any => {
+  const raw = invoiceColRawValue(row, key)
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x ?? '').trim()).filter(Boolean).join('、')
+  }
+  return raw
 }
 
 const tableColumns = computed(() => {
@@ -2204,6 +2342,10 @@ onBeforeUnmount(stopProgressTimer)
 // 新建态的文档级监听必须随页面销毁移除，否则切路由后点任何地方都会
 // 触发一次对已卸载组件的写操作。
 onBeforeUnmount(clearAddCardOutside)
+// 展开期的文档级 mousemove 与收起计时器同样要随页面销毁清理
+onBeforeUnmount(() => {
+  collapseAddCard()
+})
 
 // 解析/提取实时进度（弹窗关闭后兜底数据源）：
 // 后端轮询只返回状态枚举（pending/processing/completed + extract_status），无真实百分比。

@@ -107,14 +107,18 @@ test('R108-5 枚举行可展开，且切成枚举时自动展开', () => {
     '新切成枚举必须自动展开，便于立即配置')
 })
 
-test('R108-6 枚举面板与明细子字段同一套网格坐标（列对齐）', () => {
+test('R108-6 枚举面板与明细子字段共用一套容器与网格语言', () => {
   const cfg = code(DRAWER)
   const at = cfg.indexOf('.ics-enum-row')
   assert.ok(at > 0, '必须有 .ics-enum-row 行样式')
   const block = cfg.slice(at, at + 520)
-  assert.match(block, /grid-template-columns:\s*24px minmax\(120px, 1fr\) 108px 58px 56px 60px 68px/,
-    '列模板必须与主字段行完全相同')
-  assert.match(block, /margin:\s*0 -11px 0 -35px/, '必须抵消 .ics-enum 的缩进，否则整列右移')
+  // 第 110 轮：枚举行不再照抄主行 7 列 —— 它没有「类型 / 列宽 / 表头」三列，
+  // 照抄会在名称与开关之间空出 116px。改为 4 列紧凑网格。
+  assert.match(block, /grid-template-columns:\s*20px minmax\(0, 1fr\) 44px 28px/,
+    '枚举行必须是 4 列紧凑网格')
+  // 容器与明细子字段共用同一组规则（同一张卡的上下两半），不再横向外扩。
+  assert.match(cfg, /\.ics-sub,\n\.ics-enum \{/, '两个面板必须共用同一套容器规则')
+  assert.ok(!cfg.includes('margin: 0 -11px 0 -35px'), '横向负边距补偿已删除')
   // 面板主体：标题 + 计数 + 单选/多选 + 新增选项 + 空态
   assert.match(cfg, /class="ics-enum-title">枚举选项</, '顶栏标题必须是「枚举选项」')
   assert.match(cfg, /data-ics-enum-multiple/, '必须有单选 / 多选切换控件')
@@ -122,10 +126,6 @@ test('R108-6 枚举面板与明细子字段同一套网格坐标（列对齐）'
   assert.match(cfg, /data-ics-enum-empty/, '未配置时必须有空态')
   assert.match(cfg, /data-ics-enum-row/, '选项行必须有稳定标记')
 })
-
-// ---------------------------------------------------------------------------
-// 3 编辑抽屉
-// ---------------------------------------------------------------------------
 
 test('R108-7 详情字段定义带上枚举选项（仅启用项）与多选标记', () => {
   const defs = buildDetailFieldDefs(

@@ -364,52 +364,63 @@ try {
   const hasEnumRow = await p.evaluate(() => !!document.querySelector('[data-ics-enum-row]'))
 
   const geo = await p.evaluate((enumName) => {
-    const L = (el) => Math.round(el.getBoundingClientRect().left)
-    const W = (el) => Math.round(el.getBoundingClientRect().width)
-    const C = (el) => { const r = el.getBoundingClientRect(); return Math.round(r.left + r.width / 2) }
+    const R = (el) => el.getBoundingClientRect()
+    const C = (el) => { const r = R(el); return Math.round(r.left + r.width / 2) }
     const rowOf = (n) => document.querySelector(`[data-sfcf-field="${n}"]`)
     const remark = rowOf('remark')
     const items = rowOf('items')
     const enumRow = rowOf(enumName)
-    const sub = document.querySelector('[data-ics-sub-row]')
-    const enumOpt = document.querySelector('[data-ics-enum-row]')
+    const subPanel = document.querySelector('[data-ics-sub-panel]')
+    const enumPanel = document.querySelector('[data-ics-enum-panel]')
     if (!remark || !items) return null
     const drag = remark.querySelector('.sfcf-drag')
     const arrow = items.querySelector('.sfcf-expand')
-    const rName = remark.querySelector('.sfcf-name-cell input')
-    const iName = items.querySelector('.sfcf-name-cell input')
-    const sName = sub?.querySelector('.ics-sub-label input')
-    const eName = enumOpt?.querySelector('.ics-enum-label input')
-    const rType = remark.querySelector('.sfcf-type')
-    const iType = items.querySelector('.sfcf-type')
-    const sType = sub?.querySelector('.ics-sub-type')
+    const iR = R(items)
+    const pSub = subPanel ? R(subPanel) : null
+    const eR = enumRow ? R(enumRow) : null
+    const pEnum = enumPanel ? R(enumPanel) : null
+    const subRow = document.querySelector('[data-ics-sub-row]')
     return {
       arrowGap: drag && arrow ? Math.abs(C(arrow) - C(drag)) : -1,
-      nameL: [L(rName), L(iName), sName ? L(sName) : -1, eName ? L(eName) : -1],
-      nameR: [rName.getBoundingClientRect().right, iName.getBoundingClientRect().right,
-        sName ? sName.getBoundingClientRect().right : -1, eName ? eName.getBoundingClientRect().right : -1]
-        .map((x) => Math.round(x)),
-      typeL: [L(rType), L(iType), sType ? L(sType) : -1],
-      typeW: [W(rType), W(iType), sType ? W(sType) : -1],
-      hasEnumRow: !!eName,
-      enumRowInDom: !!enumOpt,
+      // 第 110 轮：面板与主行合并成一张卡 —— 左右边界必须与主行重合
+      sub: pSub ? {
+        rowL: Math.round(iR.left), rowR: Math.round(iR.right),
+        panelL: Math.round(pSub.left), panelR: Math.round(pSub.right),
+        same: Math.abs(pSub.left - iR.left) <= 1 && Math.abs(pSub.right - iR.right) <= 1,
+      } : null,
+      subScroll: subPanel ? { sw: subPanel.scrollWidth, cw: subPanel.clientWidth } : null,
+      enumP: pEnum && eR ? {
+        rowL: Math.round(eR.left), rowR: Math.round(eR.right),
+        panelL: Math.round(pEnum.left), panelR: Math.round(pEnum.right),
+        same: Math.abs(pEnum.left - eR.left) <= 1 && Math.abs(pEnum.right - eR.right) <= 1,
+      } : null,
+      enumScroll: enumPanel ? { sw: enumPanel.scrollWidth, cw: enumPanel.clientWidth } : null,
+      // 子行内部四列必须自左向右递增（不重叠、不塌陷）
+      subCols: subRow ? [
+        subRow.querySelector('.ics-sub-drag'),
+        subRow.querySelector('.ics-sub-label'),
+        subRow.querySelector('.ics-sub-type'),
+        subRow.querySelector('.ics-sub-swcell'),
+        subRow.querySelector('.ics-sub-del'),
+      ].map((el) => (el ? Math.round(R(el).left) : -1)) : null,
+      hasEnumRow: !!document.querySelector('[data-ics-enum-row]'),
     }
   }, ENUM_FIELD)
 
-  const spread = (arr) => {
-    const vals = arr.filter((x) => x >= 0)
-    return vals.length ? Math.max(...vals) - Math.min(...vals) : -1
-  }
+  const asc = (arr) => !!arr && arr.every((v, i) => (i === 0 || v > arr[i - 1]))
   ok('C1 展开箭头与备注行拖拽手柄同中心线（≤3px）',
     !!geo && geo.arrowGap >= 0 && geo.arrowGap <= 3, JSON.stringify({ arrowGap: geo?.arrowGap }))
-  ok('C2 备注 / 项目明细 / 子字段 / 枚举选项 名称框 left 与 right 同轨（≤2px）',
-    !!geo && spread(geo.nameL) <= 2 && spread(geo.nameR) <= 2,
-    JSON.stringify({ nameL: geo?.nameL, nameR: geo?.nameR }))
-  ok('C3 备注 / 项目明细 / 子字段 类型下拉 left 与 width 同轨（≤2px）',
-    !!geo && spread(geo.typeL) <= 2 && spread(geo.typeW) <= 2,
-    JSON.stringify({ typeL: geo?.typeL, typeW: geo?.typeW }))
-  ok('C4 枚举展开面板同样满足名称列对齐', isFinite(spread(geo?.nameL || [])) && hasEnumRow === true,
-    JSON.stringify({ hasEnumRow, nameL: geo?.nameL }))
+  ok('C2 明细面板与主行左右共边（≤1px）且面板无横向滚动',
+    !!geo?.sub && geo.sub.same === true
+      && geo.subScroll.sw <= geo.subScroll.cw + 1,
+    JSON.stringify({ sub: geo?.sub, subScroll: geo?.subScroll }))
+  ok('C3 枚举面板与主行左右共边（≤1px）且面板无横向滚动',
+    !!geo?.enumP && geo.enumP.same === true
+      && geo.enumScroll.sw <= geo.enumScroll.cw + 1,
+    JSON.stringify({ enumP: geo?.enumP, enumScroll: geo?.enumScroll }))
+  ok('C4 明细子行五列自左向右递增（拖拽/名称/类型/开关/删除不重叠）',
+    asc(geo?.subCols) === true && geo?.hasEnumRow === true,
+    JSON.stringify({ subCols: geo?.subCols, hasEnumRow: geo?.hasEnumRow }))
   await p.screenshot({ path: `${SHOTS}/d109-c1-align.png` })
   await closeVisibleDrawers()
 

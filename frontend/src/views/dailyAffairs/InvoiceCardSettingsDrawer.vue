@@ -125,8 +125,8 @@
                与这里编辑的是**同一份**配置。 -->
           <template #row-extras="{ row }">
             <div v-if="row.itemsToggle && expandedItems[subHost(row)]" class="ics-sub"
-              :data-ics-sub-list="subHost(row)">
-              <div class="ics-sub-head">
+              data-ics-sub-panel :data-ics-sub-list="subHost(row)">
+              <div class="ics-sub-head" data-ics-sub-head>
                 <span class="ics-sub-title">明细子字段</span>
                 <span class="ics-sub-count">{{ subFieldsOf(subHost(row)).length }}</span>
                 <t-button size="small" variant="text" class="ics-sub-add" data-ics-sub-add
@@ -181,8 +181,8 @@
                  新增选项是**选项列表**操作，放在同一行是为了让「配一组枚举」
                  这件事在一屏内完成，不再多一层弹窗。 -->
             <div v-if="row.dataType === 'enum' && expandedItems[subHost(row)]" class="ics-enum"
-              :data-ics-enum-list="subHost(row)">
-              <div class="ics-enum-head">
+              data-ics-enum-panel :data-ics-enum-list="subHost(row)">
+              <div class="ics-enum-head" data-ics-enum-head>
                 <span class="ics-enum-title">枚举选项</span>
                 <span class="ics-enum-count">{{ enumOptionsOf(subHost(row)).length }}</span>
                 <span class="ics-enum-mode" data-ics-enum-multiple>
@@ -1776,29 +1776,48 @@ defineExpose({ saveAll, activeGroup })
    当锚点的 0×0 空 span，挂在组件根部导致 Popper 飘到页面左下角。
    现在气泡直接锚在每个胶囊的 × 上，不再需要任何空锚点。 */
 
-/* ---- 第 103 轮：明细子字段编辑区 ----
-   视觉语言与主字段行一致（白卡片 + 8px 圆角 + hairline 描边），
-   但整体缩进一级并压暗表头，形成「这是某一行的下一级」的层级暗示。
-   所有尺寸走 4px 栅格，颜色全部取设计令牌。 */
-.ics-sub {
-  margin: 8px 0 4px 24px;
-  padding: 8px 10px 10px;
-  border: 1px solid var(--td-component-stroke);
-  border-radius: 8px;
-  background: var(--td-bg-color-container);
+/* ---- 第 103/110 轮：明细子字段编辑区（与主行合并为一张卡） ----
+   第 110 轮重排（unslop）：
+   ① 归属感 —— 主行（白）+ 面板（浅底阶）共用上方圆角与 1px 描边，
+      面板自己只画左/右/下三边与一条 border-top 分割线，中间没有 6px 行距；
+   ② 取消横向外扩 —— 旧实现用 `margin: 0 -11px 0 -35px` 把子行硬拽回主行网格，
+      在父容器里溢出 11px（真机上看得出边框被切），且与主行之间断开；
+      现在面板与主行同宽同起点，行内用自己的一列语义排布；
+   ③ 消除空白 —— 旧网格照抄主行 7 列，子行没有「列宽 / 表头」两列，
+      中间因此空出 116px。新网格 20 | 1.5fr | 112 | 44 | 28，控件互不打架。
+   所有尺寸落 4px 栅格，颜色全部取设计令牌。 */
+.ics-sub,
+.ics-enum {
+  /* 吃掉 .sfcf-list 的 6px 行距，让面板与主行共边（纵向闭合，不是横向外扩） */
+  margin: -6px 0 0;
+  padding: 12px 0 8px;
+  border: 0;
+  border-top: 1px solid var(--td-component-stroke);
+  border-radius: 0 0 8px 8px;
+  background: var(--td-bg-color-secondarycontainer, #f3f3f3);
+  /* 下/左/右三边与主行的上三边拼成一个完整 1px 外框（box-shadow 不占布局） */
+  box-shadow:
+    0 1px 0 var(--td-component-stroke),
+    -1px 0 0 var(--td-component-stroke),
+    1px 0 0 var(--td-component-stroke);
 }
-.ics-sub-head {
+.ics-sub-head,
+.ics-enum-head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 28px;
+  padding: 0 14px;
 }
-.ics-sub-title {
+.ics-sub-title,
+.ics-enum-title {
   font-size: 12px;
   font-weight: 500;
   color: var(--td-text-color-primary);
+  white-space: nowrap;
 }
-.ics-sub-count {
+.ics-sub-count,
+.ics-enum-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1807,72 +1826,74 @@ defineExpose({ saveAll, activeGroup })
   padding: 0 6px;
   box-sizing: border-box;
   border-radius: 9px;
-  background: var(--td-bg-color-secondarycontainer);
+  background: var(--td-bg-color-container);
   color: var(--td-text-color-secondary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-/* 第 106 轮：删掉 `.ics-sub-hint`（「这些列会同时出现在…」废话文案的样式）。
-   标题 + 数量徽标 + 新增按钮已经说清这块区域是什么，再加一句解释是噪音。
-   `margin-left: auto` 把「新增子字段」推到最右，保持与主字段行「操作」列同一视觉锚点。 */
-.ics-sub-add { flex: 0 0 auto; margin-left: auto; }
-.ics-sub-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-/* 第 106 轮：子字段行改为 **grid**，列模板与主字段行完全同一套坐标。
-   旧实现是 flex + 定宽（名称 1fr / 类型 96px / 开关 40px），
-   与主行的 grid（24 / minmax(120px,1fr) / 108 / 58 / 56 / 60 / 68）
-   三处都对不齐 —— 真机上「数据类型」下拉框与上方主字段的类型列错开 12px，
-   开关与删除图标同样错位，看起来像两个不相干的列表。
-
-   **必须精确抵消祖先容器的缩进**（真机实测几何）：
-     主行（.sfcf-row）border-box 宽 616，padding 0 10px → 网格区 596，起点 x=1282；
-     子行所在的 .ics-sub 有 margin-left:24 + border:1 + padding:10，网格区因此
-     比主行窄 12px、右移 24px —— 直接套同一套列模板会整体错位。
-     补偿量 = 左 (24+1+10)=35 / 右 (10+1)=11，再补 padding 0 10px，
-     子行网格区即与主行**完全重合**（同宽 596、同起点 1282）。 */
-.ics-sub-row {
+.ics-sub-add,
+.ics-enum-add { flex: 0 0 auto; margin-left: auto; }
+.ics-sub-add + .ics-sub-add { margin-left: 0; }
+.ics-sub-list,
+.ics-enum-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.ics-sub-row,
+.ics-enum-row {
   display: grid;
-  grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
   min-height: 32px;
-  margin: 0 -11px 0 -35px;
-  padding: 0 10px;
+  padding: 0 14px;
   border-radius: 6px;
   transition: background-color 0.15s ease;
 }
-/* 子行没有「列宽 / 表头」两列，用空轨道占位（不放元素，列宽自然留白） */
-.ics-sub-row::before,
-.ics-sub-row::after { content: none; }
-.ics-sub-row:hover { background: var(--td-bg-color-container-hover); }
-.ics-sub-row.is-dragging { opacity: 0.5; }
-.ics-sub-drag {
-  flex: 0 0 auto;
+/* 明细子字段：拖拽 | 名称 | 类型 | 开关 | 删除 */
+.ics-sub-row { grid-template-columns: 20px minmax(0, 1.5fr) 112px 44px 28px; }
+/* 枚举选项：没有类型列，名称列独占剩余空间 —— 旧实现留了 116px 的空轨道 */
+.ics-enum-row { grid-template-columns: 20px minmax(0, 1fr) 44px 28px; }
+.ics-sub-row:hover,
+.ics-enum-row:hover { background: var(--td-bg-color-container-hover); }
+.ics-sub-row.is-dragging,
+.ics-enum-row.is-dragging { opacity: 0.5; }
+.ics-sub-drag,
+.ics-enum-drag {
+  grid-column: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   color: var(--td-text-color-placeholder);
   cursor: grab;
 }
-/* 子字段各列显式落到主行同一套列位（grid-column 1-based）：
-   1 拖拽 | 2 名称 | 3 类型 | (4 列宽占位) | (5 表头占位) | 6 字段开关 | 7 操作
-   占位两列不放元素，列宽由模板保证 —— 这样类型 / 开关 / 操作三列的左缘
-   与上方主字段行像素级重合。 */
-.ics-sub-drag { grid-column: 1; display: inline-flex; align-items: center; justify-content: center; }
 .ics-sub-label { grid-column: 2; min-width: 0; }
 .ics-sub-type { grid-column: 3; }
-.ics-sub-swcell {
-  grid-column: 6;
+.ics-sub-swcell { grid-column: 4; }
+.ics-sub-del { grid-column: 5; }
+.ics-enum-label { grid-column: 2; min-width: 0; }
+.ics-enum-swcell { grid-column: 3; }
+.ics-enum-del { grid-column: 4; }
+.ics-sub-swcell,
+.ics-enum-swcell {
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.ics-sub-del { grid-column: 7; justify-self: center; color: var(--td-text-color-secondary); }
-.ics-sub-del:hover { color: var(--td-error-color); }
-.ics-sub-empty {
-  margin-top: 6px;
-  padding: 10px 0;
+.ics-sub-del,
+.ics-enum-del {
+  justify-self: center;
+  color: var(--td-text-color-secondary);
+}
+.ics-sub-del:hover,
+.ics-enum-del:hover { color: var(--td-error-color); }
+.ics-sub-empty,
+.ics-enum-empty {
+  margin-top: 8px;
+  padding: 4px 14px 8px;
   font-size: 12px;
   color: var(--td-text-color-placeholder);
-  text-align: center;
 }
 
 /* 第 108 轮：{{fields_schema}} 预览。原生 details，默认收起；展开后等宽字体、
@@ -1900,88 +1921,42 @@ defineExpose({ saveAll, activeGroup })
   white-space: pre;
 }
 
-/* ---- 第 108 轮：枚举选项编辑区 ----
-   与 .ics-sub（明细子字段）**同一套**视觉与坐标：白卡片 + 8px 圆角 + hairline
-   描边，行网格直接复用主字段行的 7 列模板，并用同一组负边距抵消祖先缩进 ——
-   两处面板上下相邻，任何一处错位都会立刻被看出来。 */
-.ics-enum {
-  margin: 8px 0 4px 24px;
-  padding: 8px 10px 10px;
-  border: 1px solid var(--td-component-stroke);
+/* ---- 第 108/110 轮：枚举选项编辑区 ----
+   容器/顶栏/子行的通用规则与「明细子字段」共用上面那一组（两处必须同构，
+   否则相邻两张面板一上一下立刻看得出差别）。这里只保留枚举独有的部分。 */
+/* 单选 / 多选推到右侧，与「新增选项」同组：前者是字段语义，后者是列表操作。 */
+.ics-enum-mode {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 28px;
+}
+/* 分段控件：外框 28 高、外圆角 8，内部按钮圆角 = 8 − 1（描边厚度）。
+   第 110 轮修复截断：旧实现里这个 flex 项默认可收缩（flex-shrink:1），
+   顶栏一挤就把 t-radio-group 压窄，而组件自带 max-width:100%，
+   标签因此被裁掉 1~2px 描边；同时祖先的 overflow 也会切掉外框边缘。
+   这里显式禁止收缩、放开 overflow，并给按钮定高定行高。 */
+.ics-enum-mode :deep(.t-radio-group) {
+  height: 28px;
+  padding: 0;
   border-radius: 8px;
-  background: var(--td-bg-color-container);
+  overflow: visible;
+  flex-wrap: nowrap;
 }
-.ics-enum-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-}
-.ics-enum-title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--td-text-color-primary);
-}
-.ics-enum-count {
+.ics-enum-mode :deep(.t-radio-button) {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
+  height: 28px;
+  padding: 0 12px;
   box-sizing: border-box;
-  border-radius: 9px;
-  background: var(--td-bg-color-secondarycontainer);
-  color: var(--td-text-color-secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-/* 单选/多选推到右侧，与「新增选项」同组：前者是字段语义，后者是列表操作，
-   视觉上并排但不混排（中间留 gap，不加分隔线）。 */
-.ics-enum-mode { margin-left: auto; display: inline-flex; align-items: center; }
-.ics-enum-add { flex: 0 0 auto; }
-.ics-enum-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-.ics-enum-row {
-  display: grid;
-  grid-template-columns: 24px minmax(120px, 1fr) 108px 58px 56px 60px 68px;
-  gap: 8px;
-  align-items: center;
-  min-height: 32px;
-  /* 与 .ics-sub-row 完全相同的补偿量：24(margin)+1(border)+10(padding)=35 左，
-     10(padding)+1(border)=11 右 —— 网格区才能回到主字段行的内容盒。 */
-  margin: 0 -11px 0 -35px;
-  padding: 0 10px;
-  border-radius: 6px;
-  transition: background-color 0.15s ease;
-}
-.ics-enum-row:hover { background: var(--td-bg-color-container-hover); }
-.ics-enum-row.is-dragging { opacity: 0.5; }
-/* 枚举行没有「类型 / 列宽 / 表头」三列，用空轨道占位保持列位一致：
-   1 拖拽 | 2 文案 | 3 类型(空) | 4 列宽(空) | 5 表头(空) | 6 启用开关 | 7 删除 */
-.ics-enum-drag {
-  grid-column: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--td-text-color-placeholder);
-  cursor: grab;
-}
-.ics-enum-label { grid-column: 2; min-width: 0; }
-.ics-enum-swcell {
-  grid-column: 6;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.ics-enum-del { grid-column: 7; justify-self: center; color: var(--td-text-color-secondary); }
-.ics-enum-del:hover { color: var(--td-error-color); }
-.ics-enum-empty {
-  margin-top: 6px;
-  padding: 10px 0;
   font-size: 12px;
-  color: var(--td-text-color-placeholder);
-  text-align: center;
+  line-height: 26px;
+  overflow: visible;
 }
+.ics-enum-mode :deep(.t-radio-button:first-child) { border-radius: 8px 0 0 8px; }
+.ics-enum-mode :deep(.t-radio-button:last-child) { border-radius: 0 8px 8px 0; }
+.ics-enum-mode :deep(.t-radio-button__label) { padding: 0; }
 
 /* 第 104 轮：「+ 新增字段」轻量文本触发位。
    克制到只有图标 + 文字 + 一条 hover 底色，不做描边大按钮 ——

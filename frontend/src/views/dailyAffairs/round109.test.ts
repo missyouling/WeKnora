@@ -110,20 +110,21 @@ test('R109-5 展开箭头回到第 1 列手柄轨道（不再挤占字段名格�
   assert.match(src, /\.sfcf-expand\s*\{[^}]*grid-column:\s*1/, '箭头必须显式落在第 1 列')
 })
 
-test('R109-6 明细 / 枚举 子行与主行同一套网格轨道', () => {
+test('R109-6 明细 / 枚举 子行各有自洽的网格轨道', () => {
   const src = code(DRAWER)
-  for (const cls of ['.ics-sub-row', '.ics-enum-row']) {
-    const at = src.indexOf(cls + ' {')
-    assert.ok(at > 0, `必须有 ${cls} 样式`)
-    const block = src.slice(at, at + 420)
-    assert.match(block, /grid-template-columns:\s*24px minmax\(120px, 1fr\) 108px 58px 56px 60px 68px/,
-      `${cls} 必须与主字段行同列宽`)
-    assert.match(block, /margin:\s*0 -11px 0 -35px/, `${cls} 必须抵消祖先缩进`)
-  }
-  // 子行的名称列 / 类型列必须显式落在第 2 / 第 3 列
-  assert.match(src, /\.ics-sub-label\s*\{\s*grid-column:\s*2/, '子字段名称必须落在第 2 列')
-  assert.match(src, /\.ics-sub-type\s*\{\s*grid-column:\s*3/, '子字段类型必须落在第 3 列')
-  assert.match(src, /\.ics-enum-label\s*\{\s*grid-column:\s*2/, '枚举选项文案必须落在第 2 列')
+  // 第 110 轮：两个面板改为「与主行合并成一张卡 + 自己的列语义」。
+  // 子行不再照抄主行 7 列（会空出 116px），也不再靠负边距回拽坐标。
+  assert.match(src, /\.ics-sub-row,\n\.ics-enum-row \{[\s\S]{0,120}?display: grid/,
+    '两类子行必须共用同一套 grid 基座')
+  assert.match(src, /\.ics-sub-row \{\s*grid-template-columns: 20px minmax\(0, 1\.5fr\) 112px 44px 28px/,
+    '明细子字段行 5 列')
+  assert.match(src, /\.ics-enum-row \{\s*grid-template-columns: 20px minmax\(0, 1fr\) 44px 28px/,
+    '枚举选项行 4 列')
+  assert.ok(!src.includes('margin: 0 -11px 0 -35px'), '横向负边距补偿必须已删除')
+  // 子行的名称列 / 类型列必须显式落列
+  assert.match(src, /\.ics-sub-label \{ grid-column: 2/, '子字段名称必须落在第 2 列')
+  assert.match(src, /\.ics-sub-type \{ grid-column: 3/, '子字段类型必须落在第 3 列')
+  assert.match(src, /\.ics-enum-label \{ grid-column: 2/, '枚举选项文案必须落在第 2 列')
 })
 
 // ---------------------------------------------------------------------------

@@ -51,6 +51,12 @@ p.on('console', (m) => {
   errs.push('CONSOLE ' + t)
 })
 p.on('pageerror', (e) => errs.push('PAGEERROR ' + String(e).slice(0, 220)))
+// 第 110 轮：留存最近一次发票元数据写入的载荷，用于定位「保存后不回显」。
+let lastMetaPayload = ''
+let metaReqCount = 0
+p.on('request', (r) => {
+  if (/invoice-metadata/.test(r.url())) { lastMetaPayload = r.postData() || ''; metaReqCount += 1 }
+})
 p.on('response', (r) => { if (r.status() >= 500) bad.push(`${r.status()} ${r.url().slice(0, 110)}`) })
 
 const killGuide = () => p.evaluate(() => {
@@ -153,13 +159,31 @@ const closeVisibleDrawers = async () => {
 }
 
 /** 点击底栏「保存」（唯一实心主按钮），并等待抽屉关闭。 */
+/**
+ * 点击「保存」（第 110 轮加固）。
+ *
+ * 旧实现取**第一个**可见的「保存」按钮。设置抽屉即使已关闭，其 DOM 仍可能保留
+ * 一个「宽高 > 0」的按钮，于是这里点到的是设置抽屉的保存 —— 分类被保存、发票
+ * 记录一个字都没写（真机取证：PUT 载荷里根本没有自定义字段，且详情抽屉不关）。
+ * 现在锚定「详情抽屉本体」里的保存按钮，找不到再退回全页第一个可见按钮。
+ */
 const clickSave = async () => {
   const clicked = await p.evaluate(() => {
-    const btns = Array.from(document.querySelectorAll('button'))
-      .filter((x) => (x.innerText || '').trim() === '保存')
-      .filter((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 })
-    if (!btns.length) return false
-    btns[0].click()
+    const vis = (el) => {
+      const r = el.getBoundingClientRect()
+      if (r.width <= 0 || r.height <= 0) return false
+      if (r.right < 0 || r.left > window.innerWidth) return false
+      try { return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) } catch { return true }
+    }
+    const detailRoot = document.querySelector('.standard-detail-drawer')?.closest('.t-drawer')
+      || document.querySelector('.bsd-body')?.closest('.t-drawer')
+    const inDetail = Array.from(detailRoot?.querySelectorAll('button') || [])
+      .filter((x) => (x.innerText || '').trim() === '保存' && vis(x))
+    const pool = inDetail.length
+      ? inDetail
+      : Array.from(document.querySelectorAll('button')).filter((x) => (x.innerText || '').trim() === '保存' && vis(x))
+    if (!pool.length) return false
+    pool[0].click()
     return true
   }).catch(() => false)
   await sleep(2600)
@@ -278,30 +302,32 @@ try {
   ).map((x) => x.value))
   ok('A5 四个枚举选项写入成功', JSON.stringify(optLabels) === JSON.stringify(opts), JSON.stringify({ optLabels }))
 
-  // 列对齐：文案列对齐「字段」列、开关列对齐主行启用开关列
+  // 第 110 轮：枚举面板改为「与主行合并成一张卡 + 自己的 4 列网格」，
+  // 不再跨行对齐主字段的 7 列（旧断言比的是「选项文案列 vs 字段名格」，
+  // 那个契约已被本轮设计取代）。新的验收点：面板与主行共边 + 内部四列自左向右递增。
   const geo = await p.evaluate((n) => {
+    const R = (el) => el.getBoundingClientRect()
     const row = document.querySelector(`[data-sfcf-field="${n}"]`)
+    const panel = document.querySelector('[data-ics-enum-panel]')
     const enumRow = document.querySelector('[data-ics-enum-row]')
-    if (!row || !enumRow) return null
-    const nameCell = row.querySelector('.sfcf-name-cell')
-    const sws = row.querySelectorAll('.sfcf-swcell')
-    const label = enumRow.querySelector('.ics-enum-label')
-    const sw = enumRow.querySelector('.ics-enum-swcell')
-    const del = enumRow.querySelector('.ics-enum-del')
-    const mainOp = row.querySelector('.sfcf-op')
-    if (!nameCell || !sws.length || !label || !sw || !del || !mainOp) return null
-    const L = (el) => Math.round(el.getBoundingClientRect().left)
-    const C = (el) => { const r = el.getBoundingClientRect(); return Math.round(r.left + r.width / 2) }
+    if (!row || !panel || !enumRow) return null
+    const rR = R(row); const pR = R(panel)
+    const cols = ['.ics-enum-drag', '.ics-enum-label', '.ics-enum-swcell', '.ics-enum-del']
+      .map((sel) => { const el = enumRow.querySelector(sel); return el ? Math.round(R(el).left) : -1 })
     return {
-      nameGap: Math.abs(L(label) - L(nameCell)),
-      switchGap: Math.abs(L(sw) - L(sws[sws.length - 1])),
-      // 操作列比中心：主行 .sfcf-op 是整列容器，枚举行是列内居中的 24px 图标按钮，
-      // 比左缘会差出半个列宽（22px），比中心才是「视觉是否落在同一条竖线上」。
-      opGap: Math.abs(C(del) - C(mainOp)),
+      sameWidth: Math.abs(pR.width - rR.width) <= 1,
+      sameLeft: Math.abs(pR.left - rR.left) <= 1,
+      sameRight: Math.abs(pR.right - rR.right) <= 1,
+      seam: Math.round(pR.top - rR.bottom),
+      cols,
+      sw: panel.scrollWidth,
+      cw: panel.clientWidth,
     }
   }, created.fieldName)
-  ok('A4 枚举选项行与主字段行三列像素级对齐（文案 / 开关 / 操作中心 ≤3px）',
-    !!geo && geo.nameGap <= 3 && geo.switchGap <= 3 && geo.opGap <= 3,
+  const ascCols = !!geo && geo.cols.every((v, i) => (i === 0 || v > geo.cols[i - 1]))
+  ok('A4 枚举面板与主行同宽共边、内部四列自左向右递增（无空白黑洞）',
+    !!geo && geo.sameWidth && geo.sameLeft && geo.sameRight
+      && Math.abs(geo.seam) <= 1 && ascCols && geo.sw <= geo.cw + 1,
     JSON.stringify(geo))
 
 
@@ -317,12 +343,33 @@ try {
   // 把该字段的「表头」开关打开（= 列表默认显示这一列）。
   // 新字段默认 is_default=false，列表不会渲染它的单元格 —— 不开这个开关，
   // 「列表以顿号展示多选」这条断言根本没有可测的单元格。
-  await p.evaluate((n) => {
+  //
+  // 第 110 轮：这一步必须**校验到位**再保存。TDesign 的 t-switch 根节点是 button，
+  // 只看 aria/class 都可能读不到状态，所以三种判据一起看；点不动就再点，
+  // 最多 4 次。开关没打开时列不渲染，B5 的「顿号」断言会变成无对象的假失败。
+  const defaultSwitchOn = () => p.evaluate((n) => {
     const row = document.querySelector(`[data-sfcf-field="${n}"]`)
-    const sw = row?.querySelector('[data-sfcf-default-switch] input, [data-sfcf-default-switch]')
-    sw?.click()
+    const sw = row?.querySelector('[data-sfcf-default-switch]')
+    if (!sw) return null
+    if (sw.getAttribute('aria-checked') === 'true') return true
+    if (String(sw.className || '').includes('t-is-checked')) return true
+    const input = sw.querySelector('input')
+    if (input) return !!input.checked
+    return false
   }, created.fieldName)
-  await sleep(500)
+  let defOn = await defaultSwitchOn()
+  for (let i = 0; i < 4 && defOn === false; i++) {
+    await p.evaluate((n) => {
+      const row = document.querySelector(`[data-sfcf-field="${n}"]`)
+      const sw = row?.querySelector('[data-sfcf-default-switch]')
+      const input = sw?.querySelector('input')
+      ;(input || sw)?.click()
+    }, created.fieldName)
+    await sleep(500)
+    defOn = await defaultSwitchOn()
+  }
+  ok('A6b 「表头」开关已开启（列表默认显示该列，B5 顿号断言的前置）',
+    defOn === true, JSON.stringify({ defOn }))
 
   const saved = await clickSave()
   ok('A7 保存提交成功（抽屉关闭）', saved === true, String(saved))
@@ -432,6 +479,85 @@ const openDetail = async (attempt = 0) => {
     return found
   }
 
+  /**
+   * 按行号打开详情（第 110 轮）。
+   *
+   * 同一个源文件可能有多张发票（本项目实测一条记录含 2 页），列表里就是两行。
+   * 保存落库按「页」定位，所以刷新后要看的那一行未必是第一行 —— 只点第一行
+   * 会把「值在另一页」误判成「值丢了」。
+   */
+  const openDetailAtRow = async (idx) => {
+    await p.evaluate((i) => {
+      const rows = Array.from(document.querySelectorAll('.doc-table tbody tr'))
+        .filter((r) => !/暂无数据/.test(r.innerText || ''))
+      const row = rows[i]
+      if (!row) return
+      const r = row.getBoundingClientRect()
+      const opt = {
+        bubbles: true, cancelable: true,
+        clientX: r.x + Math.min(r.width * 0.5, 420), clientY: r.y + r.height / 2, button: 0,
+      }
+      row.dispatchEvent(new MouseEvent('mousedown', opt))
+      row.dispatchEvent(new MouseEvent('mouseup', opt))
+      row.dispatchEvent(new MouseEvent('click', opt))
+    }, idx)
+    let found = null
+    for (let i = 0; i < 40; i++) {
+      await sleep(300)
+      found = await p.evaluate(new Function('return ' + FIELD_SELECT_JS)(), FIELD_LABEL)
+      if (found && found.hasField) break
+    }
+    return found
+  }
+
+  // ---- 前置清洗（第 110 轮）----
+  //
+  // d108 每轮都用固定字段名建一个临时枚举字段（UI 自动命名 field1），收尾只删
+  // **字段配置**，记录里的 fields.field1 会留下来。上一轮 B5 存的是多选数组，
+  // 本轮字段又是单选 → 详情抽屉的 t-select 拿到 string[] 只能渲染成空，
+  // B1/B3 于是假失败（真机取证：存储里是 ["高中","大学"]，控件显示空白）。
+  //
+  // 这里只清「数组形态」的残留：单选字段上的数组一定不是合法值，清掉不会误伤
+  // 任何字符串值，也不碰用户自建字段与任何非本轮临时字段名的键。
+  {
+    const kbId = await p.evaluate(() => {
+      const el = document.querySelector('.dash-kpi-card') || document.body
+      let cur = el?.__vueParentComponent
+      for (let i = 0; i < 12 && cur; i++) {
+        const st = cur.setupState || {}
+        if (typeof st.kbId === 'string' && st.kbId) return st.kbId
+        cur = cur.parent
+      }
+      return ''
+    }).catch(() => '')
+    if (kbId && created.fieldName) {
+      const list = await api(`/api/v1/knowledge-bases/${kbId}/invoices?page=1&page_size=100&date_range_all=1&invoice_type=${encodeURIComponent(CARD)}`)
+      const stale = (list?.body?.data || []).filter((x) => x?.fields && Array.isArray(x.fields[created.fieldName]))
+      for (const row of stale) {
+        const kn = await api(`/api/v1/knowledge/${row.knowledge_id}`)
+        const meta = kn?.body?.data?.custom_metadata
+        if (!meta || !Array.isArray(meta.invoices)) continue
+        const idx = meta.invoices.findIndex((inv, i) => (Number(row.page) >= 1
+          ? i === Number(row.page) - 1
+          : inv?.invoice_no === row.invoice_no))
+        if (idx < 0) continue
+        const invoices = [...meta.invoices]
+        const fields = { ...(invoices[idx].fields || {}) }
+        delete fields[created.fieldName]
+        invoices[idx] = { ...invoices[idx], fields }
+        await api(`/api/v1/knowledge-bases/${kbId}/knowledge/${row.knowledge_id}/invoice-metadata`, {
+          method: 'PUT',
+          body: JSON.stringify({ custom_metadata: { ...meta, invoices }, force: true }),
+        })
+      }
+      if (stale.length) {
+        await reload()
+        await clickCard(CARD)
+        await sleep(2500)
+      }
+    }
+  }
+
   // 前置：列表必须真的有发票行可点。当前数据集（200 篇文档均无 invoice_type、
   // 默认日期区间只有本月）在页面上可能一行都没有 —— 这种情况下 B 组无从执行，
   // 明确记一条失败并跳过，而不是让后续 5 条断言各自报「找不到字段」的噪音。
@@ -485,7 +611,40 @@ const openDetail = async (attempt = 0) => {
     }, name)
     await sleep(700)
   }
+  // 选中后必须确认**表单模型**已经落值再保存。
+  // 只在 DOM 上看到「大学」是不够的：下拉动画期间点中的选项可能还没回写到
+  // form.data，紧接着点保存提交的是空值（真机偶发：B3 保存后刷新为空）。
+  const modelHasValue = async (want) => p.evaluate(({ name, want }) => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
+    const body = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
+      .sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)[0]
+    let inst = body?.__vueParentComponent
+    for (let i = 0; i < 12 && inst; i++) {
+      const st = inst.setupState || {}
+      const form = st.form || (st.props && st.props.form)
+      if (form && form.data) return form.data[name] === want
+      inst = inst.parent
+    }
+    return null
+  }, { name: created.fieldName, want })
+
   await selectOption('大学')
+  let modelOk = await modelHasValue('大学')
+  for (let i = 0; i < 3 && modelOk !== true; i++) {
+    // 重新打开下拉再选一次（选择框可能因上一次点击被收起）
+    await p.evaluate((label) => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
+      const body = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
+        .sort((a, b) => b.querySelectorAll('.t-form__label').length - a.querySelectorAll('.t-form__label').length)[0]
+      const labelEl = Array.from(body?.querySelectorAll('.t-form__label') || []).find((x) => (x.innerText || '').trim() === label)
+      let node = labelEl; let sel = null
+      for (let k = 0; k < 5 && node; k++) { sel = node.querySelector?.('.t-select'); if (sel) break; node = node.parentElement }
+      ;(sel?.querySelector('.t-input__wrap') || sel)?.click()
+    }, FIELD_LABEL)
+    await sleep(700)
+    await selectOption('大学')
+    modelOk = await modelHasValue('大学')
+  }
   const pickedText = await p.evaluate((label) => {
     const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 400 && r.height > 200 && r.x < window.innerWidth }
     const body = Array.from(document.querySelectorAll('.standard-detail-drawer, .bsd-body')).filter(vis)
@@ -507,10 +666,24 @@ const openDetail = async (attempt = 0) => {
   await reload()
   await clickCard(CARD)
   await sleep(2200)
-  const d2 = await openDetail()
+  let d2 = await openDetail()
+  if (!((d2 && d2.selectText) || '').includes('大学')) {
+    for (let idx = 1; idx <= 2; idx++) {
+      await closeVisibleDrawers()
+      await sleep(600)
+      const alt = await openDetailAtRow(idx)
+      if (((alt && alt.selectText) || '').includes('大学')) { d2 = alt; break }
+    }
+  }
+  const toasts = await p.evaluate(() => Array.from(document.querySelectorAll('.t-message, .t-message__content'))
+    .map((x) => (x.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 4)).catch(() => [])
+  const fieldInPayload = (() => {
+    const m = lastMetaPayload.match(new RegExp(`"${created.fieldName}":"[^"]{0,24}"`))
+    return m ? m[0] : '(none)'
+  })()
   ok('B3 单选「大学」保存后刷新仍保留',
-    !!d2 && (d2.selectText || '').includes('大学'),
-    JSON.stringify({ pickedText, d2 }))
+    modelOk === true && !!d2 && (d2.selectText || '').includes('大学'),
+    JSON.stringify({ modelOk, pickedText, fieldInPayload, metaReqCount, toasts, d2 }))
   await closeVisibleDrawers()
 
   // 切多选
