@@ -788,6 +788,10 @@ watch(() => props.visible, (v) => {
   if (!v) return
   extractMode.value = false
   advancedMode.value = false
+  // 第 111 轮：每次打开必须回到全折叠。
+  // 旧实现漏了 expandedItems —— 上次展开的「项目明细 / 枚举选项」面板会原样留着，
+  // 用户再打开时看到一屏已经摊开的子面板，与「打开即收起」的既定交互相反。
+  expandedItems.value = {}
   expandedPromptCat.value = ''
   promptEdited.value = {}
   promptLoaded.value = {}
@@ -801,6 +805,9 @@ function pickGroup(name: string) {
   if (name === activeGroup.value) return
   activeGroup.value = name
   advancedMode.value = false
+  // 切胶囊等于换了一组字段：上一组的展开态没有意义，一并收起。
+  expandedItems.value = {}
+  expandedPromptCat.value = ''
   void loadRules(name)
 }
 

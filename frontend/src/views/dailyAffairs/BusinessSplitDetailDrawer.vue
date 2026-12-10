@@ -315,6 +315,13 @@ const innerVisible = computed({
 const drawerWidth = computed(() => props.width)
 // 源预览默认折叠：展开才挂载 DocumentPreview（重资源，不能随抽屉一起初始化）
 const previewExpanded = ref(false)
+// 第 111 轮：**每次打开抽屉**（不只是换记录）都必须回到折叠态。
+// 旧实现只 watch knowledgeId —— 同一条记录关掉再打开，预览还停在上次的展开态，
+// 重型渲染器被带着一起恢复；切记录再切回来同样会「记住」。
+watch(() => props.visible, (v) => {
+  if (!v) return
+  previewExpanded.value = false
+})
 watch(() => props.row?.knowledgeId, () => { previewExpanded.value = false })
 
 // 表单由父级持有：这里用 computed 代理（读写都落在父级的同一个对象上），

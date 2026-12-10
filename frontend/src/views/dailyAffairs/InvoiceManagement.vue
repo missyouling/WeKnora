@@ -358,7 +358,8 @@
     <!-- 发票详情抽屉：中台 BusinessSplitDetailDrawer（左预览 / 右表单 + 质量溯源） -->
     <BusinessSplitDetailDrawer v-model:visible="detailVisible" :title="detailTitle" :row="currentRow"
       :page-no="pdfPageOf(currentRow)" :form="editForm" :fields="editFieldDefs" :sub-fields="itemSubFields"
-      supports-sub-fields item-label="项目明细" :block-title="editForm.invoice_type || '发票信息'"
+      :supports-sub-fields="detailItemsEnabled" item-label="项目明细"
+      :block-title="editForm.invoice_type || '发票信息'"
       :quality="detailQuality" :label-of="qualityLabel" :dirty="detailDirty" :saving="autoSaving"
       :storage-key="'weknora-invoice-drawer-width'" @save="saveEditForm" @delete="onDetailDelete"
       @re-extract="onDetailReExtract">
@@ -2520,6 +2521,28 @@ const enabledSubFieldsOfRow = (row: InvoiceRow | null) => {
 }
 
 const itemSubFields = computed(() => subFieldsOfRow(currentRow.value))
+
+/**
+ * 当前记录所属分类是否真的启用了「项目明细」（第 111 轮，六同步）。
+ *
+ * 旧实现把 `supports-sub-fields` 无条件写成 true —— 只要分类里曾经有过明细配置，
+ * 或者压根没配（subFieldsOfRow 会走 fallback 兜底列），抽屉就恒渲染这一块。
+ * 用户在设置抽屉里关掉 / 删掉「项目明细」后，编辑抽屉仍然照旧显示，属于典型的
+ * 「设置里没有、编辑抽屉里却有」。
+ *
+ * 这里**不做兜底分类**：找不到当前分类就返回 false（宁可少渲染一块，
+ * 也不要把别的分类的配置套到这张票上）。
+ */
+const itemsFieldEnabledOfRow = (row: InvoiceRow | null): boolean => {
+  if (!row) return false
+  const targetType = row.invoiceType || row.category || filterInvoiceType.value || ''
+  if (!targetType) return false
+  const cats = (invoiceCats.value || []).filter((c: any) => c.enabled !== false)
+  const hit = cats.find((c: any) => String(c.name || '') === targetType)
+  const itemsF = (hit?.subs || []).find((s: any) => String(s?.name || '') === 'items')
+  return !!itemsF && itemsF.enabled !== false
+}
+const detailItemsEnabled = computed(() => itemsFieldEnabledOfRow(currentRow.value))
 // 写入明细行子列值：标准键写行对象；分类子列写 extra 桶（后端 UnmarshalJSON 自动收集）
 
 // 行数据 → 编辑表单：口径全部在 businessDetailForm.ts（纯函数 + 单测锁定），

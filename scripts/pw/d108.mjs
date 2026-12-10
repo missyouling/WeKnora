@@ -175,8 +175,16 @@ const clickSave = async () => {
       if (r.right < 0 || r.left > window.innerWidth) return false
       try { return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) } catch { return true }
     }
-    const detailRoot = document.querySelector('.standard-detail-drawer')?.closest('.t-drawer')
-      || document.querySelector('.bsd-body')?.closest('.t-drawer')
+    // 页面里同时存在**两个**详情抽屉外壳：发票页自己的 + 历史记录面板的。
+    // querySelector 取到的是 DOM 里第一个（通常是隐藏的那个），它的保存按钮
+    // 宽高为 0 会被过滤掉，于是回落到「全页第一个可见保存」→ 点到设置抽屉，
+    // 结果发票记录一字未写（真机取证：metaReqCount=0）。
+    const visibleDrawer = (el) => {
+      const r = el.getBoundingClientRect()
+      return r.width > 300 && r.height > 200
+    }
+    const roots = Array.from(document.querySelectorAll('.standard-detail-drawer')).filter(visibleDrawer)
+    const detailRoot = (roots[roots.length - 1] || document.querySelector('.bsd-body')?.closest('.t-drawer'))
     const inDetail = Array.from(detailRoot?.querySelectorAll('button') || [])
       .filter((x) => (x.innerText || '').trim() === '保存' && vis(x))
     const pool = inDetail.length
@@ -532,7 +540,13 @@ const openDetail = async (attempt = 0) => {
     }).catch(() => '')
     if (kbId && created.fieldName) {
       const list = await api(`/api/v1/knowledge-bases/${kbId}/invoices?page=1&page_size=100&date_range_all=1&invoice_type=${encodeURIComponent(CARD)}`)
-      const stale = (list?.body?.data || []).filter((x) => x?.fields && Array.isArray(x.fields[created.fieldName]))
+      // 只清「数组形态」的残留（上一轮多选轮次写进去的）。
+      // 字符串值一律不碰 —— 同名字段有可能是用户自建的，宁可让断言去校验
+      // 「这次保存写进去的值」，也不冒删用户数据的风险。
+      const stale = (list?.body?.data || []).filter((x) => {
+        const v = x?.fields?.[created.fieldName]
+        return Array.isArray(v)
+      })
       for (const row of stale) {
         const kn = await api(`/api/v1/knowledge/${row.knowledge_id}`)
         const meta = kn?.body?.data?.custom_metadata
@@ -658,9 +672,28 @@ const openDetail = async (attempt = 0) => {
     const input = sel.querySelector('input')
     return ((input && input.value) || sel.innerText || '').trim()
   }, FIELD_LABEL)
-  await p.keyboard.press('Escape').catch(() => {})
+  // 第 111 轮：这里**不能**按 Esc。
+  // TDesign 抽屉的 Esc 是「关闭抽屉」——浮层已经收起时按下去，整个抽屉连同刚填的值
+  // 一起被丢掉，随后的「保存」点在一个已卸载的按钮上（真机取证：0 次 PUT）。
+  // 改用点击抽屉标题（中性区域）来让下拉失焦。
+  await p.evaluate(() => {
+    const t = document.querySelector('.standard-detail-drawer .bsd-block-title')
+      || document.querySelector('.standard-detail-drawer .detail-title-main')
+    t?.click()
+  })
   await sleep(400)
-  await clickSave()
+  const putBefore = metaReqCount
+  const saveBtn = await p.evaluate(() => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
+    const roots = Array.from(document.querySelectorAll('.standard-detail-drawer'))
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 300 && r.height > 200 })
+    const root = roots[roots.length - 1]
+    const btn = Array.from(root?.querySelectorAll('button') || [])
+      .find((x) => (x.innerText || '').trim() === '保存' && vis(x))
+    return btn ? { found: true, disabled: !!btn.disabled, cls: String(btn.className || '').slice(0, 40) } : { found: false }
+  }).catch(() => ({ found: false }))
+  const clickSaveOk = await clickSave()
+  const putDelta = metaReqCount - putBefore
   await sleep(1400)
   await closeVisibleDrawers()
   await reload()
@@ -682,8 +715,8 @@ const openDetail = async (attempt = 0) => {
     return m ? m[0] : '(none)'
   })()
   ok('B3 单选「大学」保存后刷新仍保留',
-    modelOk === true && !!d2 && (d2.selectText || '').includes('大学'),
-    JSON.stringify({ modelOk, pickedText, fieldInPayload, metaReqCount, toasts, d2 }))
+    modelOk === true && putDelta >= 1 && !!d2 && (d2.selectText || '').includes('大学'),
+    JSON.stringify({ modelOk, pickedText, fieldInPayload, putDelta, metaReqCount, saveBtn, clickSaveOk, toasts, d2 }))
   await closeVisibleDrawers()
 
   // 切多选

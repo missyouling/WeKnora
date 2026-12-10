@@ -104,6 +104,15 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 			logger.Infof(ctx, "invoice-history fields migrate102: added=%d relabeled=%d",
 				st.Added, st.Relabeled)
 		}
+		// 第 111 轮：全量补齐发票业务分类的「项目明细」字段（六同步）。
+		// 必须排在 102（历史记录字段体系）之后、且只处理 scope=invoice ——
+		// 历史记录是文件台账，没有明细语义。
+		if st, err := h.DaMigrateInvoiceItemsField111(ctx); err != nil {
+			logger.Warnf(ctx, "invoice items field migrate111 failed: %v", err)
+		} else if st.Added > 0 || st.Filled > 0 {
+			logger.Infof(ctx, "invoice items field migrate111: scanned=%d added=%d filled=%d",
+				st.Scanned, st.Added, st.Filled)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()

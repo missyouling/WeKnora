@@ -65,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import StandardDetailForm, { type DetailDrawerField } from './StandardDetailForm.vue'
 
@@ -129,6 +129,47 @@ function onCancel() {
   emit('cancel')
   emit('update:visible', false)
 }
+
+/**
+ * Esc 的嵌套收敛（第 111 轮）。
+ *
+ * TDesign 的 Drawer 默认 `closeOnEscKeydown`，文档级监听会直接把抽屉关掉。
+ * 于是「在下拉里按 Esc 收浮层」会连带关掉整个抽屉，用户刚填的一整屏内容
+ * 随之丢弃（第 110 轮 d108 B3 的真因：Esc 之后保存点了 0 次 PUT）。
+ *
+ * 这里在**捕获阶段**拦一层：只要屏幕上还有打开的浮层（下拉 / 气泡 / 级联面板），
+ * Esc 就只关浮层 —— 阻止事件继续传到 Drawer，并把焦点移出控件以收起浮层。
+ * 没有浮层时放行，保持「Esc = 取消」的既有习惯。
+ */
+function hasOpenPopup(): boolean {
+  const nodes = Array.from(document.querySelectorAll('.t-popup'))
+  return nodes.some((el) => {
+    const r = el.getBoundingClientRect()
+    if (r.width < 20 || r.height < 10) return false
+    const cs = getComputedStyle(el)
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0'
+  })
+}
+
+function onEscCapture(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !props.visible) return
+  if (!hasOpenPopup()) return
+  e.stopPropagation()
+  // 让 TDesign 自己收起浮层：它按 blur 关闭
+  const active = document.activeElement as HTMLElement | null
+  if (active && typeof active.blur === 'function') active.blur()
+}
+
+watch(() => props.visible, (v) => {
+  if (typeof document === 'undefined') return
+  if (v) document.addEventListener('keydown', onEscCapture, true)
+  else document.removeEventListener('keydown', onEscCapture, true)
+}, { immediate: true })
+
+onBeforeUnmount(() => {
+  if (typeof document === 'undefined') return
+  document.removeEventListener('keydown', onEscCapture, true)
+})
 </script>
 
 <style lang="less" scoped>
