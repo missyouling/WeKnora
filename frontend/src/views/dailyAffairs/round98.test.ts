@@ -121,7 +121,9 @@ test('R98-7 打开自动聚焦当前子标签对应胶囊', () => {
   assert.match(DRAWER, /const want = String\(props\.activeCategory \|\| ''\)\.trim\(\)/)
   assert.match(DRAWER, /groups\.value\.some\(\(g\) => g\.name === want\)/)
   assert.match(DRAWER, /:data-ics-group="g\.name"/)
-  assert.match(DRAWER, /:class="\{ active: g\.name === activeGroup \}"/)
+  // 第 115 轮：class 绑定由单行对象改为多行对象（新增 is-dragging / is-drop-target
+  // 两个拖拽态类），断言随之放宽为「active 键仍由 activeGroup 决定」。
+  assert.match(DRAWER, /active: g\.name === activeGroup/)
 })
 
 // ---------------------------------------------------------------------------

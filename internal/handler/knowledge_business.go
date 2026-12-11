@@ -3167,6 +3167,30 @@ func (h *BusinessExtractHandler) UpdateInvoiceMetadata(c *gin.Context) {
 		c.Error(errors.NewInternalServerError("failed to save invoice metadata: " + err.Error()))
 		return
 	}
+	// [upstream-touch] 第 115 轮任务 4②：分类变更后重算展示名（唯一入口）。
+	//
+	// 为什么放在保存成功之后而不是之前：title 重算是「保存的副作用」，
+	// 必须先确认分类已经落库，否则会出现「名字改了、分类没改」的更坏状态。
+	// 具体判定（整份文件全票同分类才改名）全部在 syncInvoiceTitleForCategory 内，
+	// 这里只留一行调用，保持上游文件 diff 最小。
+	if kindOf(meta) == "invoice" {
+		var invMeta service.InvoiceCustomMetadata
+		if jerr := json.Unmarshal(body.CustomMetadata, &invMeta); jerr == nil && len(invMeta.Invoices) > 0 {
+			cat := strings.TrimSpace(invMeta.InvoiceCategory)
+			if cat == "" {
+				cat = strings.TrimSpace(invMeta.FleetCertType)
+			}
+			if cat != "" {
+				var cur types.Knowledge
+				if ferr := h.db.WithContext(ctx).
+					Select("file_name").
+					Where("id = ? AND knowledge_base_id = ? AND deleted_at IS NULL", knowledgeID, kbID).
+					First(&cur).Error; ferr == nil {
+					syncInvoiceTitleForCategory(ctx, h.db, kbID, knowledgeID, &invMeta, cat, cur.FileName)
+				}
+			}
+		}
+	}
 	logger.Infof(ctx, "Invoice custom metadata updated, knowledge ID: %s", knowledgeID)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"id": knowledgeID}})
 }

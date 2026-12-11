@@ -30,7 +30,9 @@
              旧实现把两者塞进同一行 nowrap + overflow-x:hidden 滚动条，
              真机 6 个胶囊就开始被裁切，10 个必然横向溢出。 -->
         <div class="ics-groupbar demo-groups" data-ics-groupbar>
-          <div ref="groupsEl" class="ics-groups" data-ics-groups @wheel="onGroupsWheel">
+          <div ref="groupsEl" class="ics-groups" data-ics-groups @wheel="onGroupsWheel"
+            @pointermove="capsuleDrag.onPointerMove" @pointerup="capsuleDrag.onPointerUp"
+            @pointercancel="capsuleDrag.onPointerCancel">
             <template v-for="g in groups" :key="g.id">
               <!-- 第 107 轮：改名输入框的退出路径必须三条全通。
                    真机根因：TDesign `t-input` 的 `formatAndEmitBlur` 在「清空图标」
@@ -47,9 +49,18 @@
                   @enter="confirmRename(g)" @blur="confirmRename(g)"
                   @keydown.esc="cancelRename(g)" />
               </span>
+              <!-- 第 115 轮任务 5：长按 300ms 激活拖拽排序。
+                   `data-key` 供 composable 定位元素；拖拽态下加 `.is-dragging`
+                   （浅绿描边 + grabbing），并在目标位置渲染插入指示线。
+                   单击/双击/滚轮三套既有手势由 composable 的时间+位移双闸门隔离。 -->
               <button v-else type="button" class="sfcf-group-tab"
-                :class="{ active: g.name === activeGroup }" :data-ics-group="g.name"
-                :title="`${g.name} · 双击重命名`"
+                :class="{
+                  active: g.name === activeGroup,
+                  'is-dragging': capsuleDrag.isDragging.value && capsuleDrag.draggingKey.value === g.name,
+                  'is-drop-target': capsuleDrag.isDragging.value && capsuleDrag.dropIndex.value === groups.indexOf(g),
+                }" :data-ics-group="g.name" :data-key="g.name"
+                :title="`${g.name} · 双击重命名 · 长按拖拽排序`"
+                @pointerdown="(e: PointerEvent) => capsuleDrag.onPointerDown(e, g.name)"
                 @click="pickGroup(g.name)" @dblclick.stop="startRename(g)">
                 {{ g.name }}
                 <span class="sfcf-group-count">{{ g.fieldCount }}</span>
@@ -335,8 +346,10 @@ import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import SourceFieldPicker from './SourceFieldPicker.vue'
 import {
   listFleetCategories, updateFleetCategory, createFleetCategory, deleteFleetCategory,
-  getExtractConfig, saveExtractConfig, type ExtractFieldConfig,
+  getExtractConfig, saveExtractConfig, sortFleetCategories, type ExtractFieldConfig,
 } from '@/api/fleet'
+// 第 115 轮任务 5：胶囊长按拖拽排序（手势互斥逻辑全部封装在 composable 内）。
+import { useCapsuleDrag } from './useCapsuleDrag'
 import {
   fromSubsPayload, toSubsPayload, copyFieldUniqueName,
   type EditableField, type EditableSubField, type EditableEnumOption,
@@ -426,6 +439,35 @@ const deleteTarget = ref<GroupDef | null>(null)
 /** 胶囊栏 DOM（滚轮横滚用）。 */
 const groupsEl = ref<HTMLElement | null>(null)
 const newGroupInput = ref<any>(null)
+
+// ---------------------------------------------------------------------------
+// 第 115 轮任务 5：胶囊长按拖拽排序
+// ---------------------------------------------------------------------------
+/** 胶囊顺序是否被拖拽改过（保存时据此决定是否提交 sort）。 */
+const groupOrderDirty = ref(false)
+
+/**
+ * 拖拽控制器。
+ *
+ * `onReorder` 只改本地顺序并标记「顺序已变」，**不立即发请求** ——
+ * 需求明确要求「点击底部保存后持久化」。这样做的两个理由：
+ *  ① 用户拖错了可以再拖回去，不必等一次网络往返；
+ *  ② 与抽屉既有的「保存是一次性提交」语义一致（字段/规则都攒到保存时写）。
+ */
+const capsuleDrag = useCapsuleDrag({
+  container: groupsEl,
+  itemSelector: '.sfcf-group-tab',
+  keys: () => groups.value.map((g) => g.name),
+  dataAttr: 'data-key',
+  onReorder: (from: number, to: number) => {
+    if (from === to) return
+    const next = groups.value.slice()
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    groups.value = next
+    groupOrderDirty.value = true
+  },
+})
 
 /**
  * 第 101 轮：胶囊栏滚轮横滚。
@@ -846,6 +888,9 @@ watch(() => props.visible, (v) => {
   addingGroup.value = false
   renamingId.value = ''
   deleteGroupName.value = ''
+  // 第 115 轮任务 5：顺序脏标记必须随打开重置。
+  // 否则上一次打开拖过但取消保存，下次打开时「没拖也会提交一次 sort」。
+  groupOrderDirty.value = false
   void loadAll()
 }, { immediate: true })
 
@@ -1605,11 +1650,19 @@ async function saveAll(): Promise<boolean> {
         }
       }
     }
+    // 第 115 轮任务 5：胶囊顺序持久化。
+    //
+    // 必须在字段保存**之后**提交：sort 接口只写 fleet_categories.sort_order，
+    // 若先排后存而字段保存失败，用户会看到「顺序变了但保存失败」的错乱状态。
+    // 顺序未变时不发请求（一次拖拽都不做就不该产生额外 PUT）。
+    if (groupOrderDirty.value && groups.value.length > 0) {
+      await sortFleetCategories(scope.value, groups.value.map((g) => g.id))
+      groupOrderDirty.value = false
+    }
     MessagePlugin.success('设置已保存')
     emit('saved')
     emit('cards-changed')
-    return true
-  } catch (e: any) {
+    return true  } catch (e: any) {
     MessagePlugin.error(e?.message || '保存失败')
     return false
   } finally {
@@ -1710,6 +1763,27 @@ defineExpose({ saveAll, activeGroup })
 }
 .ics-groups::-webkit-scrollbar { display: none; }  /* Chrome / Safari */
 .ics-groups .sfcf-group-tab { flex: 0 0 auto; }
+/* 第 115 轮任务 5：长按拖拽态。
+   unslop 约束：只允许「浅绿描边 + grabbing 光标」两项反馈，
+   不引入新色值、不加阴影、不做缩放动画 —— 拖拽是工具态，不是表演态。 */
+.ics-groups .sfcf-group-tab.is-dragging {
+  cursor: grabbing;
+  border-color: var(--td-brand-color);
+  outline: 1px solid var(--td-brand-color);
+  outline-offset: -1px;
+}
+/* 拖拽经过的目标位：左侧 2px 插入指示线（用品牌色阶，不硬编码色值）。 */
+.ics-groups .sfcf-group-tab.is-drop-target::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--td-brand-color);
+}
+.ics-groups .sfcf-group-tab.is-drop-target { position: relative; }
 .ics-group-add { padding: 0 8px; color: var(--td-text-color-secondary); }
 .ics-group-del {
   display: inline-flex;

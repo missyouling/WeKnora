@@ -19,12 +19,20 @@
   `useUploadHistoryScope`（原 FleetUploadHistoryDrawer 的数据源与状态口径）。
 -->
 <template>
+  <!-- 第 115 轮任务 7 体检结论（**不改**，仅留痕）：
+       本面板挂载在 `InvoiceManagement.vue` 的 `.invoice-management-container.biz-page`
+       内部，祖先已带 `biz-page` 作用域，四模块共享样式（business-list-shared.css）
+       因此正常生效 —— 表头底色、行高、滚动条遮罩与业务列表同源。
+       体检时曾误判为「缺作用域」并加过 `biz-page` 类，随即发现会给本面板
+       再叠一层 24px/32px 内边距（.biz-page 自带 padding），已回退。
+       → 这一项属于「看起来不一致、实际同源」，记录在体检表中备查。 -->
   <div class="invoice-history-panel" data-invoice-history-panel>
     <BusinessFilterBar v-model="filterState" :fields="filterFields" :hide-search="true"
       :columns="columnDefs" :visible-keys="visibleKeys" :selected-count="selectedKeys.length"
-      :show-refresh="false" settings-text="设置" class="hist-filter-bar"
+      settings-text="设置" class="hist-filter-bar"
       @columns-change="onVisibleKeysChange" @reset-columns="resetColumns"
       @select-all-columns="selectAllColumns" @filter-change="applyFilter"
+      @refresh="onManualRefresh"
       @settings="settingsVisible = true" @clear-selection="clearSelection">
       <template #type-extra>
         <BusinessSortSelect v-model="sortValue" :options="HISTORY_SORT_OPTIONS" />
@@ -58,7 +66,7 @@
     </BusinessFilterBar>
 
     <div class="doc-list-scroll hist-list-scroll">
-      <div class="doc-list-view">
+      <div class="doc-list-view" :style="headerFixStyle">
         <!-- 不用 sticky-header / max-height：面板高度受限时 TDesign 会走 affixed-header
              分支并在宽度未测得前把 thead 整个丢弃（真机：表头消失、只剩数据行）。
              滚动交给外层 .doc-list-scroll（与其它列表同一口径）。 -->
@@ -163,7 +171,7 @@
       </template>
       <!-- 归属分类：动态读取当前发票全部有效分类 -->
       <template #field-docType>
-        <t-select v-model="detailForm.data.docType" :options="docTypeSelectOptions" clearable
+        <t-select v-model="detailForm.data.docType" :options="docTypeSelectOptions"
           filterable placeholder="选择归属分类" data-hist-detail-doctype />
       </template>
     </BusinessSplitDetailDrawer>
@@ -175,7 +183,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   delKnowledgeDetails, reparseKnowledge, renameKnowledgeDisplayTitle, updateBusinessMetadata,
@@ -189,6 +197,9 @@ import BusinessFilterBar from './BusinessFilterBar.vue'
 import BusinessSortSelect from '@/components/business/BusinessSortSelect.vue'
 import { HISTORY_SORT_DEFAULT, HISTORY_SORT_OPTIONS, sortHistoryRows } from './businessSort'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
+// 第 115 轮：表头右侧滚动条轨道遮罩 —— 与业务列表/人事列表同一套实测值，
+// 否则垂直滚动条会从表头行穿过去（历史记录此前缺这一步）。
+import { useTableHeaderFix } from './useTableHeaderFix'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
 import BusinessSplitDetailDrawer from './BusinessSplitDetailDrawer.vue'
 import PrintPreviewDialog from './PrintPreviewDialog.vue'
@@ -218,6 +229,7 @@ const props = defineProps<{ kbId: string; visible?: boolean }>()
 const emit = defineEmits<{ (e: 'changed', payload?: { deletedIds?: string[] }): void }>()
 
 const { uploadHistoryFiles, refresh } = useUploadHistoryScope('invoice', () => props.kbId)
+const { headerFixStyle, measureTableHeaderFix } = useTableHeaderFix('.doc-list-view thead th')
 
 interface HistRow {
   id: string
@@ -311,9 +323,9 @@ const parseLabel = (row: HistRow) => {
   // 串联任务进行中：阶段态优先于后端状态（后端要等下一次轮询才更新）
   const p = phase.value[row.id]
   if (p === 'parsing') return '解析中'
-  if (p === 'extracting' || p === 'done') return '已完成'
+  if (p === 'extracting' || p === 'done') return '解析完成'
   const s = row.parseStatus
-  if (s === 'completed') return '已完成'
+  if (s === 'completed') return '解析完成'
   if (s === 'failed') return '解析失败'
   if (s === 'pending' || s === 'processing' || s === 'parsing' || s === 'finalizing') return '解析中'
   return '待解析'
@@ -498,10 +510,12 @@ const docTypeOptions = computed(() => {
 })
 const filterFields = computed<FilterFieldSpec[]>(() => [
   { key: 'dateRange', type: 'date-range', placeholders: ['上传开始', '上传结束'] },
+  // 第 115 轮：下拉自带「全部来源」选项，再挂一个 × 清空按钮只是重复入口，
+  // 且会让工具栏出现「× + 箭头」两个图标（视觉噪音）→ clearable: false。
+  // wide：选项是「通行费发票（1616）」这类长文案，140px 会截成「通行费发...」。
   {
-    // wide：选项是「通行费发票（1616）」这类长文案，140px 会截成「通行费发...」
     key: 'docType', type: 'select', placeholder: '全部来源', options: docTypeOptions.value,
-    clearable: true, wide: true,
+    clearable: false, wide: true,
   },
 ])
 const sortValue = ref(HISTORY_SORT_DEFAULT)
@@ -525,6 +539,23 @@ const filteredRows = computed(() => {
   return sortHistoryRows(kept, sortValue.value)
 })
 const applyFilter = () => { clearSelection() }
+
+/**
+ * 手动刷新（第 115 轮任务 7：与业务发票列表拉齐）。
+ *
+ * 旧实现显式传 `:show-refresh="false"`，理由是「筛选全在本地完成」。
+ * 但本页数据来自共享轮询（`useUploadHistoryScope`），用户刚上传完文件、
+ * 或在另一个标签页删了文件时，都只能干等下一次轮询 —— 业务列表有刷新按钮、
+ * 历史列表没有，属于同一模块内的一致性缺口。这里补上，语义是「立即拉一次源文件列表」。
+ */
+const onManualRefresh = async () => {
+  try {
+    await refresh()
+    MessagePlugin.success('已刷新')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '刷新失败')
+  }
+}
 
 // ---- 多选 ----
 const selectedKeys = ref<string[]>([])
@@ -698,7 +729,7 @@ async function saveDetail() {
 // ---- 单一「重新提取」= 先重新解析 → 再提取业务字段 ----
 // 阶段状态（用于状态列实时渲染）：
 //   parsing    → 解析中…（解析状态列显示「解析中」）
-//   parsed     → 已完成（解析列显示「已完成」，提取列显示「待提取」）
+//   parsed     → 解析完成（解析列显示「解析完成」，提取列显示「待提取」）
 //   extracting → 提取中…（提取列显示「提取中」）
 //   done       → 提取成功
 const phase = ref<Record<string, 'parsing' | 'parsed' | 'extracting' | 'done' | 'failed'>>({})
@@ -1033,7 +1064,12 @@ watch(() => props.visible, async (v) => {
     await reloadFieldConfig()
     await refresh()
   } catch { /* 静默：共享源会在下一轮轮询补齐 */ }
-  finally { loading.value = false }
+  finally {
+    loading.value = false
+    // 行渲染完成后再量一次：表头高度与滚动条宽度都要按真实布局取值
+    await nextTick()
+    measureTableHeaderFix()
+  }
 }, { immediate: true })
 </script>
 

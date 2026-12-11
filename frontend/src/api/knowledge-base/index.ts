@@ -756,6 +756,30 @@ export function renameKnowledgeDisplayTitle(kbId: string, knowledgeId: string, t
   return put(`/api/v1/knowledge-bases/${kbId}/knowledge/${knowledgeId}/display-title`, { title });
 }
 
+/**
+ * 按销售方统计某分类下的发票张数（第 115 轮）。
+ *
+ * 为什么不用列表接口算：列表接口带日期/关键词/分类筛选，用它统计
+ * 「同销售方共几张」会随用户当前筛选漂移，导致弹窗里写「全迁 12 张」
+ * 而实际只迁了 3 张。本接口只按分类扫库，与筛选完全解耦。
+ */
+export function listInvoiceSellerCounts(kbId: string, category: string) {
+  return get(`/api/v1/knowledge-bases/${kbId}/invoice-seller-counts`, { params: { category } });
+}
+
+/**
+ * 批量转移发票归属分类（第 115 轮）。
+ *
+ * sellerKey 非空表示「只迁该销售方的票」（同销售方全迁）；为空表示迁移所选全部票。
+ * 后端在同一事务内完成四键同源改写，任一文件失败整体回滚。
+ */
+export function batchTransferInvoices(
+  kbId: string,
+  payload: { knowledge_ids: string[]; target_category: string; seller_key?: string },
+) {
+  return post(`/api/v1/knowledge-bases/${kbId}/invoices/batch-transfer`, payload);
+}
+
 export function updateKnowledgeSummary(knowledgeId: string, description: string) {
   return put(`/api/v1/knowledge/${knowledgeId}`, { description });
 }

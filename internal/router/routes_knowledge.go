@@ -205,6 +205,11 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 				kbDirectRead.GET("/invoice-pending-delete-sweep", g.Viewer(), g.KBAccessRead("id"), business.InvoicePendingDeleteSweepHandler)
 
 				kbDirectRead.GET("/invoice-tax-rates", g.Viewer(), g.KBAccessRead("id"), business.ListInvoiceTaxRates)
+				// 第 115 轮：发票批量转移归属分类。
+				// 计数接口与列表解耦（列表带日期/关键词筛选，用它算「同销售方共几张」
+				// 会随筛选漂移）；转移接口在单事务内完成四键同源改写。
+				kbDirectRead.GET("/invoice-seller-counts", g.Viewer(), g.KBAccessRead("id"), business.InvoiceSellerCounts)
+				kbDirect.POST("/invoices/batch-transfer", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.InvoiceBatchTransfer)
 				kbDirectRead.GET("/contracts", g.Viewer(), g.KBAccessRead("id"), business.ListContractRecords)
 				kbDirectRead.GET("/contracts/overview-stats", g.Viewer(), g.KBAccessRead("id"), business.ContractOverviewStats)
 				kbDirectRead.GET("/contract-types", g.Viewer(), g.KBAccessRead("id"), business.ListContractTypes)

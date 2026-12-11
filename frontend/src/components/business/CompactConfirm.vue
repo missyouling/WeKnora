@@ -213,6 +213,7 @@ watch(() => props.visible, (v) => {
   if (v) openedAt.value = Date.now()
 })
 function onPopupVisibleChange(v: boolean) {
+  extraOpen.value = v
   if (!controlled.value) return
   if (v) {
     openedAt.value = Date.now()
@@ -223,6 +224,7 @@ function onPopupVisibleChange(v: boolean) {
 }
 
 function onConfirm() {
+  closeExtraNow()
   emit('confirm')
 }
 
@@ -231,6 +233,7 @@ function onCancel() {
 }
 
 function onExtra() {
+  closeExtraNow()
   emit('extra')
 }
 
@@ -241,9 +244,25 @@ function onExtra() {
  * 但**没有** `theme` / `confirm-btn` / `cancel-btn` 这些 Popconfirm 专属 prop，
  * 因此只透传 `visible`。
  */
+/** 双按钮气泡的本地开关（非受控态由组件自己持有）。 */
+const extraOpen = ref(false)
+
 const extraPopupBind = computed<Record<string, unknown>>(
-  () => (controlled.value ? { visible: !!props.visible } : {}),
+  () => (controlled.value ? { visible: !!props.visible } : { visible: extraOpen.value }),
 )
+
+/**
+ * 点完按钮**同一帧关窗**（第 115 轮）。
+ *
+ * 旧实现只 emit 事件、不碰显隐：父级的回调是 async（提交提取请求、弹确认等），
+ * 气泡要等这一串 await 回来才可能在父级被置 false，真机上表现为
+ * 「点了确定，气泡还挂在那儿，只有按钮在转圈」。这里先关窗再抛事件，
+ * 父级后续做什么都不影响关闭时机。
+ */
+function closeExtraNow() {
+  extraOpen.value = false
+  if (controlled.value) emit('update:visible', false)
+}
 </script>
 
 <style>

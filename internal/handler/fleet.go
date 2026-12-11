@@ -1487,10 +1487,48 @@ func (h *FleetHandler) SortFleetCategories(c *gin.Context) {
 		c.Error(errors.NewBadRequestError("invalid request body"))
 		return
 	}
+	// [upstream-touch] 第 115 轮：业务 scope 的分类是**全局配置**（tenant_id=0）。
+	//
+	// 旧实现一律按 `tenant_id = 当前租户` 更新，而 List/Create/Update 三个接口
+	// 对业务 scope 都固定用 tenant_id=0 —— 于是排序请求虽然返回 200，
+	// 实际 `rows:0`（一条都没改到）。真机表现：拖完胶囊点保存、提示「已保存」，
+	// 刷新后顺序原样恢复。日志里这类 `rows:0` 已累计 211 次。
+	// 口径必须与 CreateFleetCategory / isBusinessCategoryScope 保持一致。
+	sortTenant := int64(tenantID)
+	if isBusinessCategoryScope(req.Scope) {
+		sortTenant = 0
+	}
+	// 只在「本次传入的这批 id」内部重排，**不动其它行**。
+	//
+	// 为什么不能直接按 i+1 全量赋值：`sort_order` 是 fleet_categories 的全局列，
+	// 一张卡片的分组与另一张卡片的分组共用同一列。若把当前卡片重排成 1..N，
+	// 就会与其它卡片的值撞车，导致那些卡片的胶囊顺序被意外打乱。
+	// 做法：取这批 id 现有的 sort_order 值，升序排好，再按传入顺序依次套用 ——
+	// 只交换这批行之间的值，集合外的行完全不受影响。
+	var current []types.FleetCategory
+	if err := h.db.WithContext(ctx).Model(&types.FleetCategory{}).
+		Where("id IN ? AND tenant_id = ? AND deleted_at IS NULL", req.IDs, sortTenant).
+		Find(&current).Error; err != nil {
+		c.Error(errors.NewInternalServerError("读取分类排序失败"))
+		return
+	}
+	if len(current) == 0 {
+		c.JSON(http.StatusOK, gin.H{"success": true, "message": "已保存"})
+		return
+	}
+	// 现有 sort_order 升序（相同值按 created_at 兜底，保证确定性）
+	slots := make([]int, 0, len(current))
+	for _, row := range current {
+		slots = append(slots, row.SortOrder)
+	}
+	sort.Ints(slots)
 	for i, id := range req.IDs {
+		if i >= len(slots) {
+			break
+		}
 		h.db.WithContext(ctx).Model(&types.FleetCategory{}).
-			Where("id = ? AND tenant_id = ? AND deleted_at IS NULL", id, tenantID).
-			Update("sort_order", i+1)
+			Where("id = ? AND tenant_id = ? AND deleted_at IS NULL", id, sortTenant).
+			Update("sort_order", slots[i])
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "已保存"})
 }

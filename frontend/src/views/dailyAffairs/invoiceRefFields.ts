@@ -56,7 +56,7 @@ export function fileSizeText(v: unknown): string {
 
 export function parseStatusText(s: string): string {
   switch (String(s || '')) {
-    case 'completed': return '已完成'
+    case 'completed': return '解析完成'
     case 'failed': return '解析失败'
     case 'pending':
     case 'processing':

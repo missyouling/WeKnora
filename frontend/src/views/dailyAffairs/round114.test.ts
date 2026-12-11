@@ -68,7 +68,8 @@ test('R114-5 历史记录字段取值：文件名优先 title、大小/格式/�
   assert.equal(historyFieldValue('fileFormat', row), 'PDF')
   assert.equal(historyFieldValue('fileSize', row), '56.2 KB')
   assert.equal(historyFieldValue('linkedCount', row), '2 条')
-  assert.equal(historyFieldValue('parseStatus', row), '已完成')
+  // 第 115 轮：完成态文案统一为「解析完成」（与历史列表/导出同一口径）
+  assert.equal(historyFieldValue('parseStatus', row), '解析完成')
   assert.equal(historyFieldValue('extractStatus', row), '提取成功')
   assert.equal(historyFieldValue('docType', row), '快递费')
   assert.equal(historyFieldValue('createdAt', row), '2026-12-11 03:30:21')
@@ -86,6 +87,7 @@ test('R114-6 纯函数边界：大小/格式/状态映射', () => {
   assert.equal(fileFormatOf('x.XML'), 'XML')
   assert.equal(fileFormatOf('noext'), '')
   assert.equal(parseStatusText('failed'), '解析失败')
+  assert.equal(parseStatusText('completed'), '解析完成')
   assert.equal(parseStatusText('parsing'), '解析中')
   assert.equal(extractStatusText('manual'), '待补录')
   assert.equal(extractStatusText('extracting'), '提取中')

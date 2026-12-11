@@ -160,11 +160,18 @@
                   重新提取
                 </t-button>
               </CompactConfirm>
+              <!-- 第 115 轮任务 6：转移归属分类。
+                   单条转移等价于「编辑抽屉改归属保存」；多条转移或同销售方全迁
+                   会在弹窗内做字段结构一致性校验，不一致时禁用确定。 -->
+              <t-button theme="default" variant="outline" size="small" :disabled="!selectedRows.length"
+                data-invoice-batch-transfer @click="openTransferDialog">
+                <template #icon><t-icon name="swap" size="14px" /></template>
+                转移分类
+              </t-button>
               <t-button theme="default" variant="outline" size="small" @click="handleBatchPrint">
                 <template #icon><t-icon name="print" size="14px" /></template>
                 单页打印
-              </t-button>
-              <t-button theme="default" variant="outline" size="small" :loading="catalogBusy" @click="handleBatchCatalog">
+              </t-button>              <t-button theme="default" variant="outline" size="small" :loading="catalogBusy" @click="handleBatchCatalog">
                 <template #icon><t-icon name="file-paste" size="14px" /></template>
                 打印列表
               </t-button>
@@ -351,6 +358,12 @@
       @saved="() => reloadColumns(true)" @cards-changed="() => reloadInvoiceCards(true)"
       @width-preview="onSettingsWidthPreview" />
 
+    <!-- 第 115 轮任务 6：批量转移归属分类弹窗。
+         独立组件承载二级分组下拉、字段结构差异提示、异销售方警示，
+         页面只负责「传所选行 + 收完成事件后强制刷新」。 -->
+    <InvoiceTransferDialog ref="transferDialogRef" :kb-id="kbId || ''" :rows="selectedRows"
+      :source-category="activeSubTab" @done="onTransferDone" />
+
     <!-- 删除卡片的二次确认已内联到卡片右上角删除按钮（CompactConfirm 包裹 trigger），
          独立气泡会让「点删除 → 气泡出现在抽屉左上角」错位，故不再单独挂载。 -->
 
@@ -370,7 +383,7 @@
       @re-extract="onDetailReExtract">
       <!-- 业务特有控件：类型下拉（改类型会联动归档分类，必须走页面自己的 options） -->
       <template #field-invoiceType>
-        <t-select v-model="editForm.invoice_type" :options="invoiceTypeOptions" clearable allow-create
+        <t-select v-model="editForm.invoice_type" :options="invoiceTypeOptions" allow-create
           filterable placeholder="选择或输入类型" />
       </template>
       <template #field-extractStatus>
@@ -527,6 +540,7 @@ import BusinessKbWizard from './BusinessKbWizard.vue'
 import BusinessEmptyState from './BusinessEmptyState.vue'
 import InvoiceHistoryPanel from './InvoiceHistoryPanel.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
+import InvoiceTransferDialog from './InvoiceTransferDialog.vue'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import {
   HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultRollingMonthRange,
@@ -2115,9 +2129,10 @@ const reloadColumns = async (force = false) => {
     // 仅首次进入或设置保存/六同步事件（force=true）时重新请求后端
     let cats: any[] = force ? [] : invoiceCats.value
     if (!cats || !cats.length) {
-      const res: any = await listFleetCategories({ scope: 'invoice' })
-      cats = res?.data || []
-      invoiceCats.value = cats
+      // force 时必定重拉；顺带兜底：卡片链若在前面已经抛错，这一行仍会把
+      // 分类字典刷新到位（详情抽屉的下拉不会再落后于方块标签）。
+      cats = await refreshInvoiceCats()
+      if (!cats.length) cats = invoiceCats.value
     }
     // 路由带来的分类名在这里落地：卡片集合已就绪，可反查所属卡片
     if (routeQueryCategory) {
@@ -3300,10 +3315,57 @@ const clearSelectionSafe = () => {
   delPopVisible.value = false
 }
 
+/**
+ * 只刷新「分类字典」——详情抽屉「发票类型」下拉、胶囊、左侧方块标签的唯一数据源。
+ *
+ * 第 115 轮：把它从 reloadColumns 里**解耦出来**。旧实现只有 reloadColumns(true)
+ * 一条路径，而它在最前面会 `await loadInvoiceCards(force)`：新建卡片/分组时卡片集合
+ * 正在变化，这一步一旦抛错或提前 return，后面重拉 cats 的代码根本走不到 ——
+ * 于是出现「左侧方块标签已经显示新分类（走的是另一条卡片链），详情抽屉的下拉还是旧 9 项」。
+ * 分类字典的刷新绝不能依赖列重建是否成功。
+ */
+const refreshInvoiceCats = async () => {
+  try {
+    const res: any = await listFleetCategories({ scope: 'invoice' })
+    const list: any[] = Array.isArray(res?.data) ? res.data : []
+    if (list.length) invoiceCats.value = list
+    return list
+  } catch {
+    return [] // 失败保留旧值，下一轮事件/轮询会补
+  }
+}
+
 // 六同步：字段/分类配置变更后重建动态列与概览统计（类型卡/下拉由 invoiceCats computed 自动派生）
 const onCategoriesChanged = () => {
+  // 先无条件刷分类字典（下拉的唯一来源），再做列重建 —— 后者可能中途失败
+  void refreshInvoiceCats()
   reloadColumns(true)
   loadInvoiceOverview()
+}
+
+// ---- 第 115 轮任务 6：批量转移归属分类 ----
+const transferDialogRef = ref<any>(null)
+
+/** 打开转移弹窗：所选行即待转移对象，来源分类取当前胶囊。 */
+const openTransferDialog = () => {
+  if (!selectedRows.value.length) return
+  transferDialogRef.value?.open?.()
+}
+
+/**
+ * 转移完成后的强制刷新。
+ *
+ * 顺序有讲究：**先刷分类字典、再刷列表**。
+ * 若只刷列表，详情抽屉的「发票类型」下拉仍会是旧集合（它读 invoiceCats）；
+ * 而列表的 reloadColumns(true) 内部虽也兜底刷新字典，但它前面会 await 卡片链，
+ * 卡片链一旦抛错就永远走不到字典刷新（第 115 轮已解耦，此处仍显式前置一次，
+ * 双保险）。转移会改归属分类，因此概览统计必须一并重算。
+ */
+const onTransferDone = async () => {
+  await refreshInvoiceCats()
+  await loadFiles(true)
+  loadInvoiceOverview()
+  selectedRowKeys.value = []
 }
 
 // ---- 表头右侧滚动条轨道遮罩（Q5）：宽度=真实滚动条宽度、高度=表头实测高度，
