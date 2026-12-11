@@ -137,6 +137,11 @@
             @select-all-columns="selectAllColumns" @filter-change="applyFilter"
             @settings="invoiceSettingsVisible = true" @primary="uploadVisible = true"
             @clear-selection="clearSelectionSafe">
+            <!-- 排序挂在筛选区尾（#type-extra）：它不是筛选条件、不进查询参数，
+                 只对当前筛选后的完整数据集重排，因此放在筛选器右侧最自然。 -->
+            <template #type-extra>
+              <BusinessSortSelect v-model="sortValue" :options="INVOICE_SORT_OPTIONS" />
+            </template>
             <!-- 批量操作走中台 batch-actions slot：浮条外壳（fixed 定位 / 已选计数 /
                  清除）由 BusinessListToolbar 提供，本页只声明按钮。 -->
             <template #batch-actions>
@@ -503,6 +508,11 @@ import BusinessSubItemsPopover from './BusinessSubItemsPopover.vue'
 import { formatAmount, formatRate } from './businessFormat'
 import { useBusinessListSync } from './useBusinessListSync'
 import BusinessFilterBar from './BusinessFilterBar.vue'
+// 第 113 轮：工具栏排序（列表 / 打印列表 / 导出 Excel 同一份排序结果）
+import BusinessSortSelect from '@/components/business/BusinessSortSelect.vue'
+import {
+  INVOICE_SORT_DEFAULT, INVOICE_SORT_OPTIONS, sortInvoiceRows,
+} from './businessSort'
 import { makeFilePlaceholder } from './invoicePlaceholder'
 import {
   buildFieldFiltersParam,
@@ -648,6 +658,8 @@ interface InvoiceRow extends Record<string, any> {
   // 缺失时由 pdfPageOf 回退 page。
   pageNo?: number
   invoiceDate?: string
+  /** 源文件上传时间（排序用；后端 knowledge_created_at 透传） */
+  createdAt?: string
   invoiceType?: string
   totalAmount?: number
   amount?: number
@@ -1855,6 +1867,9 @@ const mapInvoiceRecord = (r: any): InvoiceRow => ({
   placeholderReason: r.placeholder_reason || '',
   invoiceNo: r.invoice_no || '',
   invoiceDate: r.invoice_date || '',
+  // 第 113 轮：排序需要「上传时间」。后端 invoice 列表已带 knowledge_created_at，
+  // 缺失时退回 created_at / created_time，最后才空串（空值参与排序恒排末尾）。
+  createdAt: r.knowledge_created_at || r.created_at || r.created_time || '',
   invoiceType: r.invoice_type || '',
   totalAmount: numOrUndef(r.total_amount),
   amount: numOrUndef(r.amount),
@@ -1969,7 +1984,13 @@ const numOrUndef = (v: any): number | undefined => {
 const pendingFileIds = computed(() => new Set(
   pendingFiles.value.map((f: any) => String(f.id || '')).filter((id: string) => Boolean(id)),
 ))
-const filteredRows = computed(() => filterRowsByPendingFiles(invoiceRows.value, pendingFileIds.value))
+// 排序作用在**筛选后**的完整数据集上（不是当前页）：分页由表格自己接管前先排好，
+// 打印列表与导出 Excel 都取 filteredRows，因此三处顺序天然一致。
+const sortValue = ref(INVOICE_SORT_DEFAULT)
+const filteredRows = computed(() => sortInvoiceRows(
+  filterRowsByPendingFiles(invoiceRows.value, pendingFileIds.value),
+  sortValue.value,
+))
 
 // 表格高度约束：数据加载后由空串切到 '100%'，驱动 TDesign useFixed 重算
 // isFixedHeader（scrollHeight > clientHeight）→ 表头/表体分离，滚动条仅在表体

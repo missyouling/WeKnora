@@ -125,11 +125,13 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 	}
 	if exists {
 		logger.Infof(ctx, "File already exists: %s", fileName)
-		// Update creation time for existing knowledge
-		if err := s.repo.UpdateKnowledgeColumn(ctx, existingKnowledge.ID, "created_at", time.Now()); err != nil {
-			logger.Errorf(ctx, "Failed to update existing knowledge: %v", err)
-			return nil, err
-		}
+		// [upstream-touch] 第 113 轮：命中去重时**不得**改写既有记录的 created_at。
+		//
+		// 原实现把 created_at 改成 time.Now()，后果是「重复上传」与「重新入库」在
+		// 数据上无法区分：历史记录按上传时间倒序，每上传一次同名文件，首次上传的
+		// 那条记录就会被顶到列表最前面，看起来像「跳过了却仍重复出现」，而且首次
+		// 上传时间被永久覆盖（真机 2026-12-11 03:30 那批 11 份月发票即如此）。
+		// 判重命中只返回既有记录，不写库。
 		return existingKnowledge, types.NewDuplicateFileError(existingKnowledge)
 	}
 

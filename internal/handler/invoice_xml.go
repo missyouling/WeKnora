@@ -1,11 +1,12 @@
 // 第 103 轮：数电发票 `.xml` 的上传入口（确定性解析，不经 docreader）。
 //
 // 为什么单独开一条路由，而不是让通用上传通道兼容 xml：
-//   · 通用通道创建记录后会把文件投给 docreader 解析，而 docreader 对 xml 直接返回
-//     `Unsupported file type: xml`（真机实测），记录必然落到 parse_status=failed，
-//     前端状态列永远显示「解析失败」—— 文件传上去了却什么也看不到；
-//   · 数电 XML 本来就是结构化数据，字段是确定的，根本不需要「解析/识别」，
-//     直接在 HTTP 请求里映射成发票元数据即可（毫秒级、零 OCR 误差）。
+//
+//	· 通用通道创建记录后会把文件投给 docreader 解析，而 docreader 对 xml 直接返回
+//	  `Unsupported file type: xml`（真机实测），记录必然落到 parse_status=failed，
+//	  前端状态列永远显示「解析失败」—— 文件传上去了却什么也看不到；
+//	· 数电 XML 本来就是结构化数据，字段是确定的，根本不需要「解析/识别」，
+//	  直接在 HTTP 请求里映射成发票元数据即可（毫秒级、零 OCR 误差）。
 //
 // 因此本入口负责三件事：存文件（复用通用创建，保证预览/下载/历史记录口径一致）、
 // 确定性写元数据、把解析状态置为完成（并压住可能已经排队的 docreader 任务）。
@@ -14,8 +15,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	goerrors "errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -34,9 +35,11 @@ import (
 //
 // 通用创建会把文件投进解析队列，而 docreader 不支持 xml —— 这个任务注定失败，
 // 且失败路径会把 custom_metadata 改写成 extract_status=failed。真机实测时序：
-//   +0.3s worker 读走记录（此时我们还没写元数据）
-//   +2.0s docreader 返回 "Unsupported file type: xml"
-//   +2.9s 失败路径写 extract_status=failed，覆盖我们的确定性结果
+//
+//	+0.3s worker 读走记录（此时我们还没写元数据）
+//	+2.0s docreader 返回 "Unsupported file type: xml"
+//	+2.9s 失败路径写 extract_status=failed，覆盖我们的确定性结果
+//
 // 因此只在「写之前」置 completed 是不够的（worker 已经读走旧状态了）。
 // 这里改为**有界复核**：每 500ms 同时校验「解析状态」与「元数据来源标记」，
 // 任一被改坏就用权威值覆盖回去；连续两次观测都正确才算收敛。
@@ -194,6 +197,11 @@ func (h *BusinessExtractHandler) CreateInvoiceFromXML(c *gin.Context) {
 	var fresh types.Knowledge
 	if err := h.db.WithContext(ctx).Where("id = ?", knowledge.ID).First(&fresh).Error; err == nil {
 		knowledge = &fresh
+	}
+	// 第 113 轮：数电 XML 也按同一规则改写展示名（只写 title，不动 file_name 与存储路径）。
+	// 放在重读 fresh 之后，保证响应体里带回的就是改名后的标题。
+	if applied := h.applyInvoiceAutoRename(ctx, kbID, knowledge.ID, knowledge.FileName, &meta); applied != "" {
+		knowledge.Title = applied
 	}
 	logger.Infof(ctx, "e-invoice xml created: knowledge=%s invoice=%s items=%d category=%s",
 		knowledge.ID, doc.InvoiceNo, len(doc.Items), category)

@@ -1678,6 +1678,9 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 		logger.Error(ctx, "Failed to persist invoice extraction result", err)
 		return nil, errors.NewInternalServerError("failed to save extraction result: " + err.Error())
 	}
+	// 第 113 轮：提取成功后按 `{销售方简称}{分类名}{YYYYMMDD}` 改写展示名。
+	// 只写 title，file_name / file_path / 对象存储一律不动（见 invoice_auto_rename.go）。
+	h.applyInvoiceAutoRename(persistCtx, kbID, knowledgeID, knowledge.FileName, &meta)
 
 	// 自动打标签功能已弃用（需求决策：不再自动创建/关联大类标签，
 	// 保留手动标签）。category 字段仍随提取结果保存，仅不再自动转标签。
@@ -3172,9 +3175,11 @@ func (h *BusinessExtractHandler) UpdateInvoiceMetadata(c *gin.Context) {
 //
 // 为什么单独开一个二开路由，而不是复用 `PUT /api/v1/knowledge/:id`：
 // 历史记录抽屉允许用户改文件名，但**绝对不能**碰到
-//   · file_name —— 物理存储键（COS 对象名 / 本地路径 / 预览与下载都按它定位）；
-//   · type / 解析产物 —— 改了等于换一份文件；
-//   · custom_metadata —— 提取关联（四键 + invoices 数组）。
+//
+//	· file_name —— 物理存储键（COS 对象名 / 本地路径 / 预览与下载都按它定位）；
+//	· type / 解析产物 —— 改了等于换一份文件；
+//	· custom_metadata —— 提取关联（四键 + invoices 数组）。
+//
 // 通用更新接口同时接受 custom_metadata，任何一次误传都会把提取结果冲掉；
 // 这里把可写字段收窄到只有一个 title，从接口层面保证「改展示名不动数据」。
 func (h *BusinessExtractHandler) RenameKnowledgeDisplayTitle(c *gin.Context) {
@@ -3189,7 +3194,7 @@ func (h *BusinessExtractHandler) RenameKnowledgeDisplayTitle(c *gin.Context) {
 		Title string `json:"title"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.Error(errors.NewBadRequestError("invalid request body: "+err.Error()))
+		c.Error(errors.NewBadRequestError("invalid request body: " + err.Error()))
 		return
 	}
 	title, err := h.renameKnowledgeDisplayTitle(ctx, kbID, knowledgeID, body.Title)

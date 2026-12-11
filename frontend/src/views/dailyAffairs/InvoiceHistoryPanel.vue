@@ -26,6 +26,9 @@
       @columns-change="onVisibleKeysChange" @reset-columns="resetColumns"
       @select-all-columns="selectAllColumns" @filter-change="applyFilter"
       @settings="settingsVisible = true" @clear-selection="clearSelection">
+      <template #type-extra>
+        <BusinessSortSelect v-model="sortValue" :options="HISTORY_SORT_OPTIONS" />
+      </template>
       <template #batch-actions>
         <!-- 第 106 轮：「重新提取」升级为三按钮（取消 / 仅提取 / 确定）。
              此前只传 content，CompactConfirm 用默认 confirmText='删除' + danger，
@@ -182,6 +185,9 @@ import { listFleetCategories } from '@/api/fleet'
 import { previewKnowledgeFile } from '@/api/knowledge-base'
 import { PDFDocument } from 'pdf-lib'
 import BusinessFilterBar from './BusinessFilterBar.vue'
+// 第 113 轮：历史记录排序（上传时间 / 文件大小 / 文件名），与打印、导出同源
+import BusinessSortSelect from '@/components/business/BusinessSortSelect.vue'
+import { HISTORY_SORT_DEFAULT, HISTORY_SORT_OPTIONS, sortHistoryRows } from './businessSort'
 import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
 import BusinessSplitDetailDrawer from './BusinessSplitDetailDrawer.vue'
@@ -505,13 +511,14 @@ const filterFields = computed<FilterFieldSpec[]>(() => [
     ],
   },
 ])
+const sortValue = ref(HISTORY_SORT_DEFAULT)
 const filteredRows = computed(() => {
   const st = filterState.value
   const kw = String(st.keyword || '').trim().toLowerCase()
   const range = Array.isArray(st.dateRange) ? st.dateRange : []
   const docType = String(st.docType || '')
   const status = String(st.status || '__all__')
-  return rows.value.filter((r) => {
+  const kept = rows.value.filter((r) => {
     if (docType && r.docType !== docType) return false
     if (status === 'parse_failed' && r.parseStatus !== 'failed') return false
     if (status === 'extract_failed' && r.extractStatus !== 'failed') return false
@@ -526,6 +533,7 @@ const filteredRows = computed(() => {
     }
     return true
   })
+  return sortHistoryRows(kept, sortValue.value)
 })
 const applyFilter = () => { clearSelection() }
 
