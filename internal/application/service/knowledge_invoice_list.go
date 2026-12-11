@@ -180,6 +180,8 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 					ExtractError:      extractError,
 					KBID:              k.KnowledgeBaseID,
 					CreatedAt:         k.CreatedAt,
+					FileSize:          k.FileSize,
+					ParseStatus:       k.ParseStatus,
 					IsPlaceholder:     true,
 					PlaceholderReason: reason,
 				})
@@ -306,6 +308,9 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 					ExtractError:   meta.ExtractError,
 					KBID:           k.KnowledgeBaseID,
 					CreatedAt:      k.CreatedAt,
+					FileSize:       k.FileSize,
+					ParseStatus:    k.ParseStatus,
+					InvoiceCount:   len(meta.Invoices),
 				})
 				appendedForFile++
 			}
@@ -323,6 +328,9 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 					ExtractError:      meta.ExtractError,
 					KBID:              k.KnowledgeBaseID,
 					CreatedAt:         k.CreatedAt,
+					FileSize:          k.FileSize,
+					ParseStatus:       k.ParseStatus,
+					InvoiceCount:      len(meta.Invoices),
 					IsPlaceholder:     true,
 					PlaceholderReason: invoicePlaceholderReason(meta.ExtractStatus, meta.ExtractError, k.ParseStatus),
 				})

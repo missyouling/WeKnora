@@ -234,6 +234,9 @@ export function buildDetailFieldDefs(
       dataType: x.dataType,
       remarkPart: x.remarkPart || '',
     }
+    // 第 114 轮：引用字段（历史记录等）只读 —— 它的值来自别的记录，
+    // 在这里编辑既不会保存也不该让用户以为能改。
+    if ((x as any).source) meta.readonly = true
     // 第 108 轮：枚举字段把可选值带进详情表单。
     // 放在这里而不是渲染层去 subs 里翻：详情抽屉只认 DetailFieldMeta[]，
     // 让它反查分类配置会把「一份数据两个入口」的耦合重新引进来。

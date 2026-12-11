@@ -36,6 +36,7 @@
           <span class="sfp-cat">{{ o.category }}</span>
           <!-- 二级：分组（同名候选的唯一区分点） -->
           <span v-if="o.groupLabel" class="sfp-group">· {{ o.groupLabel }}</span>
+          <span v-else-if="o.scope === 'invoice-history'" class="sfp-group">· 文件台账</span>
           <span class="sfp-name">{{ o.name }}</span>
         </button>
       </div>
@@ -101,6 +102,8 @@ interface Option {
   name: string
   dataType: string
   field: string
+  /** 来源分类所属 scope（第 114 轮：发票模块含 invoice / invoice-history 两个） */
+  scope: string
 }
 
 const loading = ref(false)
@@ -192,6 +195,7 @@ const allOptions = computed<Option[]>(() => {
         name,
         dataType: String(sub.data_type || 'text'),
         field,
+        scope: src.scope,
       })
     }
   }
@@ -223,6 +227,9 @@ function onInput(v: string) {
 
 function pick(o: Option) {
   const source: FieldSource = { category: o.category, field: o.field, mode: 'field' }
+  // 第 114 轮：记录来源 scope。发票模块内「历史记录」是 invoice-history 下的分类，
+  // 不记 scope 时取值会去 invoice 里找同名桶，引用列整列为空。
+  if (o.scope) source.scope = o.scope
   if (o.group) {
     source.group = o.group
     if (o.groupLabel) source.groupLabel = o.groupLabel
@@ -256,8 +263,21 @@ function onViewportChange() {
   if (open.value) measureAnchor()
 }
 
-onMounted(async () => {
-  document.addEventListener('mousedown', onDocClick)
+/**
+ * 加载候选字段。
+ *
+ * 单独抽成函数是为了支持**二次加载**（第 114 轮踩坑）：候选分类是父组件异步拉来的
+ * （发票的引用池要先查两个 scope），组件挂载那一刻 `sources` 还是空数组，旧实现只在
+ * onMounted 里算一次 —— 等到分类到达时已经没有任何人再触发加载，面板永远 0 条。
+ * 旧代码靠 `sourceScope` 分支「自己列全部分类」侥幸兜住，改成多 scope 后兜不住。
+ */
+let loadSeq = 0
+
+async function loadOptions() {
+  // 序号守卫：候选源变化会触发多次加载（先是 8 个业务分类、随后补上历史记录）。
+  // 没有它时**先发起的那次可能后返回**，把后来含历史记录的完整结果覆盖掉 ——
+  // 面板里永远搜不到「历史记录」字段（第 114 轮真机复现）。
+  const mySeq = ++loadSeq
   loading.value = true
   try {
     const scope = String(props.sourceScope || 'energy')
@@ -291,10 +311,30 @@ onMounted(async () => {
     )
     const map: Record<string, EnergySub[]> = {}
     for (const [key, subs] of entries) map[key] = subs || []
+    if (mySeq !== loadSeq) return // 已有更新的一次加载在跑，丢弃本次结果
     bySource.value = map
   } finally {
-    loading.value = false
+    if (mySeq === loadSeq) loading.value = false
   }
+}
+
+/** 候选来源的稳定指纹：父组件数据到达后据此重新拉 subs。 */
+const sourcesKey = computed(() => [
+  props.sourceScope,
+  props.onlyCategories.join('|'),
+  props.categories.join('|'),
+  (props.sources || []).map((s) => `${s.scope}/${s.category}`).join('|'),
+].join('::'))
+
+onMounted(async () => {
+  document.addEventListener('mousedown', onDocClick)
+  await loadOptions()
+})
+
+watch(sourcesKey, (v, prev) => {
+  if (v === prev) return
+  // 候选源变了（异步到达 / 切换分组）：重新加载，否则面板一直是空的
+  void loadOptions()
 })
 
 onBeforeUnmount(() => {

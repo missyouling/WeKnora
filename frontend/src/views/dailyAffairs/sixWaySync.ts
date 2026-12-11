@@ -72,6 +72,13 @@ export interface SyncedField {
   enumOptions?: string[]
   /** 枚举是否多选；缺省 = 单选。 */
   enumMultiple?: boolean
+  /**
+   * 跨分类引用来源（第 114 轮）。
+   *
+   * 有 source 的字段**没有自己的存储位**：值来自另一个分类（如历史记录的「文件名」）
+   * 的实时数据，因此编辑抽屉里必须灰显只读，保存时也不能写进本记录的 fields。
+   */
+  source?: { category?: string; field?: string; scope?: string; mode?: string } | null
 }
 
 export interface DeriveOptions {
@@ -252,6 +259,9 @@ export function buildDrawerFieldsFromSubs(
       rawName: raw,
     }
     if (opts.isRemarkPart?.(raw)) field.remarkPart = raw
+    // 第 114 轮：引用字段一路透传 source，详情抽屉据此灰显只读
+    const src = (s as any).source
+    if (src && typeof src === 'object' && String(src.field || '').trim()) field.source = src
     // 第 108 轮：枚举可选值随字段一路透传到编辑抽屉。
     // 只取启用项：禁用选项一旦进下拉，用户能选到「已关闭」的值，
     // 保存后再回设置抽屉会看到开关是关的而值却存在，两边语义打架。

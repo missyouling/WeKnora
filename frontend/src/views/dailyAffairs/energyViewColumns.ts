@@ -78,7 +78,12 @@ export async function loadCategorySubsInScope(scope: string, categoryName: strin
   const res: any = await listFleetCategories({ scope })
   const list = Array.isArray(res) ? res : res?.data
   const cats = Array.isArray(list) ? list : []
-  const cat = cats.find((c: any) => String(c?.name || '').trim() === want && !c?.deleted_at)
+  const hits = cats.filter((c: any) => String(c?.name || '').trim() === want && !c?.deleted_at)
+  // 同名分类可能并存多行（历史版本保存时新建而非更新、seed 行 + 用户行）。
+  // 直接 `find` 命中空 subs 的那一行，会让整个引用候选为空 —— 与第 100 轮
+  // 「设置里改了字段名、列表纹丝不动」是同一个数据坑。这里取「第一个有字段的」，
+  // 全都为空才退回第一行。
+  const cat = hits.find((c: any) => Array.isArray(c?.subs) && c.subs.length) || hits[0]
   const subs = Array.isArray(cat?.subs) ? cat!.subs : []
   return subs.filter((s: any) => s && String(s.name || '').trim())
 }

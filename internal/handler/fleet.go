@@ -113,6 +113,14 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 			logger.Infof(ctx, "invoice items field migrate111: scanned=%d added=%d filled=%d",
 				st.Scanned, st.Added, st.Filled)
 		}
+		// 第 114 轮：存量发票文件按 `{销售方简称}{分类名}{YYYYMMDD}` 一次性重命名展示名。
+		// 排在 111 之后（字段补齐不影响命名），自带一次性标记，重启不会重复执行。
+		if st, err := h.DaMigrateInvoiceRenameExisting114(ctx); err != nil {
+			logger.Warnf(ctx, "invoice rename migrate114 failed: %v", err)
+		} else if !st.AlreadyRun {
+			logger.Infof(ctx, "invoice rename migrate114: scanned=%d renamed=%d skipped=%d",
+				st.Scanned, st.Renamed, st.Skipped)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()

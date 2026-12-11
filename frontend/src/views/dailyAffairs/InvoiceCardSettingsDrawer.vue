@@ -311,8 +311,11 @@
 
         <!-- 跨分类引用搜索：模块内任意其它分类的字段均可引用 -->
         <div v-if="!advancedMode" class="ics-ref-search" data-ics-ref>
-          <SourceFieldPicker :exclude="refExclude" :source-scope="'invoice'" :categories="refCategories"
-            placeholder="搜索并引用模块内其它分类的字段" @select="onRefSelect" />
+          <!-- v-if 等候选源就绪再挂载：组件在 onMounted 里按 props.sources 取字段，
+               挂载时若还是空数组就会退回「全模块抓一遍」的老路径，把真正的候选
+               （含历史记录）挤掉。等一个 tick 的成本远低于一次错误的加载。 -->
+          <SourceFieldPicker v-if="refSources.length" :exclude="refExclude" :sources="refSources"
+            placeholder="搜索并引用模块内其它分类的字段（含历史记录）" @select="onRefSelect" />
         </div>
       </div>
     </template>
@@ -647,6 +650,39 @@ const refCategories = computed(() => {
   // 去重（同名分类可能并存多条历史行）
   return Array.from(new Set(names))
 })
+/**
+ * 引用池：`invoice` 与 `invoice-history` 两个 scope 合并（第 114 轮）。
+ *
+ * 历史记录不是一个独立模块，它是同一批源文件的「文件台账」视图，字段（文件名 /
+ * 文件格式 / 文件大小 / 关联记录 / 上传时间 / 两态 / 异常说明）与业务分类一样是
+ * 用户可配置的列。旧实现只加载当前 scope，于是：
+ *   · 在电费发票里搜「文件名」→ 一条候选都没有；
+ *   · 反向在历史记录里搜业务字段 → 同样为空。
+ * 两个方向都断，用户的引用诉求 100% 落空。
+ */
+const HISTORY_REF_SCOPE = 'invoice-history'
+const HISTORY_REF_CATEGORY = '历史记录'
+const refPoolCats = ref<any[]>([])
+
+/**
+ * 候选来源清单（scope + category）。
+ *
+ * 只给 SourceFieldPicker 用它去拉 subs，不参与本卡片的胶囊渲染 ——
+ * 合并后的分类列表若混进 `groups`，会让「能耗发票」卡片里冒出历史记录的胶囊。
+ */
+const refSources = computed<Array<{ scope: string; category: string }>>(() => {
+  const out: Array<{ scope: string; category: string }> = []
+  for (const c of refCategories.value) out.push({ scope: 'invoice', category: c })
+  // 正在编辑历史记录自身时不列自己（没有自我引用的意义）
+  if (activeGroup.value !== HISTORY_REF_CATEGORY) {
+    const has = refPoolCats.value.some(
+      (c: any) => String(c?.name || '') === HISTORY_REF_CATEGORY && c?.enabled !== false,
+    )
+    if (has) out.push({ scope: HISTORY_REF_SCOPE, category: HISTORY_REF_CATEGORY })
+  }
+  return out
+})
+
 const refExclude = computed(() => activeDraft.value
   .filter((f) => f.source)
   .map((f) => `${f.source?.category}__${f.source?.field}`))
@@ -661,6 +697,18 @@ async function loadAll() {
     allCats.value = list.filter((c) => c && c.enabled !== false && !c.deleted_at)
   } catch {
     allCats.value = []
+  }
+  // 引用池：本 scope + 另一个 scope（发票 ↔ 历史记录互引）。失败降级为空，
+  // 绝不影响抽屉本身的字段编辑。
+  try {
+    const pool: any[] = [...allCats.value]
+    const other = scope.value === HISTORY_REF_SCOPE ? 'invoice' : HISTORY_REF_SCOPE
+    const res2: any = await listFleetCategories({ scope: other })
+    const list2: any[] = Array.isArray(res2?.data) ? res2.data : []
+    pool.push(...list2.filter((c) => c && c.enabled !== false && !c.deleted_at))
+    refPoolCats.value = pool
+  } catch {
+    refPoolCats.value = [...allCats.value]
   }
   // 胶囊分组 = 本卡片下的分类（历史记录卡只有单一分类）
   //
@@ -1136,11 +1184,28 @@ function onFieldDrop(target: any) {
 function onRefSelect(o: any) {
   const cat = activeGroup.value
   const taken = activeDraft.value.map((f) => f.name)
-  const name = copyFieldUniqueName(String(o.name || o.field || '字段'), taken)
+  // 事件载荷是 `{ key, label, dataType, source }`（见 SourceFieldPicker.pick），
+  // 分类 / 字段名 / scope 全在 `source` 里。旧实现读的是 `o.category / o.field`，
+  // 而这两个键根本不存在 —— 于是引用出来的字段叫「字段_副本」、source 为空，
+  // 保存后既不落 source 也取不到值（引用列整列 `-`）。
+  const src = o.source || {}
+  const rawField = String(src.field || o.field || '').trim()
+  const rawCategory = String(src.category || o.category || '').trim()
+  const rawLabel = String(o.label || src.label || rawField || '字段').trim()
+  const name = copyFieldUniqueName(rawLabel || rawField || '字段', taken)
   const draft: EditableField = {
-    name, label: String(o.name || o.field || ''), enabled: true, isDefault: false,
+    name, label: rawLabel, enabled: true, isDefault: false,
     dataType: String(o.dataType || 'text'), width: 0,
-    source: { category: String(o.category || ''), field: String(o.field || ''), mode: 'field' },
+    source: {
+      category: rawCategory,
+      field: rawField,
+      mode: 'field',
+      // 来源 scope：历史记录字段与业务分类字段同名时全靠它区分（第 114 轮）
+      scope: String(src.scope || 'invoice'),
+      ...(src.scope === 'invoice-history' ? { label: rawField } : {}),
+      ...(src.group ? { group: String(src.group) } : {}),
+      ...(src.groupLabel ? { groupLabel: String(src.groupLabel) } : {}),
+    },
   }
   drafts.value = { ...drafts.value, [cat]: [...activeDraft.value, draft] }
   MessagePlugin.success('已引用字段，可改别名')

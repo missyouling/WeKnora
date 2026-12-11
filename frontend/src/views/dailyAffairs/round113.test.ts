@@ -106,9 +106,10 @@ test('R113-9 排序控件挂在筛选区尾插槽，宽度不收缩（文案零�
   assert.match(MGMT, /<template #type-extra>[\s\S]{0,200}<BusinessSortSelect/)
   assert.match(HIST, /<template #type-extra>[\s\S]{0,200}<BusinessSortSelect/)
   assert.match(SELECT, /data-business-sort/)
-  assert.match(SELECT, /width: 208px/)
+  // 第 114 轮：宽度按 14px 字号的 12 字文案倒推为 232px（208px 会截断）
+  assert.match(SELECT, /width: 232px/)
   assert.match(SELECT, /flex: 0 0 auto/)
-  assert.match(SELECT, /text-overflow: clip/)
+  assert.match(SELECT, /white-space: nowrap/)
   // 排序不是筛选：不得写进 filterState
   assert.ok(!/filterState[^\n]*sort/i.test(MGMT), '排序不得进 filterState')
 })

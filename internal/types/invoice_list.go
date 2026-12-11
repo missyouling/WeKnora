@@ -46,6 +46,12 @@ type InvoiceRecord struct {
 	ExtractError   string    `json:"extract_error"`
 	KBID           string    `json:"knowledge_base_id"`
 	CreatedAt      time.Time `json:"created_at"`
+	// FileSize / ParseStatus / InvoiceCount 是「历史记录」字段的源文件上下文
+	// （第 114 轮）：业务分类可以引用历史记录的 文件名/文件格式/文件大小/关联记录/
+	// 解析状态 等列，取值必须来自同一条源文件，否则引用列整列为空。
+	FileSize     int64  `json:"file_size"`
+	ParseStatus  string `json:"parse_status"`
+	InvoiceCount int    `json:"invoice_count"`
 	// IsPlaceholder 标记「文件级占位行」：该源文件没有任何可展示的发票明细
 	// （提取失败 / 解析出 0 张 / 最后一票被删后待清理），但文件仍在知识库中。
 	// 占位行是知识库 ↔ 列表 100% 对齐的兜底：绝不把这种文件静默跳过，

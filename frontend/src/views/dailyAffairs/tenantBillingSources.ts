@@ -23,6 +23,14 @@ import { round2, toNum } from './formatNumber'
 export interface FieldSource {
   /** 来源分类（市电账单 / 光伏账单 / 电费核算 / 水费核算 / 气费核算） */
   category: string
+  /**
+   * 来源分类所属 scope（第 114 轮）。
+   *
+   * 发票模块内并存 `invoice`（业务分类）与 `invoice-history`（历史记录）两个 scope，
+   * 且「历史记录」在别处也是同名分类 —— 只靠 category 无法定位来源。
+   * 空值 = 旧数据/单 scope 模块，按调用方默认 scope 处理。
+   */
+  scope?: string
   /** 来源字段 key；mode=fee_row 时是费用组成名称 */
   field: string
   /**

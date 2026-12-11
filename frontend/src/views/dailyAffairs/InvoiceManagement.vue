@@ -559,6 +559,8 @@ const INVOICE_TYPES = ['电费发票', '水费发票', '气费发票', '油费�
 import { useBusinessList, type ColumnDef } from '@/composables/useBusinessList'
 import { useDocStatus } from '@/composables/useDocStatus'
 import { INVOICE_FIELD_LABELS, invoiceFieldKeyOf, invoiceFieldLabel, isRemarkPartField, remarkPartOf, setRemarkPart, toCamelKey, toSnakeKey } from './invoiceFieldLabels'
+// 第 114 轮：跨 scope 引用（历史记录字段）的取值口径，列表/详情/打印/导出共用
+import { historyFieldValue, isHistorySource } from './invoiceRefFields'
 const DEFAULT_INVOICE_COLUMNS: ColumnDef[] = [
   { key: 'invoiceNo', label: '发票号码', default: true, w: '1.5fr' },
   { key: 'invoiceDate', label: '开票日期', default: true, w: '1.1fr' },
@@ -660,6 +662,11 @@ interface InvoiceRow extends Record<string, any> {
   invoiceDate?: string
   /** 源文件上传时间（排序用；后端 knowledge_created_at 透传） */
   createdAt?: string
+  /** 源文件展示名（重命名后的 title）—— 历史记录「文件名」引用取它 */
+  knowledgeTitle?: string
+  /** 源文件大小 / 关联发票数：历史记录字段引用的取值来源（解析状态见上方已有声明） */
+  fileSize?: number | string | null
+  linkedCount?: number | string | null
   invoiceType?: string
   totalAmount?: number
   amount?: number
@@ -1403,7 +1410,39 @@ const onVisibleColKeysChange = (keys: string[]) => { visibleColKeys.value = keys
  * 注意这里**不做展示格式化**：调用方（cell / 列宽估算 / 尾行汇总）需要原始值。
  * 展示口径统一由下面的 invoiceColValue 收口。
  */
+/**
+ * 引用字段的取值映射：字段 key → source。
+ *
+ * 只收 `mode:'field'` 且 scope 明确的历史记录引用 —— 其它模块的引用（费用清单等）
+ * 有自己的取值链路，不能在这里抢。
+ */
+const refSourceByKey = computed(() => {
+  const m = new Map<string, any>()
+  for (const c of customColumns.value as any[]) {
+    const src = c?.source
+    if (!src || String(src.mode || 'field') !== 'field') continue
+    m.set(String(c.key), src)
+  }
+  return m
+})
+
+/**
+ * 解析引用字段值（列表单元格 / 详情抽屉 / 打印 / 导出共用）。
+ *
+ * 返回 `undefined` 表示「不是引用字段」，调用方继续走原有取值链；
+ * 返回空串表示「是引用字段但源文件没有值」—— 列表按惯例显示 `-`。
+ */
+const refFieldValue = (row: any, key: string): string | undefined => {
+  const src = refSourceByKey.value.get(String(key))
+  if (!src) return undefined
+  if (isHistorySource(src)) return historyFieldValue(String(src.field), row) ?? ''
+  // 其它 scope 的引用暂不在这里解析（没有稳定的跨记录取值上下文）
+  return undefined
+}
+
 const invoiceColRawValue = (row: any, key: string): any => {
+  const ref = refFieldValue(row, key)
+  if (ref !== undefined) return ref
   const v = colValue(row, key)
   if (v !== '-') return v
   // 键名归一兜底：列 key 可能来自分类 subs 的 snake_case（invoice_code），
@@ -1854,7 +1893,8 @@ const mapInvoiceRecord = (r: any): InvoiceRow => ({
   knowledgeId: r.knowledge_id || '',
   fileName: r.file_name || r.knowledge_title || '',
   fileType: r.file_type || r.fileType || '',
-  parseStatus: 'completed',
+  // 第 114 轮：解析状态取后端真实值（历史记录字段引用需要它，硬编码会永远显示已完成）
+  parseStatus: r.parse_status || 'completed',
   summaryStatus: '',
   extractStatus: r.extract_status || '',
   extractError: r.extract_error || '',
@@ -1870,6 +1910,11 @@ const mapInvoiceRecord = (r: any): InvoiceRow => ({
   // 第 113 轮：排序需要「上传时间」。后端 invoice 列表已带 knowledge_created_at，
   // 缺失时退回 created_at / created_time，最后才空串（空值参与排序恒排末尾）。
   createdAt: r.knowledge_created_at || r.created_at || r.created_time || '',
+  // 第 114 轮：历史记录字段引用的源文件上下文（文件大小 / 关联记录 / 展示名）。
+  // 解析状态与异常说明本行已有同名键，这里不重复（对象字面量重复键会直接报错）。
+  knowledgeTitle: r.knowledge_title || '',
+  fileSize: r.file_size,
+  linkedCount: r.invoice_count,
   invoiceType: r.invoice_type || '',
   totalAmount: numOrUndef(r.total_amount),
   amount: numOrUndef(r.amount),
@@ -2108,12 +2153,16 @@ const reloadColumns = async (force = false) => {
           // 无标准存储位字段（收款方式/收款事由/审核…）：数据在 remark 片段，列表列按片段渲染
           const remarkPart = isRemarkPartField(String(s.name)) ? String(s.name) : ''
           return {
-            key: remarkPart ? String(s.name) : invoiceFieldKeyOf(String(s.name)),
+            // 引用字段直接用自己的名字作 key：它没有标准存储位，若被 invoiceFieldKeyOf
+            // 归一成 fileName 之类，会与内置列撞 key（两列抢同一取值函数）。
+            key: s.source ? String(s.name) : (remarkPart ? String(s.name) : invoiceFieldKeyOf(String(s.name))),
             label: String(s.label || '').trim() || invoiceFieldLabel(String(s.name)),
             default: isDefault,
             w: builtin?.w || '1fr',
             width,
             remarkPart,
+            // 第 114 轮：把 source 透传到列定义，列表/详情/打印/导出据此解析真实值
+            source: s.source || undefined,
             // 类型以 subs.data_type 为权威（六同步）：列表据此决定是否折行完整展示，
             // 抽屉/提取规则读的是同一个字段，三处不会漂移
             dataType: String(s.data_type ?? s.dataType ?? '').trim() || 'text',
@@ -2602,6 +2651,14 @@ const fillEditForm = (force = true) => {
     cur.items = Array.isArray(cur.items) && cur.items.length ? cur.items : next.items
     return
   }
+  // 第 114 轮：引用字段（历史记录列）在抽屉里必须是**只读且有值**。
+  // fillDetailForm 只按字段名从行对象取值，引用字段取不到，表现为一片空白；
+  // 这里统一按 source 回填一次（保存时不会被提交，只读字段不参与载荷）。
+  const rowAny: any = r
+  for (const [key] of Object.entries(next.data || {})) {
+    const ref = refFieldValue(rowAny, key)
+    if (ref !== undefined && (next.data as any)[key] === '') (next.data as any)[key] = ref
+  }
   editForm.value = next
   // 脏检查基线：保存按钮按"是否真改动"启用，避免打开抽屉就允许空保存
   detailBaseline.value = JSON.parse(JSON.stringify(editForm.value))
@@ -3085,6 +3142,9 @@ const itemsTextOf = (row: InvoiceRow): string =>
 // 字段配置开启「项目明细」后，抽屉才渲染明细编辑面板
 
 const catalogValueOf = (row: InvoiceRow, key: string): string => {
+  // 引用字段先解析（打印列表 / 导出 Excel 与列表同一口径，第 114 轮）
+  const ref = refFieldValue(row, key)
+  if (ref !== undefined) return ref
   switch (key) {
     case 'invoiceNo': return row.invoiceNo || ''
     case 'invoiceDate': return row.invoiceDate || ''

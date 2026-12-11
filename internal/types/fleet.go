@@ -242,6 +242,13 @@ type FleetCategorySub struct {
 type FleetCategorySubSource struct {
 	Category string `json:"category"`
 	Field    string `json:"field"`
+	// Scope 来源分类所属的 scope（第 114 轮）。
+	//
+	// 发票模块内存在两个 scope：`invoice`（业务分类）与 `invoice-history`（历史记录）。
+	// 「历史记录」在不同模块里是同名分类，只靠 category 无法判断来源，取值时会
+	// 在业务分类里找一个叫「历史记录」的桶而落空 —— 表现为引用列整列为空。
+	// 空值 = 旧数据（默认按 invoice 处理）。
+	Scope string `json:"scope,omitempty"`
 	// Mode: field=普通字段；fee_row=市电账单的费用组成行（按名称匹配）
 	Mode string `json:"mode,omitempty"`
 	// Group / GroupLabel 来源字段在**原分类里所属的业务分组**。

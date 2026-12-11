@@ -197,7 +197,7 @@ import { buildFootRow, footSpanOf, type SummaryColumn } from './listSummary'
 import { defaultRollingMonthRange } from './invoiceSubTabs'
 import { isExtractInProgress } from '@/composables/extractConflict'
 import { formatExtractErrorMessage } from './extractErrorMessage'
-import { isUploadFileRunning, useUploadHistoryScope } from '@/composables/useUploadHistoryFiles'
+import { useUploadHistoryScope } from '@/composables/useUploadHistoryFiles'
 import type { FilterFieldSpec, FilterState } from './businessFilter'
 import type { DetailFieldMeta } from './businessDetailForm'
 
@@ -480,8 +480,10 @@ const footSpan = computed(() => footSpanOf(summaryColumns.value))
 
 // ---- 筛选：上传起止日期 + 归属分类 + 状态（全部本地，即输即生效） ----
 // 第 102 轮：默认区间与发票业务页一致 = 滚动最近一个月（清空可查全量）。
+// 第 114 轮：移除「全部状态」筛选 —— 状态已有独立的「解析状态 / 提取状态」两列
+// 且可在表头排序，再放一个下拉只是重复入口，还把工具栏挤成两段。
 const filterState = ref<FilterState>({
-  keyword: '', dateRange: [...defaultRollingMonthRange()], docType: '', status: '__all__',
+  keyword: '', dateRange: [...defaultRollingMonthRange()], docType: '',
 })
 const docTypeOptions = computed(() => {
   const counts = new Map<string, number>()
@@ -501,15 +503,6 @@ const filterFields = computed<FilterFieldSpec[]>(() => [
     key: 'docType', type: 'select', placeholder: '全部来源', options: docTypeOptions.value,
     clearable: true, wide: true,
   },
-  {
-    key: 'status', type: 'select', placeholder: '全部状态', clearable: false, wide: true,
-    options: [
-      { label: '全部状态', value: '__all__' },
-      { label: '解析失败', value: 'parse_failed' },
-      { label: '提取失败', value: 'extract_failed' },
-      { label: '正在执行', value: 'running' },
-    ],
-  },
 ])
 const sortValue = ref(HISTORY_SORT_DEFAULT)
 const filteredRows = computed(() => {
@@ -517,12 +510,8 @@ const filteredRows = computed(() => {
   const kw = String(st.keyword || '').trim().toLowerCase()
   const range = Array.isArray(st.dateRange) ? st.dateRange : []
   const docType = String(st.docType || '')
-  const status = String(st.status || '__all__')
   const kept = rows.value.filter((r) => {
     if (docType && r.docType !== docType) return false
-    if (status === 'parse_failed' && r.parseStatus !== 'failed') return false
-    if (status === 'extract_failed' && r.extractStatus !== 'failed') return false
-    if (status === 'running' && !isUploadFileRunning(r.raw)) return false
     if (range.length === 2 && range[0] && range[1]) {
       const day = r.createdAt.slice(0, 10)
       if (!day || day < String(range[0]) || day > String(range[1])) return false

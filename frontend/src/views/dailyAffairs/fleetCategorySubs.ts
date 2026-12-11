@@ -78,6 +78,14 @@ export interface EditableSubField {
 export interface FieldSourceRef {
   category: string
   field: string
+  /**
+   * 来源分类所属 scope（第 114 轮）。
+   *
+   * 发票模块内并存 `invoice`（业务分类）与 `invoice-history`（历史记录）；
+   * 「历史记录」在别的模块也是同名分类，只靠 category 定位不到来源，
+   * 取值会落空（引用列整列为空）。空值 = 旧数据，按调用方默认 scope 处理。
+   */
+  scope?: string
   /** fee_group = 大类汇总列（把 members 折叠成一列，点 +/− 展开细项）。 */
   mode?: 'field' | 'fee_row' | 'fee_group'
   /**
@@ -427,10 +435,12 @@ export function fromSubsPayload(raw: unknown): EditableField[] {
       const fieldName = String(srcRaw.field ?? '').trim()
       if (category && fieldName) {
         const srcMode = String(srcRaw.mode ?? '').trim()
+        const srcScopeRead = String((srcRaw as any).scope ?? '').trim()
         field.source = {
           category,
           field: fieldName,
           mode: srcMode === 'fee_row' ? 'fee_row' : srcMode === 'fee_group' ? 'fee_group' : 'field',
+          ...(srcScopeRead ? { scope: srcScopeRead } : {}),
         }
         if (field.source.mode === 'fee_group') {
           const members = Array.isArray(srcRaw.members)
@@ -506,6 +516,10 @@ export function toSubsPayload(fields: readonly EditableField[]): SubPayload[] {
         field: f.source.field,
         mode: srcMode,
       }
+      // 第 114 轮：来源 scope 必须一起落库。发票模块内 invoice 与 invoice-history
+      // 都有「历史记录」字段，丢了 scope 取值就定位不到源文件（引用列整列空白）。
+      const srcScope = String((f.source as any).scope ?? '').trim()
+      if (srcScope) (payload.source as any).scope = srcScope
       if (srcMode === 'fee_group') {
         const members = (f.source.members || []).map((m) => String(m ?? '').trim()).filter(Boolean)
         if (members.length) payload.source.members = members

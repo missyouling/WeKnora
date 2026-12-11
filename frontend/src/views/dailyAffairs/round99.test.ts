@@ -96,7 +96,8 @@ test('R99-8 历史记录删除搜索框，筛选控件全部加宽', () => {
   assert.doesNotMatch(HIST, /placeholder: '搜索文件名或归属分类'/, '搜索 spec 必须删除')
   // 加宽走 BusinessFilterBar 的 .bfs-select.is-wide（190px），由 spec.wide 驱动
   assert.match(HIST, /key: 'docType', type: 'select'[\s\S]{0,120}wide: true/, '归属分类必须 wide')
-  assert.match(HIST, /key: 'status', type: 'select'[\s\S]{0,120}wide: true/, '状态必须 wide')
+  // 第 114 轮：状态筛选已删除（状态已由两列 + 排序承担），不再要求它 wide
+  assert.doesNotMatch(HIST, /key: 'status', type: 'select'/, '状态筛选应已移除')
   // 中台组件承接：wide → is-wide → 190px
   assert.match(BAR, /:class="\{ 'is-wide': f\.wide \}"/, 'BusinessFilterBar 必须把 wide 映射成 is-wide')
   assert.match(BAR, /\.bfs-select\.is-wide \{ width: 190px; \}/, 'is-wide 必须是 190px')
