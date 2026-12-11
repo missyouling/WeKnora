@@ -50,6 +50,7 @@ func (h *BusinessExtractHandler) fillInvoiceNosFromPDFText(
 ) []service.InvoiceExtractionItem {
 	// 零 IO 快筛：非 PDF 没有文本层可读，直接返回
 	if !isPDFFileName(fileName) {
+		logger.Infof(ctx, "invoice pdf-text fallback: skip non-pdf (knowledge=%s fileName=%q)", knowledgeID, fileName)
 		return invoices
 	}
 
@@ -70,8 +71,33 @@ func (h *BusinessExtractHandler) fillInvoiceNosFromPDFText(
 	}
 
 	// ① 补整张缺失的票（抬头被图化 → 记录根本不存在）
+	//
+	// 第 115.5 轮修正：**先尝试原地回填已有记录的票号，再考虑新增整票**。
+	//
+	// 真机根因（中国电信 4 份）：LLM 已经把这张票的金额/税额/明细都提出来了，
+	// 只是 invoice_no 被清洗成空。旧顺序下「补整票」的白名单按票号匹配，
+	// 空票号匹配不到 → 判定为「这张票不存在」→ 追加一条只含票号的重复记录。
+	// 结果库里有两条同票记录：一条有明细没票号、一条有票号没明细。
+	//
+	// 新顺序：先按页把票号回填到「票号为空但已有内容」的记录上；
+	// 回填后仍未被占用的票号，才作为「整张缺失」补出来。
 	snaps, snapErr := service.PDFInvoiceSnapshots(raw)
 	if snapErr == nil && len(snaps) > 0 {
+		// ①-a 原地回填：把 PDF 页里的票号补到已有记录的对应位置上。
+		records := service.NewGenericRecords(invoices)
+		patches := service.FillInvoiceNosFromPDF(ctx, records, raw)
+		for _, p := range patches {
+			if p.Index < 0 || p.Index >= len(invoices) || p.Field != "invoice_no" {
+				continue
+			}
+			invoices[p.Index].InvoiceNo = p.Value
+		}
+		if len(patches) > 0 {
+			logger.Infof(ctx, "invoice pdf-text fallback: patched %d invoice_no in place (knowledge=%s kb=%s)",
+				len(patches), knowledgeID, kbID)
+		}
+		// ①-b 补整张缺失的票：此时已有记录的票号已回填，白名单能正确识别
+		// 「哪些票号已经存在」，不会再为同一张票重复追加记录。
 		if added := service.BuildInvoicesFromPDFSnapshots(invoices, snaps); len(added) > 0 {
 			invoices = append(invoices, added...)
 			logger.Infof(ctx, "invoice pdf-text fallback: added %d whole invoice(s) from pdf text (knowledge=%s kb=%s)",
@@ -79,21 +105,11 @@ func (h *BusinessExtractHandler) fillInvoiceNosFromPDFText(
 		}
 	}
 
-	// ② 补已有记录的缺失票号（记录在、号为空）
-	records := service.NewGenericRecords(invoices)
-	patches := service.FillInvoiceNosFromPDF(ctx, records, raw)
-	if len(patches) > 0 {
-		for _, p := range patches {
-			if p.Index < 0 || p.Index >= len(invoices) {
-				continue
-			}
-			if p.Field == "invoice_no" {
-				invoices[p.Index].InvoiceNo = p.Value
-			}
-		}
-		logger.Infof(ctx, "invoice pdf-text fallback: patched %d invoice_no (knowledge=%s kb=%s)",
-			len(patches), knowledgeID, kbID)
-	}
+	// ② 补已有记录的缺失票号（记录在、号为空）—— 已在 ①-a 完成，此处不再重复执行。
+	//
+	// 第 115.5 轮：原实现把「补整票」放在「补票号」之前，导致空票号的已有记录
+	// 匹配不到白名单而被重复追加。现在两件事合并到 ① 内按正确顺序执行，
+	// 这里只保留明细回填。
 
 	// ③ 用「表格明细金额合计 == 票面合计」回填明细行与不含税金额 / 税额（第 107 轮）。
 	//

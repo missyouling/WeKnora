@@ -1430,6 +1430,21 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	//   · 合并后才有完整的 invoices 列表，能判断哪些记录缺票号；
 	//   · 补到的票号可参与后续锚点缺失判定，避免误报「少提取了一张」。
 	if extractErr == nil {
+		// 第 115.5 轮：**必须先清洗票号，再做 PDF 文本层兜底**。
+		//
+		// 真机根因（中国电信 4 份，2026-01/06/07/09）：LLM 把文件名
+		// `26507000000237186732.pdf` 的**中文描述**当成票号返回（或直接返回中文
+		// 标题），而 PDF 兜底的 FillInvoiceNosFromPDF 有一条安全边界「只补空票号、
+		// 绝不覆盖已有值」—— 于是这些"看起来非空、实际是垃圾"的票号把兜底整个挡住，
+		// 随后 SanitizeInvoiceNumbers 才把它们清洗成空，为时已晚（兜底已经跑完）。
+		// 结果：票号永久为空，而 PDF 文本层里明明有。
+		//
+		// 顺序修正：先清洗（把垃圾值清成空）→ 再兜底（补真正的票号）。
+		// 清洗只处理"文件名/中文描述词/无数字串"这类明显误填，不会误伤真实票号。
+		if n := service.SanitizeInvoiceNumbers(merged.Invoices, knowledge.FileName); n > 0 {
+			merged.ExtractIssues = append(merged.ExtractIssues, service.NewExtractInvoiceNoSanitizedIssue(n))
+			logger.Warnf(ctx, "Invoice extraction: pre-fallback sanitized %d invalid invoice_no knowledge=%s", n, knowledgeID)
+		}
 		// 第 107 轮：额外传入全文 —— 补出整张票之后还要按「表格合计 == 票面合计」
 		// 回填明细行，否则补出来的票没有 items（详情抽屉「项目明细」整块消失）。
 		merged.Invoices = h.fillInvoiceNosFromPDFText(
@@ -1485,9 +1500,22 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	// 票号清洗（LLM 路径，先于确定性覆盖层）：模型可能把文件名或中文票据描述词
 	// 当发票号返回（真机第 91 行：invoice_no = 「通行费电子票据汇总单(发票).pdf」）。
 	// 这里无条件清洗并落一条 warn issue，让用户在质量面板看到「票号需人工核对」。
+	//
+	// 第 115.5 轮：前面（PDF 兜底之前）已经清洗过一轮。此处保留为**最后一道闸** ——
+	// 兜底补进来的整张票、overlay 纠正后的值都可能再次出现脏值，二次清洗成本极低
+	// 且天然幂等（已清洗的值不会被重复计数），因此不做删除，只把 issue 去重。
 	if n := service.SanitizeInvoiceNumbers(extracted.Invoices, knowledge.FileName); n > 0 {
-		extracted.ExtractIssues = append(extracted.ExtractIssues, service.NewExtractInvoiceNoSanitizedIssue(n))
-		logger.Warnf(ctx, "Invoice extraction: sanitized %d Chinese-filename invoice_no knowledge=%s", n, knowledgeID)
+		hasSanitizedIssue := false
+		for _, is := range extracted.ExtractIssues {
+			if is.Field == "invoiceNo" && is.Kind == "missing" {
+				hasSanitizedIssue = true
+				break
+			}
+		}
+		if !hasSanitizedIssue {
+			extracted.ExtractIssues = append(extracted.ExtractIssues, service.NewExtractInvoiceNoSanitizedIssue(n))
+		}
+		logger.Warnf(ctx, "Invoice extraction: post-fallback sanitized %d invalid invoice_no knowledge=%s", n, knowledgeID)
 	}
 	// 超长采样告警：单批内容超过 rune 上限时会走「头60%+中20%+尾20%」采样，
 	// 中段票据被静默丢弃。必须让用户在质量面板看到，否则只会表现为"少了几张"。

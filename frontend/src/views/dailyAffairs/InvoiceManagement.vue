@@ -145,21 +145,24 @@
             <!-- 批量操作走中台 batch-actions slot：浮条外壳（fixed 定位 / 已选计数 /
                  清除）由 BusinessListToolbar 提供，本页只声明按钮。 -->
             <template #batch-actions>
-              <!-- 第 102 轮：合并「重新解析 + 重新提取」为单一「重新提取」（二合一串联）。
-                   用户视角只有一个意图「让这些文件重新出结果」；拆成两个按钮会让人
-                   只点后一个 —— 而提取读的是**已解析**的 chunk，源文件换了内容也不会重解析。
-                   第 106 轮：升级为三按钮（取消 / 仅提取 / 确定）。
-                   此前只传 content，CompactConfirm 用默认 confirmText='删除' + danger，
-                   于是气泡里出现红底「删除」—— 文案与操作完全错位。 -->
-              <CompactConfirm :content="extractConfirmText"
-                confirm-text="确定" confirm-theme="default" :extra-btn="{ content: '仅提取' }"
-                @confirm="handleReExtract" @extra="handleExtractOnly">
-                <t-button theme="default" variant="outline" size="small" :loading="extractBusy" :disabled="!selectedIds.length"
-                  data-invoice-batch-reextract @click.stop>
-                  <template #icon><t-icon name="cloud-upload" size="14px" /></template>
-                  重新提取
-                </t-button>
-              </CompactConfirm>
+              <!-- 第 115.5 轮：弃用「重新提取」双按钮气泡，浮动栏直出两个明确动作。
+                   旧实现把一个意图藏在气泡里（确定=含解析 / 仅提取=跳过解析），
+                   用户必须先点开气泡才知道有两档，且气泡遮挡列表、关闭时机还依赖异步回调。
+                   现在两个动作直接可见、语义自解释：
+                     · 重新解析 —— 重新拆页解析源文件，解析完成后自动衔接提取；
+                     · 重新提取 —— 跳过解析，基于现有解析文本直接提取（reparse 请求 0 增量）。
+                   两者都在点击瞬间同步点亮顶部状态条（见 handleReExtract/handleExtractOnly）。
+                   按钮一律白底描边，遵守 §10「主操作唯一实心绿底」。 -->
+              <t-button theme="default" variant="outline" size="small" :loading="extractBusy" :disabled="!selectedIds.length"
+                data-invoice-batch-reparse @click="handleReExtract">
+                <template #icon><t-icon name="refresh" size="14px" /></template>
+                重新解析
+              </t-button>
+              <t-button theme="default" variant="outline" size="small" :loading="extractBusy" :disabled="!selectedIds.length"
+                data-invoice-batch-reextract @click="handleExtractOnly">
+                <template #icon><t-icon name="cloud-upload" size="14px" /></template>
+                重新提取
+              </t-button>
               <!-- 第 115 轮任务 6：转移归属分类。
                    单条转移等价于「编辑抽屉改归属保存」；多条转移或同销售方全迁
                    会在弹窗内做字段结构一致性校验，不一致时禁用确定。 -->
@@ -364,7 +367,7 @@
     <InvoiceTransferDialog ref="transferDialogRef" :kb-id="kbId || ''" :rows="selectedRows"
       :source-category="activeSubTab" @done="onTransferDone" />
 
-    <!-- 删除卡片的二次确认已内联到卡片右上角删除按钮（CompactConfirm 包裹 trigger），
+    <!-- 删除卡片的二次确认已内联到卡片右上角删除按钮，
          独立气泡会让「点删除 → 气泡出现在抽屉左上角」错位，故不再单独挂载。 -->
 
     <!-- 上传弹窗（对齐车队：分类选择 + 拖拽/选择/粘贴 + 进度） -->
@@ -541,7 +544,6 @@ import BusinessEmptyState from './BusinessEmptyState.vue'
 import InvoiceHistoryPanel from './InvoiceHistoryPanel.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
 import InvoiceTransferDialog from './InvoiceTransferDialog.vue'
-import CompactConfirm from '@/components/business/CompactConfirm.vue'
 import {
   HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultRollingMonthRange,
   useInvoiceCards, cardOfCards, cardCountOfCards, cardKeyOfCategoryIn, defaultCategoryOfCards,
@@ -2841,18 +2843,6 @@ async function settleInBatches<T>(items: readonly T[], limit: number, fn: (item:
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
   return results
 }
-
-// 重新提取确认文案（第 107 轮：严格 ≤ 25 字）。
-//
-// 约束来自真机反馈：气泡里只有两个动作，文案必须一眼说清它们的差别 ——
-// 「确定」= 先重新解析源文件再提取；「仅提取」= 跳过解析直接用已有 chunk。
-// 旧文案把这条差别写成两句长句（>45 字），气泡被撑到三行且读不完。
-const extractConfirmText = computed(() => {
-  const n = selectedIds.value.length
-  return n > 1
-    ? `重新提取所选${n}条？「确定」含解析，「仅提取」跳过`
-    : '重新提取所选记录？「确定」含解析，「仅提取」跳过'
-})
 
 /**
  * 第 102 轮：`handleReExtract` = 重新解析 → 等解析完成 → 自动提取（二合一串联）。

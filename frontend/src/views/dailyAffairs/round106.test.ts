@@ -42,32 +42,26 @@ function fnBody(src: string, signature: string): string {
 // 一、任务 1：重新提取三按钮（取消 / 仅提取 / 确定）
 // ===========================================================================
 
-test('R106-1 CompactConfirm 支持第三按钮且默认行为不变', () => {
+test('R106-1 CompactConfirm 默认行为不变（第 115.5 轮起不再支持双按钮）', () => {
   // 默认值必须仍是「删除 / danger」—— 两按钮的老用法零回归
   assert.match(code(CONFIRM), /confirmText:\s*'删除'/, 'confirmText 默认值必须仍是「删除」')
   assert.match(code(CONFIRM), /confirmTheme:\s*'danger'/, 'confirmTheme 默认值必须仍是 danger')
-  // 新增第三按钮能力
-  assert.match(code(CONFIRM), /extraBtn/, '必须支持 extraBtn（第三按钮）')
-  assert.match(code(CONFIRM), /\(e:\s*'extra'\)/, "必须 emit('extra')")
+  // 第 115.5 轮：双按钮气泡（extraBtn / emit('extra')）已全项目无调用点，随死代码一并移除。
+  // 「重新提取」改为浮动栏直出「重新解析 / 重新提取」两个按钮，不再需要气泡承载第二意图。
+  assert.doesNotMatch(code(CONFIRM), /extraBtn/, 'extraBtn 应已移除（改由浮动栏直出双按钮）')
+  assert.doesNotMatch(code(CONFIRM), /\(e:\s*'extra'\)/, "emit('extra') 应已移除")
 })
 
-test('R106-2 重新提取气泡不得出现红底「删除」，且三按钮齐全', () => {
-  // 历史记录浮动栏
-  const histStart = HIST.indexOf('确定对所选记录重新提取')
-  assert.ok(histStart > 0, '历史面板必须有重新提取气泡')
-  const histBlock = HIST.slice(Math.max(0, histStart - 400), histStart + 700)
-  assert.doesNotMatch(histBlock, /confirm-text="删除"/, '重新提取不得显示「删除」按钮')
-  assert.doesNotMatch(histBlock, /confirm-theme="danger"/, '重新提取不得用 danger 红底')
-  assert.match(histBlock, /confirm-text="确定"/, '确认按钮文案必须是「确定」')
-  assert.match(histBlock, /extra-btn/, '必须有「仅提取」第三按钮')
+test('R106-2 第 115.5 轮：重新提取改为浮动栏直出双按钮，不再有气泡', () => {
+  // 历史记录浮动栏：直出「重新解析」「重新提取」
+  assert.match(HIST, /data-hist-batch-reparse/, '历史面板必须有「重新解析」按钮')
+  assert.match(HIST, /data-hist-batch-reextract/, '历史面板必须有「重新提取」按钮')
+  assert.ok(!/确定对所选记录重新提取/.test(HIST), '历史面板不得再有双按钮气泡文案')
 
-  // 业务列表浮动栏
-  const mgmtStart = MGMT.indexOf('extractConfirmText')
-  assert.ok(mgmtStart > 0, '业务列表必须有重新提取确认文案')
-  const mgmtBlock = MGMT.slice(Math.max(0, mgmtStart - 900), mgmtStart + 900)
-  assert.match(mgmtBlock, /confirm-text="确定"|:confirm-btn="\{\s*content:\s*'确定'/,
-    '业务列表确认按钮文案必须是「确定」')
-  assert.match(mgmtBlock, /extra-btn|仅提取/, '业务列表必须有「仅提取」第三按钮')
+  // 业务列表浮动栏：同样直出两个按钮
+  assert.match(MGMT, /data-invoice-batch-reparse/, '业务列表必须有「重新解析」按钮')
+  assert.match(MGMT, /data-invoice-batch-reextract/, '业务列表必须有「重新提取」按钮')
+  assert.ok(!/extractConfirmText/.test(MGMT), '业务列表不得再有气泡确认文案变量')
 })
 
 test('R106-3 「仅提取」只发提取请求，不发 reparse', () => {

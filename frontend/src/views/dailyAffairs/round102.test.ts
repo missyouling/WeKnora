@@ -153,12 +153,12 @@ test('R102-9 全业务卡可改名/删除，历史记录仍锁定', () => {
 // 四、浮动工具栏 5 按钮 + 外层滚动治理
 // ===========================================================================
 
-test('R102-10 浮动栏：删除「重新解析」，5 个按钮齐备', () => {
-  // 只断言「按钮」不存在：串联流程的注释与提示文案里仍会出现「重新解析源文件」
-  assert.doesNotMatch(code(INV), />\s*重新解析\s*</, '「重新解析」按钮必须合并掉')
-  assert.doesNotMatch(code(INV), /handleReparse/, 'handleReparse 必须删除')
-  assert.match(INV, /data-invoice-export-excel/, '必须新增导出 Excel')
-  for (const label of ['重新提取', '单页打印', '打印列表', '导出 Excel', '删除']) {
+test('R102-10 浮动栏：第 115.5 轮起恢复「重新解析」并保留其余动作', () => {
+  // 第 102 轮曾把「重新解析」合并进气泡；第 115.5 轮弃用气泡、直出两个按钮，
+  // 「重新解析」作为独立按钮回归（锚点 data-invoice-batch-reparse）。
+  assert.match(INV, /data-invoice-batch-reparse/, '「重新解析」按钮必须回归并带锚点')
+  assert.match(INV, /data-invoice-export-excel/, '必须保留导出 Excel')
+  for (const label of ['重新解析', '重新提取', '单页打印', '打印列表', '导出 Excel', '删除']) {
     assert.ok(INV.includes(label), `浮动栏缺少「${label}」`)
   }
   assert.match(INV, /XLSX\.writeFile/, '导出必须真实产出 .xlsx')

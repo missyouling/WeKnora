@@ -10,13 +10,14 @@ const HIST = read('./InvoiceHistoryPanel.vue')
 const CONFIRM = read('../../components/business/CompactConfirm.vue')
 const BAR = read('./BusinessFilterBar.vue')
 
-test('R115-1 点「确定／仅提取」同帧关窗（不等异步返回）', () => {
-  assert.match(CONFIRM, /function closeExtraNow\(\)/)
-  assert.match(CONFIRM, /function onConfirm\(\) \{\s*closeExtraNow\(\)\s*emit\('confirm'\)/)
-  assert.match(CONFIRM, /function onExtra\(\) \{\s*closeExtraNow\(\)\s*emit\('extra'\)/)
-  // 非受控态也要有本地开关，否则 Popup 自己管状态、父级关不掉
-  assert.match(CONFIRM, /const extraOpen = ref\(false\)/)
-  assert.match(CONFIRM, /visible: extraOpen\.value/)
+test('R115-1 第 115.5 轮：双按钮气泡已移除，CompactConfirm 回归单确认气泡', () => {
+  // 双按钮分支（closeExtraNow / extraOpen / onExtra）随浮动栏直出改造一并删除。
+  assert.ok(!/closeExtraNow/.test(CONFIRM), 'closeExtraNow 应已移除')
+  assert.ok(!/extraOpen/.test(CONFIRM), 'extraOpen 应已移除')
+  assert.ok(!/onExtra/.test(CONFIRM), "onExtra 应已移除")
+  // 主路径仍在：单确认气泡 + 受控绑定
+  assert.match(CONFIRM, /function onConfirm\(\) \{\s*emit\('confirm'\)/)
+  assert.match(CONFIRM, /t-popconfirm/)
 })
 
 test('R115-2 下拉筛选一律不带 × 清空（日期范围保留清空）', () => {

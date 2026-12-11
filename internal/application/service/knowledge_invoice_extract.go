@@ -1140,6 +1140,14 @@ func cleanInvoiceNoValue(no, fileName string) (string, bool) {
 	}
 	cleaned := raw
 	// 与文件名（含扩展名 / 去扩展名主干）相等 → 一定是误填
+	//
+	// 第 115.5 轮修正：**纯数字的文件名主干不算误填**。
+	//
+	// 真机反例（中国电信 4 份）：这些文件的 file_name 就是票号本身
+	// （`26507000000237186732.pdf`，上传时按票号命名）。此时「值 == 文件名主干」
+	// 恰好是**正确的票号**，旧规则会把它当垃圾清空 —— 于是 PDF 文本层明明补到了
+	// 正确值，紧接着就被这条规则抹掉（日志：patched 1 → post-fallback sanitized 1）。
+	// 判据收紧为：只有「文件名主干**不是**纯数字」时，相等才算误填。
 	if fn := strings.TrimSpace(fileName); fn != "" {
 		if cleaned == fn {
 			return "", true
@@ -1148,7 +1156,8 @@ func cleanInvoiceNoValue(no, fileName string) (string, bool) {
 		if i := strings.LastIndex(stem, "."); i > 0 {
 			stem = stem[:i]
 		}
-		if cleaned == stem {
+		// 主干是纯数字（8/20 位票号形态）时，相等不构成「误填文件名」的证据。
+		if cleaned == stem && !isPureDigitStem(stem) {
 			return "", true
 		}
 	}
@@ -1167,6 +1176,23 @@ func cleanInvoiceNoValue(no, fileName string) (string, bool) {
 		return trimmed, true
 	}
 	return cleaned, false
+}
+
+// isPureDigitStem 判断文件名主干是否为纯数字（8 位纸票号 / 20 位全电票号形态）。
+//
+// 用于把「值 == 文件名主干」这条误填判据收窄：当主干本身就是票号时，
+// 相等是**正确**的证据而不是误填的证据（真机中国电信 4 份即此形态）。
+func isPureDigitStem(stem string) bool {
+	s := strings.TrimSpace(stem)
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return len(s) == 8 || len(s) == 20
 }
 
 // invoiceNoDigitRunOK 判断值里是否存在 ≥6 位的连续数字串（票号主体）。

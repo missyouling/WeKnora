@@ -38,17 +38,18 @@
         <BusinessSortSelect v-model="sortValue" :options="HISTORY_SORT_OPTIONS" />
       </template>
       <template #batch-actions>
-        <!-- 第 106 轮：「重新提取」升级为三按钮（取消 / 仅提取 / 确定）。
-             此前只传 content，CompactConfirm 用默认 confirmText='删除' + danger，
-             于是「重新提取」的确认气泡里出现红底「删除」—— 文案与操作完全错位。
-             现在显式声明：确定 = 全流程（先重新解析 → 再提取）；
-             仅提取 = 跳过解析，直接对已有 chunk 提取业务字段。 -->
-        <CompactConfirm content="确定对所选记录重新提取？「确定」将先重新解析源文件再提取，「仅提取」跳过解析直接提取"
-          confirm-text="确定" confirm-theme="default" :extra-btn="{ content: '仅提取' }"
-          @confirm="retryReparseThenExtract" @extra="retryExtractOnly">
-          <t-button theme="default" variant="outline" size="small" :loading="extractBusy"
-            :disabled="!selectedKeys.length" data-hist-batch-reextract>重新提取</t-button>
-        </CompactConfirm>
+        <!-- 第 115.5 轮：与业务发票列表同步，弃用双按钮气泡，直出两个明确动作。
+             旧实现把一个意图藏在气泡里（确定=含解析 / 仅提取=跳过解析），
+             用户必须先点开才知道有两档；现在两个动作直接可见、语义自解释：
+               · 重新解析 —— 重新拆页解析源文件，解析完成后自动衔接提取；
+               · 重新提取 —— 跳过解析，基于现有解析文本直接提取（reparse 0 增量）。
+             两者都在点击瞬间同步点亮顶部状态条。按钮一律白底描边（§10）。 -->
+        <t-button theme="default" variant="outline" size="small" :loading="extractBusy"
+          :disabled="!selectedKeys.length" data-hist-batch-reparse
+          @click="retryReparseThenExtract">重新解析</t-button>
+        <t-button theme="default" variant="outline" size="small" :loading="extractBusy"
+          :disabled="!selectedKeys.length" data-hist-batch-reextract
+          @click="retryExtractOnly">重新提取</t-button>
         <t-button theme="default" variant="outline" size="small" :loading="printBusy"
           :disabled="!selectedKeys.length" data-hist-batch-print @click="printList">打印列表</t-button>
         <!-- 第 104 轮：源文件打印 —— 把选中记录的**原始附件**送进预览弹窗直接打印，

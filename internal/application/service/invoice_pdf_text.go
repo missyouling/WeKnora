@@ -92,6 +92,16 @@ func pdfInvoiceNosByPage(raw []byte) (map[int]string, error) {
 		}
 		if m := rePDFInvoiceNoLabel.FindStringSubmatch(text); len(m) > 1 {
 			out[i+1] = strings.TrimSpace(m[1])
+			continue
+		}
+		// 第 115.5 轮：标签与值「分列输出」版式的兜底。
+		//
+		// 真机 4 份中国电信发票的文本层是逐字符换行、标签全在前、值全在后
+		// （`发\n票\n号\n码\n：\n开\n票\n日\n期\n：…` 然后是 `2650…2026年09月08日…`），
+		// 上面那条「标签邻接」正则必然匹配不到。折叠换行后按位置重新锚定。
+		// 只在标签策略失败时执行，不改变既有命中行为。
+		if no := extractFoldedInvoiceNo(text); no != "" {
+			out[i+1] = no
 		}
 	}
 	return out, nil
@@ -146,6 +156,12 @@ func parsePDFInvoicePage(pageNo int, text string) (PDFInvoicePageSnapshot, bool)
 	if m := rePDFInvoiceNoLabel.FindStringSubmatch(text); len(m) > 1 {
 		snap.InvoiceNo = strings.TrimSpace(m[1])
 	}
+	// 第 115.5 轮：与 pdfInvoiceNosByPage 同一套折叠兜底。
+	// 少了这一步，「标签与值分列输出」的版式在快照侧仍判为「不是发票页」，
+	// 于是「补整张缺失票」这条路径对这类文件永远不生效。
+	if snap.InvoiceNo == "" {
+		snap.InvoiceNo = extractFoldedInvoiceNo(text)
+	}
 	if snap.InvoiceNo == "" {
 		return snap, false // 没有票号锚点：不是发票页
 	}
@@ -154,6 +170,15 @@ func parsePDFInvoicePage(pageNo int, text string) (PDFInvoicePageSnapshot, bool)
 	}
 	if m := rePDFInvoiceDate.FindStringSubmatch(text); len(m) > 3 {
 		snap.InvoiceDate = fmt.Sprintf("%s-%02d-%02d", m[1], atoiLoose(m[2]), atoiLoose(m[3]))
+	}
+	// 第 115.5 轮：日期同样受「标签与值分列输出」影响。
+	// 折叠文本里 `开票日期：` 之后紧跟的往往不是日期（其它标签插在中间），
+	// 因此这里按「折叠文本中的第一个 YYYY年MM月DD日」兜底 —— 数电票一页一票，
+	// 页内只会有一个开票日期，位置推断是安全的。
+	if snap.InvoiceDate == "" {
+		if m := reFoldedInvoiceDate.FindStringSubmatch(foldedPDFText(text)); len(m) > 3 {
+			snap.InvoiceDate = fmt.Sprintf("%s-%02d-%02d", m[1], atoiLoose(m[2]), atoiLoose(m[3]))
+		}
 	}
 	// 价税合计：小写优先（更精确），回退到「合计 ¥」
 	if m := rePDFTotalSmall.FindStringSubmatch(text); len(m) > 1 {

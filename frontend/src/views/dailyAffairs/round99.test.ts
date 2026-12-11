@@ -131,10 +131,11 @@ test('R99-10 删除源文件前校验关联发票记录数，> 0 拒绝', () => 
   assert.match(HIST, /先清空对应发票记录/, '文案必须指引用户先清空记录')
 })
 
-test('R99-11 浮动栏只保留「重新提取」，删除「重新解析」', () => {
-  assert.doesNotMatch(HIST, /data-hist-batch-reparse/, '「重新解析」按钮必须删除')
+test('R99-11 第 115.5 轮：「重新解析」按钮回归，与「重新提取」并列直出', () => {
+  // 第 99 轮曾把两者合并；第 115.5 轮弃用气泡后拆成两个明确动作。
+  assert.match(HIST, /data-hist-batch-reparse/, '「重新解析」按钮必须回归')
   assert.match(HIST, /data-hist-batch-reextract/, '「重新提取」必须保留')
-  assert.match(HIST, /async function retryReparseThenExtract/, '必须是「先解析后提取」的串联函数')
+  assert.match(HIST, /async function retryReparseThenExtract/, '「重新解析」仍是「先解析后提取」的串联函数')
 })
 
 test('R99-12 串联任务流：解析中 → 已完成 → 提取中 → 提取成功', () => {

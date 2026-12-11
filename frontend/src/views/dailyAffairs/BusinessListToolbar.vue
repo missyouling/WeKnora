@@ -125,6 +125,10 @@ const emit = defineEmits<{
   transform: translateX(-50%);
   z-index: var(--wk-batch-bar-z);
   min-width: 420px;
+  /* 第 115.5 轮：动作区从 6 个按钮增到 7 个（重新解析 / 重新提取 并列）。
+     浮条宽度按内容自适应，上限留出视口边距；超出时由 .batch-bar-inner 内部横滚兜底，
+     保证「单行不换行、不溢出视口」。 */
+  max-width: calc(100vw - 32px);
   margin-top: 0;
 }
 .batch-bar-inner {
@@ -136,10 +140,21 @@ const emit = defineEmits<{
   border-radius: var(--td-radius-medium);
   padding: 8px 12px;
   box-shadow: var(--td-shadow-2);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.batch-bar-left { display: flex; align-items: center; gap: 8px; }
-.batch-bar-count { font-size: 13px; color: var(--td-text-color-primary); }
-.batch-bar-actions { display: flex; gap: 8px; }
+.batch-bar-inner::-webkit-scrollbar { display: none; }
+.batch-bar-left { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.batch-bar-count { font-size: 13px; color: var(--td-text-color-primary); white-space: nowrap; }
+/* 动作区禁止收缩与换行：flex 默认允许收缩会把按钮文字压成两行、整条横向溢出
+   （1280 视口实测 barOverflow=true）。锁定 nowrap + 不收缩，按钮保持原尺寸。 */
+.batch-bar-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .batch-bar-fade-enter-active, .batch-bar-fade-leave-active { transition: opacity 0.15s; }
 .batch-bar-fade-enter-from, .batch-bar-fade-leave-to { opacity: 0; }
 </style>

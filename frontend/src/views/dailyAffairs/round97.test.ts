@@ -135,12 +135,13 @@ test('R97-7 历史列表：上传起止日期 + 来源 + 状态，右侧字段 +
     '历史记录设置必须复用卡片设置抽屉（history-scope 模式）')
 })
 
-test('R97-8 历史列表：浮动栏 4 个动作且删除走 CompactConfirm、打印复用统一组件', () => {
-  // 第 99 轮：重新解析与重新提取合并为单一「重新提取」（先解析后提取串联）
-  for (const t of ['重新提取', '打印列表', '导出', '删除']) {
+test('R97-8 历史列表：浮动栏动作齐备且删除走 CompactConfirm、打印复用统一组件', () => {
+  // 第 115.5 轮：弃用气泡后「重新解析」「重新提取」直出两个独立按钮（不再需要二次确认）。
+  for (const t of ['重新解析', '重新提取', '打印列表', '导出', '删除']) {
     assert.ok(HIST.includes(t), `浮动栏缺少「${t}」`)
   }
-  assert.ok((HIST.match(/<CompactConfirm/g) || []).length >= 2, '重新提取/删除都要二次确认')
+  // 删除仍走 CompactConfirm 二次确认（重新解析/重新提取已不需要）
+  assert.ok((HIST.match(/<CompactConfirm/g) || []).length >= 1, '删除必须二次确认')
   assert.match(HIST, /import PrintPreviewDialog from '\.\/PrintPreviewDialog\.vue'/)
   assert.match(HIST, /generateCatalogPdf\(/, '打印列表复用项目目录 PDF 生成器')
   assert.match(HIST, /useUploadHistoryScope\('invoice'/, '状态沿用共享轮询数据源（原抽屉逻辑）')

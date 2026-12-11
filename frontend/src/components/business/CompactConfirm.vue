@@ -37,44 +37,7 @@
   自定义正文（如发票多页文件的三选一）用 #content 插槽，图标仍由组件渲染。
 -->
 <template>
-  <!--
-    双按钮形态（第 107 轮，替代第 106 轮的三按钮）：
-      Popconfirm 原生只有「取消 / 确认」，而「重新提取」只需要两个真实意图
-      ——跳过解析直接提取、走全流程。第 106 轮曾额外渲染「取消」，用户反馈
-      三个按钮里「取消」是多余噪音（点外部或按 Esc 就能关），故收敛为两个。
-
-    **必须显式 `trigger="click"`**：TDesign `Popup` 的 props 默认值是
-    `trigger: "hover"`（`es/popup/props.mjs`），第 106 轮没传这个 prop，
-    结果鼠标划过「重新提取」气泡就自动弹出。这是本轮任务 1① 的根因。
-  -->
-  <t-popup v-if="hasExtra" v-bind="extraPopupBind" trigger="click" :placement="placement"
-    :popup-props="popupProps" @visible-change="onPopupVisibleChange">
-    <template #content>
-      <div class="cc-extra" data-cc-extra>
-        <div class="cc-extra-body">
-          <span class="cc-extra-icon" aria-hidden="true">
-            <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
-              <circle cx="8" cy="8" r="7.2" stroke="currentColor" stroke-width="1.4" />
-              <path d="M8 4.6v4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-              <circle cx="8" cy="11.4" r="0.9" fill="currentColor" />
-            </svg>
-          </span>
-          <span class="cc-extra-text">
-            <slot v-if="hasContentSlot" name="content" />
-            <template v-else>{{ content }}</template>
-          </span>
-        </div>
-        <!-- 只保留两个动作：仅提取（描边，次操作）→ 确定（主题绿实心，主操作） -->
-        <div class="cc-extra-actions">
-          <t-button size="small" variant="outline" data-cc-extra-btn @click="onExtra">{{ extraBtn!.content }}</t-button>
-          <t-button size="small" theme="primary" data-cc-confirm @click="onConfirm">{{ confirmText }}</t-button>
-        </div>
-      </div>
-    </template>
-    <slot />
-  </t-popup>
-
-  <t-popconfirm v-else v-bind="controlledBind" :theme="theme" :placement="placement"
+  <t-popconfirm v-bind="controlledBind" :theme="theme" :placement="placement"
     :content="hasContentSlot ? undefined : content"
     :confirm-btn="{ content: confirmText, theme: confirmTheme }"
     :cancel-btn="{ content: cancelText }"
@@ -112,16 +75,6 @@ const props = withDefaults(defineProps<{
    */
   manual?: boolean
   /**
-   * 第三按钮（第 107 轮起为「次操作」按钮）。传了它就切到双按钮自绘形态：
-   *   `{extraBtn.content}`（描边，次操作） / `{confirmText}`（主题绿实心，主操作）
-   *
-   * 用于「重新提取」这类有两个真实意图的操作（跳过解析直接提取 / 走全流程）。
-   * 不传时保持 Popconfirm 原生「取消 / 确认」两按钮，既有用法零回归。
-   *
-   * 注：第 106 轮它曾带出「取消」凑成三个，第 107 轮按用户反馈删掉「取消」。
-   */
-  extraBtn?: { content: string }
-  /**
    * 打开后的保护窗口（毫秒）。窗口内**忽略** `visible-change(false)`。
    *
    * 为什么需要：点确认气泡的触发器时，同一次 `click` 会继续冒泡到 document，
@@ -141,22 +94,17 @@ const props = withDefaults(defineProps<{
   placement: 'top',
   visible: undefined,
   manual: false,
-  extraBtn: undefined,
   guardMs: 0,
 })
 
 const emit = defineEmits<{
   (e: 'confirm'): void
   (e: 'cancel'): void
-  (e: 'extra'): void
   (e: 'update:visible', v: boolean): void
 }>()
 
 const slots = useSlots()
 const hasContentSlot = computed(() => !!slots.content)
-/** 是否走三按钮形态（由是否传 `extraBtn` 决定）。 */
-const hasExtra = computed(() => !!props.extraBtn && !!props.extraBtn.content)
-
 /**
  * 是否受控 —— 看 `visible` 是否真的出现在 vnode.props 里。
  *
@@ -213,7 +161,6 @@ watch(() => props.visible, (v) => {
   if (v) openedAt.value = Date.now()
 })
 function onPopupVisibleChange(v: boolean) {
-  extraOpen.value = v
   if (!controlled.value) return
   if (v) {
     openedAt.value = Date.now()
@@ -224,7 +171,6 @@ function onPopupVisibleChange(v: boolean) {
 }
 
 function onConfirm() {
-  closeExtraNow()
   emit('confirm')
 }
 
@@ -232,71 +178,4 @@ function onCancel() {
   emit('cancel')
 }
 
-function onExtra() {
-  closeExtraNow()
-  emit('extra')
-}
-
-/**
- * 三按钮形态（`t-popup`）的绑定。
- *
- * 与 `controlledBind` 的差别：t-popup 的受控 prop 也叫 `visible`，语义一致，
- * 但**没有** `theme` / `confirm-btn` / `cancel-btn` 这些 Popconfirm 专属 prop，
- * 因此只透传 `visible`。
- */
-/** 双按钮气泡的本地开关（非受控态由组件自己持有）。 */
-const extraOpen = ref(false)
-
-const extraPopupBind = computed<Record<string, unknown>>(
-  () => (controlled.value ? { visible: !!props.visible } : { visible: extraOpen.value }),
-)
-
-/**
- * 点完按钮**同一帧关窗**（第 115 轮）。
- *
- * 旧实现只 emit 事件、不碰显隐：父级的回调是 async（提交提取请求、弹确认等），
- * 气泡要等这一串 await 回来才可能在父级被置 false，真机上表现为
- * 「点了确定，气泡还挂在那儿，只有按钮在转圈」。这里先关窗再抛事件，
- * 父级后续做什么都不影响关闭时机。
- */
-function closeExtraNow() {
-  extraOpen.value = false
-  if (controlled.value) emit('update:visible', false)
-}
 </script>
-
-<style>
-/* 三按钮确认气泡（第 106 轮）。
-   视觉基准 = TDesign Popconfirm 原生气泡（白底 / 8px 圆角 / hairline 描边 /
-   橙色警示图标 + 右对齐操作区），只是把底部操作区从两个按钮扩到三个。
-   所有尺寸走 4px 栅格，颜色取设计令牌，不引入新色值。 */
-.cc-extra {
-  max-width: 340px;
-  padding: 12px;
-}
-.cc-extra-body {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-.cc-extra-icon {
-  flex: 0 0 auto;
-  display: inline-flex;
-  /* 与首行文字视觉居中对齐：正文行高 20、图标 16，差 4 的一半 */
-  margin-top: 2px;
-  color: var(--td-warning-color);
-}
-.cc-extra-text {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--td-font-size-body-medium);
-  line-height: 20px;
-  color: var(--td-text-color-primary);
-}
-.cc-extra-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
-}
-</style>
