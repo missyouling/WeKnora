@@ -235,6 +235,8 @@ import { collectUnits, unitMatches } from './unitLabel'
 import { sameCompany } from './companyScope'
 import { getOrgUnits } from './hrApi'
 import { METER_KIND_ALL_SENTINEL, isMeterKindAll, meterKindOf, sameMeterKind } from './meterKind'
+// 第 112 轮：分时四段口径（时段电量 / 合计 / 负电量提示）统一走纯函数
+import { invalidTouKeys, touInvalidMessage } from './timeOfUseReadings'
 
 const props = defineProps<{
   category: 'water' | 'gas' | 'electricity'
@@ -1236,7 +1238,10 @@ const save = async () => {
     return
   }
   if (readingInvalid.value) {
-    MessagePlugin.error('止度不得小于起度')
+    // 第 112 轮：必须点名具体时段，否则用户不知道该回去改哪一行。
+    // 分时表 → 「峰时段止度不能小于起度」；普通表 → 沿用原兜底文案。
+    const labels = isTimeMeter.value ? invalidTouKeys(form.value) : []
+    MessagePlugin.error(labels.length ? touInvalidMessage(labels) : '止度不得小于起度')
     return
   }
   // 新增时重复校验：同月同表已有记录则拦截，避免重复录入

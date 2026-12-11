@@ -35,20 +35,12 @@
         <!-- 分时电表：四段起止度整行块（替代「起度/止度」两个单项）。
              普通表不要这个通栏容器 —— `.mr-field-wide` 会设 grid-column:1/-1，
              把起度/止度强行挤成上下两行（第 80 轮真机踩坑）。 -->
-        <div v-if="f.spec.kind === 'readings' && isTimeMeter" class="mr-field-wide">
-          <template>
-            <t-form-item v-for="p in timePeriods" :key="p.key" :label="p.label" label-width="96px">
-              <div class="mr-period-pair">
-                <t-input :model-value="String(form[p.prevKey] ?? '')" type="number" placeholder="起度"
-                  :status="readingInvalid ? 'error' : ''"
-                  @update:model-value="(v: string) => (form[p.prevKey] = Number(v) || 0)" />
-                <span class="mr-period-sep">→</span>
-                <t-input :model-value="String(form[p.currKey] ?? '')" type="number" placeholder="止度"
-                  :status="readingInvalid ? 'error' : ''"
-                  @update:model-value="(v: string) => (form[p.currKey] = Number(v) || 0)" />
-              </div>
-            </t-form-item>
-          </template>
+        <!-- 第 112 轮：分时电表换成**一张四时段录入表**（时段/起度/止度/倍率/时段电量 + 合计）。
+             旧实现是四个上下堆叠的表单项，抄表时要上下对照才知道哪段算多少，
+             且看不到倍率与该段电量 —— 与列表 `+` 展开的时段子表也对不上。
+             换表后「录入的行」和「展开的行」是同一张表，核对方便且不易串行。 -->
+        <div v-if="f.spec.kind === 'readings' && isTimeMeter" class="mr-field-wide" data-mr-tou>
+          <TimeOfUseReadingTable :form="form" :rate="formRate" unit-label="kWh" />
         </div>
 
         <!-- 第 80 轮：普通表（非分时）的起度/止度改为**一行两列**，等宽对齐。
@@ -143,6 +135,8 @@
 import { computed } from 'vue'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import { METER_FALLBACK_FIELDS, meterArchiveValue, meterFieldSpec } from './meterFieldRenderers'
+// 第 112 轮：分时电表四时段录入表（时段/起度/止度/倍率/时段电量 + 合计）
+import TimeOfUseReadingTable from './TimeOfUseReadingTable.vue'
 
 type MeterCategory = 'electricity' | 'water' | 'gas'
 
@@ -244,13 +238,6 @@ function unitPriceLocked(key: string): boolean {
   return key === 'unit_price' && props.isTimeMeter
 }
 
-const timePeriods = [
-  { key: 'deep', label: '尖', prevKey: 'deepPrev', currKey: 'deepCurr' },
-  { key: 'peak', label: '峰', prevKey: 'peakPrev', currKey: 'peakCurr' },
-  { key: 'flat', label: '平', prevKey: 'flatPrev', currKey: 'flatCurr' },
-  { key: 'valley', label: '谷', prevKey: 'valleyPrev', currKey: 'valleyCurr' },
-]
-
 const fmtNum = (v: any) => {
   const n = Number(v) || 0
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100)
@@ -331,16 +318,6 @@ function readonlyText(key: string): string {
   font-variant-numeric: tabular-nums;
   box-sizing: border-box;
 }
-
-.mr-period-pair {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-
-  .t-input { flex: 1; min-width: 0; }
-}
-.mr-period-sep { color: var(--td-text-color-placeholder); font-size: 13px; flex-shrink: 0; }
 
 .mr-stack { width: 100%; display: flex; flex-direction: column; }
 .mr-calc {

@@ -22,7 +22,10 @@ const polling = read('../../composables/useBusinessPolling.ts')
 test('核算抽屉：分时表在起度位置整行渲染四段块，止度不再单独出现', () => {
   assert.equal(meterFieldSpec('start_reading').kind, 'readings')
   assert.equal(meterFieldSpec('end_reading').kind, 'readings')
-  assert.match(drawer, /v-for="p in timePeriods"/, '分时电表必须渲染尖峰平谷四段')
+  // 第 112 轮：四段从「四个堆叠表单项」升级为一张紧凑录入表
+  // （时段/起度/止度/倍率/时段电量 + 合计），逐段渲染在子组件里。
+  assert.match(drawer, /<TimeOfUseReadingTable :form="form" :rate="formRate"/,
+    '分时电表必须渲染四时段录入表组件')
   // 第 80 轮：普通表把起度/止度合并成一行两列，所以 end_reading 在所有形态下都跳过
   assert.match(drawer, /f\.key !== 'end_reading'/, '止度单项必须跳过（已随起度那行两列渲染）')
   assert.match(drawer, /form\.startReading/, '起度必须显式绑定 startReading')
