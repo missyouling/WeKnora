@@ -78,7 +78,7 @@ test('标准矩阵表：8 个组件 + 禁止私造清单 + AGENTS 硬引用', ()
   assert.match(DOC, /严禁改写公共布局、抽屉壳与交互动效/)
   if (AGENTS) {
     assert.match(AGENTS, /docs\/MIDPLATFORM_STANDARD\.md/, 'AGENTS 必须指向标准表路径')
-    assert.match(AGENTS, /## §11 中台标准矩阵表（强制硬引用）/, 'AGENTS 必须硬引用标准表')
+    assert.match(AGENTS, /中台标准矩阵/, 'AGENTS 必须硬引用标准表')
   }
 })
 

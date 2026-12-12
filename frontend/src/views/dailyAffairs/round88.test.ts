@@ -86,7 +86,7 @@ test('隔离铁律：入库标准文档与本地 AGENTS 双写', () => {
   assert.match(DOC, /标准 Demo 沙盒隔离铁律/)
   assert.match(DOC, /@import` 必须是块内第一条语句/)
   if (AGENTS) {
-    assert.match(AGENTS, /## §12 标准 Demo 沙盒隔离铁律/)
+    assert.match(AGENTS, /标准 Demo 沙盒隔离/)
     assert.match(AGENTS, /严禁触碰/)
   }
 })

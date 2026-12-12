@@ -1,5 +1,5 @@
 <!--
-  发票转移归属分类弹窗（第 115 轮任务 6）。
+  发票转移归属分组弹窗（第 115 轮任务 6；第 115.6 轮与浮动栏按钮文案统一为「分组」）。
 
   为什么独立成组件（§0.3 + §4.3）：
     InvoiceManagement.vue 已 3965 行，把二级分组下拉、字段差异提示、异销售方警示
@@ -126,7 +126,7 @@ const sourceSummary = computed(() => {
   return files.size > 1 ? `${n} 张发票 · 来自 ${files.size} 份文件` : `${n} 张发票 · 1 份文件`
 })
 
-const dialogHeader = computed(() => (targetCategory.value ? `转移至「${targetCategory.value}」` : '转移归属分类'))
+const dialogHeader = computed(() => (targetCategory.value ? `转移至「${targetCategory.value}」` : '转移归属分组'))
 
 /** 确定按钮：字段不一致或未选分类时禁用。 */
 const confirmBtn = computed(() => ({

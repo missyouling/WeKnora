@@ -54,8 +54,40 @@
 | 5 | `StandardFieldConfigList` | `frontend/src/components/business/StandardFieldConfigList.vue` | 唯一字段行配置组件 | 浅灰容器 `#f7f8fa`/10px、白色卡片行 `#fff`/8px/`#ebeef5`、行高 40px；`showExtractRule` 增加正则列 | 自写 `.field-config-row` / `.field-colhead` / 字段配置行样式 |
 | 6 | `StandardSettingDrawer` | `frontend/src/components/business/StandardSettingDrawer.vue` | 唯一设置抽屉（一卡一设） | 760px（含规则列 1000px）/ 最小 680px；固定底栏；保存即清列缓存免重置 | 页面自行拼装设置抽屉；自写「重置」按钮 |
 | 7 | `StandardDetailDrawer` | `frontend/src/components/business/StandardDetailDrawer.vue` | 唯一新增 / 编辑 / 详情抽屉 | `mode=form` 760px/最小 680px；`mode=split` 1100px/最小 960px；切换动效 240ms；手柄 = `PanelResizeHandle` | 业务页面任何 `<t-drawer>`；自绘拖拽条；自写底部保存栏 |
-| 8 | 通用功能弹窗 | `StandardImportDialog.vue` / `FilePreviewDialog.vue` / `PrintPreviewDialog.vue`（`components/business/`） | 导入、文件预览、打印预览 | 继承 TDesign Dialog 默认；打印一律走 `visibleColDefs` | 自写导入/预览弹窗、截断列清单 |
+| 8 | 通用功能弹窗 | `StandardImportDialog.vue` / `FilePreviewDialog.vue`（`components/business/`）；`PrintPreviewDialog.vue`（**实际路径 `views/dailyAffairs/PrintPreviewDialog.vue`**，第 115.6 轮修正） | 导入、文件预览、打印预览 | 继承 TDesign Dialog 默认；打印一律走 `visibleColDefs` | 自写导入/预览弹窗、截断列清单 |
 | 9 | `CompactConfirm` | `frontend/src/components/business/CompactConfirm.vue` | 危险操作确认气泡（唯一实现） | 橙色 `!` + 取消（浅灰）/ 删除（实心红）；`⋮` 菜单包裹必须 `manual` | 自造 Popconfirm / 二次封装确认框 |
+| 10 | `BusinessParseStatusBar` | `frontend/src/components/business/BusinessParseStatusBar.vue` | 解析/提取任务状态条（7 模块复用） | `progress` + `pending-files` 双入参；`v-if` 有内容才渲染 | 自写进度条/状态提示 |
+| 11 | `BusinessSortSelect` | `frontend/src/components/business/BusinessSortSelect.vue` | 排序下拉（2 模块） | 继承 TDesign Select | 自写排序控件 |
+| 12 | `StandardAttachmentField` | `frontend/src/components/business/StandardAttachmentField.vue` | 附件字段（`StandardDetailForm` 内部件） | 等宽横向滚动条 + 点击左扩预览 | 自写附件行 |
+| 13 | `DetailScrollTable` | `frontend/src/components/business/DetailScrollTable.vue` | 详情内滚动表格（`HrManagement`） | 三段分离 DOM（head/body/foot 共 `<colgroup>`） | 自写详情内滚动表 |
+| 14 | `BusinessSplitDetailDrawer` | `frontend/src/views/dailyAffairs/BusinessSplitDetailDrawer.vue` | 左右分栏详情抽屉（**9 模块复用**，816 行） | 左侧列表 + 右侧详情；内部包 `StandardDetailDrawer` | 自写分栏抽屉 |
+| 15 | `BusinessFilterBar` | `frontend/src/views/dailyAffairs/BusinessFilterBar.vue` | 筛选工具栏（**12 模块复用**） | 声明式 `FilterFieldSpec[]`；内部封装 `BusinessListToolbar` | 页面直接引用 `BusinessListToolbar` |
+| 16 | `FleetUploadDialog` | `frontend/src/views/dailyAffairs/FleetUploadDialog.vue` | 通用上传弹窗（**8 模块复用**，`Fleet*` 为历史名） | `lockType` 锁定类型；`typeOptions` 可配；支持「上传至」提示 | 自写上传弹窗 |
+| 17 | `BusinessEmptyState` | `frontend/src/views/dailyAffairs/BusinessEmptyState.vue` | 统一空态（4 模块） | 图标 + 主文案 + 可选操作 | 自写「暂无数据」块 |
+| 18 | `BusinessKbWizard` | `frontend/src/views/dailyAffairs/BusinessKbWizard.vue` | 知识库创建向导（4 模块） | 分步表单 | 自写建库流程 |
+| 19 | `FleetUploadHistoryDrawer` | `frontend/src/views/dailyAffairs/FleetUploadHistoryDrawer.vue` | 上传历史抽屉（6 模块） | 内部包 `StandardDetailDrawer` | 自写上传历史 |
+| 20 | `SourceFieldPicker` | `frontend/src/views/dailyAffairs/SourceFieldPicker.vue` | 源字段选择器（3 模块） | 字段树 + 搜索 | 自写字段选择 |
+| 21 | `InvoiceCardSettingsDrawer` | `frontend/src/views/dailyAffairs/InvoiceCardSettingsDrawer.vue` | 一卡一设设置抽屉（新一代，2135 行） | 两层顶栏 + 胶囊拖拽 + 明细/枚举一体面板 + 手风琴 Prompt + 跨 scope 引用 | 与 `StandardSettingDrawer` 混用 |
+| 22 | `InvoiceTransferDialog` | `frontend/src/views/dailyAffairs/InvoiceTransferDialog.vue` | 转移分组弹窗（当前仅发票） | 二级分组下拉 + 字段差异提示 + 异销售方警示 | 自写转移弹窗 |
+
+### 1.1 现名 / 建议标准名映射（第 115.6 轮登记，仅文档层，不动旧组件路径）
+
+> 迁移策略：先建 `components/business/standard/index.ts` 统一出口并重导出（旧文件原地不动），
+> 新代码只从该入口 import；旧引用按模块逐个迁移，全部迁完后旧文件保留 `@deprecated`。
+> **上游 WeKnora 组件永不改名/移动/重导出（§0.1）。**
+
+| 现名 | 建议标准名 | 理由 |
+|---|---|---|
+| `FleetUploadDialog` | `StandardUploadDialog` | 8 模块通用，`Fleet*` 前缀误导 |
+| `InvoiceCardSettingsDrawer` | `StandardCategorySettingDrawer` | 本质是「带分类胶囊的设置抽屉」 |
+| `BusinessSplitDetailDrawer` | `StandardSplitDetailDrawer` | 9 模块复用的分栏抽屉 |
+| `BusinessFilterBar` | `StandardFilterBar` | 12 模块复用，事实标准 |
+| `BusinessParseStatusBar` | `StandardParseStatusBar` | 7 模块复用 |
+| `BusinessEmptyState` | `StandardEmptyState` | 4 模块复用 |
+| `BusinessKbWizard` | `StandardKbWizard` | 4 模块复用 |
+| `FleetUploadHistoryDrawer` | `StandardUploadHistoryDrawer` | 6 模块复用 |
+| `PrintPreviewDialog` | 保持名，移入 `components/business/` | 与本文档路径对齐 |
+| `InvoiceTransferDialog` | 保持（仅 1 处引用，能力未验证） | 等第 2 个模块需要时再抽 |
 
 ## 2. 页面骨架契约（定版）
 
@@ -145,16 +177,45 @@
 **形态判定必须看 `'visible' in vnode.props`**，不能用 `props.visible` 的真值：
 Vue 3 会把声明过的 boolean prop 缺省规范成 `false`，两种形态无法区分。
 
-### 8.2 浮动工具栏默认 / 扩展动作
+### 8.2 浮动工具栏统一规范（第 115.6 轮重写，替代旧「默认/扩展动作」表）
 
-| 卡片 | 默认动作 | 扩展动作 |
+> **旧条款作废**：本节此前写「重新解析 / 重新提取 一律复用 `CompactConfirm`」。
+> 第 115.5 轮已定版为**浮动栏直出双按钮**（禁止多层确认气泡），第 115.6 轮复核确认。
+> 与 `AGENTS.md` §9.2.1 同源，两处必须保持一致。
+
+**① 全模块必配按钮**
+
+| 按钮 | 规则 | 禁止 |
 |---|---|---|
-| 表单台账 | 打印列表 / 导出 / 删除 | — |
-| 单据档案 | 打印列表 / 导出 / 删除 | 打印文件 / 重新提取 |
-| 票据分页 | 导出 / 删除 | 打印清单 / 打印文件 / 重新解析 / 重新提取 |
-| 历史记录 | 删除 | 行内 `⋮`：重试 / 删除 |
+| `转移分组` | 具备分组/分类体系的列表标配；多条需字段结构一致性校验 + 异销售方警示 | 单条与多条走不同入口 |
+| `导出 Excel` | **严格只导出勾选记录**，六同步字段 | 「未选中则导出全表」的回退 |
+| `打印列表` | 弹窗直接渲染选中记录；表头六同步；**优先 A4 纵向** | 跳转新页 / 截断列 |
+| `删除` | `CompactConfirm` 二次确认 + 关联安全守卫 | `window.confirm` |
 
-> 敏感操作（删除、重新解析、重新提取）一律复用 `CompactConfirm`，禁止 `window.confirm`。
+**② 业务类型条件按钮**
+
+| 业务类型 | 必配 | 严禁 |
+|---|---|---|
+| 解析/提取类（发票、账单、证照） | `重新解析` + `重新提取` **直出并列** | 套 `t-popconfirm` / 双按钮气泡 |
+| 纯手工新增 / Excel 导入类（花名册、手工抄表） | — | `重新解析` / `重新提取` |
+| 含票据/单据源文件 | `单页打印`（选中记录组合渲染，多票按页精准对应） | 逐条单独弹窗 |
+
+**③ 交互收尾铁律**：执行任意业务动作后**自动清选并隐藏浮动栏**（点「取消」除外）。
+
+| 动作 | 清选时机 |
+|---|---|
+| `重新解析` / `重新提取` | 提交成功后 |
+| `导出 Excel` | 文件写出成功后 |
+| `打印列表` / `单页打印` / `源文件打印` | 预览弹窗打开成功后 |
+| `转移分组` / `删除` | 确认执行成功后（取消保留勾选） |
+
+**④ 按钮顺序**
+
+- 发票业务页：`重新解析` | `重新提取` | `转移分组` | `单页打印` | `打印列表` | `导出 Excel` | `删除`
+- 历史记录页：`重新解析` | `重新提取` | `打印列表` | `源文件打印` | `导出 Excel` | `删除`
+
+**⑤ 浮动栏外壳**：一律走 `BusinessFilterBar` 的 `#batch-actions` 插槽；**禁止页面自写 `.doc-batch-bar` / `.batch-bar-inner`**（现存 4 处历史遗留：`RegulationManagement`、`SolarManagement`、`TenantBilling`、`UtilityMeterTab`，待收口）。
+按钮统一 `theme="default" variant="outline"`；`1280px` / `1920px` 下必须单行、`barOverflow === false`。
 
 ## 9. 活体样板
 

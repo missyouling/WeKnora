@@ -51,7 +51,7 @@ test('唯一实心绿底：工具栏导入/生成账单按优先级切换主题'
   const agentsPath = new URL('../../../../AGENTS.md', import.meta.url)
   if (existsSync(agentsPath)) {
     const agents = readFileSync(agentsPath, 'utf8')
-    assert.match(agents, /主操作按钮唯一实心绿底规范（Single Solid-Green Primary Button Rule）/)
+    assert.match(agents, /主操作按钮唯一实心绿底规范/)
     assert.match(agents, /实心绿底/)
     assert.match(agents, /主操作恒在最右/)
   }

@@ -163,18 +163,19 @@
                 <template #icon><t-icon name="cloud-upload" size="14px" /></template>
                 重新提取
               </t-button>
-              <!-- 第 115 轮任务 6：转移归属分类。
+              <!-- 第 115.5 轮任务 6：转移归属分组（第 115.6 轮统一文案为「转移分组」）。
                    单条转移等价于「编辑抽屉改归属保存」；多条转移或同销售方全迁
                    会在弹窗内做字段结构一致性校验，不一致时禁用确定。 -->
               <t-button theme="default" variant="outline" size="small" :disabled="!selectedRows.length"
                 data-invoice-batch-transfer @click="openTransferDialog">
                 <template #icon><t-icon name="swap" size="14px" /></template>
-                转移分类
+                转移分组
               </t-button>
               <t-button theme="default" variant="outline" size="small" @click="handleBatchPrint">
                 <template #icon><t-icon name="print" size="14px" /></template>
                 单页打印
-              </t-button>              <t-button theme="default" variant="outline" size="small" :loading="catalogBusy" @click="handleBatchCatalog">
+              </t-button>
+              <t-button theme="default" variant="outline" size="small" :loading="catalogBusy" @click="handleBatchCatalog">
                 <template #icon><t-icon name="file-paste" size="14px" /></template>
                 打印列表
               </t-button>
@@ -224,6 +225,7 @@
         <div :class="listViewClass" :style="headerFixStyle">
           <t-table
         ref="invoiceTableRef"
+        :key="tableRenderKey"
         :data="filteredRows"
         :columns="tableColumns"
         row-key="rowKey"
@@ -2939,6 +2941,9 @@ const handleExtractOnly = async () => {
     scanOnce()
     loadFiles(true)
     loadInvoiceOverview()
+    // 第 115.6 轮：提交成功后清选并隐藏浮动栏。
+    // 任务已进后端队列，勾选留着只会继续遮挡列表；顶部状态条会接管进度反馈。
+    clearSelectionSafe()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '重新提取失败')
   } finally {
@@ -3022,6 +3027,8 @@ const handleReExtract = async () => {
     scanOnce()
     loadFiles(true)
     loadInvoiceOverview()
+    // 第 115.6 轮：解析+提取全部提交后清选并隐藏浮动栏（同上，状态条接管进度）
+    clearSelectionSafe()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '重新提取失败')
   } finally {
@@ -3114,6 +3121,9 @@ const handleBatchPrint = async () => {
     if (notes.length) {
       setTimeout(() => MessagePlugin.warning(notes.join('；')), 300)
     }
+    // 第 115.6 轮：合并 PDF 生成成功、预览已可展示后立即清选并隐藏浮动栏。
+    // 放在「mergedPages === 0」的早退之后——生成失败时保留勾选，用户可直接重试。
+    clearSelectionSafe()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '打印预览生成失败')
     printVisible.value = false
@@ -3196,6 +3206,10 @@ const handleBatchCatalog = async () => {
     revokePrintUrl()
     printUrl.value = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }))
     printVisible.value = true
+    // 第 115.6 轮：预览弹窗打开成功后立即清选并隐藏浮动栏。
+    // 弹窗是独立层，清选不影响它继续展示；若等关闭才清，用户中途去做别的事时
+    // 浮动栏会长时间遮挡列表（真机反馈的主要观感问题）。
+    clearSelectionSafe()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '目录生成失败')
   } finally {
@@ -3219,8 +3233,15 @@ const downloadCatalogPdf = () => {
  */
 const excelBusy = ref(false)
 const handleBatchExportExcel = async () => {
-  const targets = selectedRows.value.length ? selectedRows.value : filteredRows.value
-  if (!targets.length) { MessagePlugin.warning('当前无可导出的记录'); return }
+  // 第 115.6 轮：严格只导出**当前勾选**的记录。
+  // 旧实现是 `selectedRows.length ? selectedRows : filteredRows`——未选中时会静默导出
+  // 全表，与浮动栏「批量动作」的语义完全不符（用户以为在导出勾选的那几条，
+  // 实际拿到整张表）。现在未选中直接提示并返回，绝不回退全量。
+  const targets = selectedRows.value
+  if (!targets.length) {
+    MessagePlugin.warning('请先勾选要导出的记录')
+    return
+  }
   excelBusy.value = true
   try {
     const cols = visibleColDefs.value as any[]
@@ -3240,6 +3261,8 @@ const handleBatchExportExcel = async () => {
     const name = [cardLabel, subLabel, new Date().toISOString().slice(0, 10)].filter(Boolean).join('-')
     XLSX.writeFile(book, `${name}.xlsx`)
     MessagePlugin.success(`已导出 ${targets.length} 条记录`)
+    // 第 115.6 轮：执行后自动清选并隐藏浮动栏（统一交互收尾铁律）
+    clearSelectionSafe()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '导出失败')
   } finally {
@@ -3300,10 +3323,22 @@ const confirmFileDelete = async () => {
 // 三选一气泡、再点「清除」—— 只清 selectedRowKeys 会让气泡留在屏幕上，
 // 而它指向的记录已经不选中了（点「删除此页」会删掉 0 条）。
 const clearSelectionSafe = () => {
-  try { invoiceTableRef.value?.clearSelected?.() } catch { /* ignore */ }
+  // 第 115.6 轮：清选必须做到「数据源 + DOM 视觉态」双清。
+  //
+  // 根因（真机实测，`vueSel: 1 → 0` 但 `tbodyChecked` 恒为 1）：
+  // 该表是虚拟滚动（>100 行仅渲染视口内 DOM）。TDesign 的 `clearSelected()`
+  // 只遍历**当前已渲染**的行改 checkbox，且在数据源已变的情况下不会重算，
+  // 于是视口内恒残留一个 `t-checkbox__former` 仍是 checked（纯视觉假象）。
+  //
+  // 唯一可靠解法：清数据源 + 递增 `tableRenderKey` 强制表格整体重建，
+  // 新表格按空数据渲染，DOM 与数据源必然一致。代价是一次表格重挂载
+  // （列表已是数据驱动，无副作用；用户此刻刚做完动作，不感知闪烁）。
   selectedRowKeys.value = []
   delPopVisible.value = false
+  tableRenderKey.value++
 }
+/** 表格重建键：仅在「强制清空勾选视觉态」时递增（见 clearSelectionSafe）。 */
+const tableRenderKey = ref(0)
 
 /**
  * 只刷新「分类字典」——详情抽屉「发票类型」下拉、胶囊、左侧方块标签的唯一数据源。

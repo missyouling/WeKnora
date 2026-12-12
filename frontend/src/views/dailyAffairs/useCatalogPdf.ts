@@ -1,7 +1,8 @@
 // 目录 PDF 生成工具：把选中记录的字段清单渲染为可打印/可下载的 PDF。
-// 表格式清单，固定 A4 横向；列宽按内容权重自适应（单列上限约页宽 30%），
-// 超长内容自动换行完整显示（不做省略号截断），行高随行数自适应。
-// 内嵌开源中文字体（霞鹜文楷，OFL）。
+// 纸张方向 **A4 纵向优先**（第 68 轮起）：列数 ≤10 且估算最小总宽 ≤190mm 时自动纵向，
+// 字段过多超宽才自适应转横向（判定见 resolvePrintOrientation）。
+// 列宽按内容权重自适应（单列上限约页宽 30%），超长内容自动换行完整显示
+// （不做省略号截断），行高随行数自适应。内嵌开源中文字体（霞鹜文楷，OFL）。
 import { PDFFont, rgb } from 'pdf-lib'
 import { fitColumnWidths, wrapNoBreakNumbers, type CatalogMetrics } from './catalogLayout'
 import {

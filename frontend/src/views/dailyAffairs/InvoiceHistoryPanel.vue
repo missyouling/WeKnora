@@ -73,7 +73,7 @@
              滚动交给外层 .doc-list-scroll（与其它列表同一口径）。 -->
         <!-- 第 102 轮：取消 20 条硬截断后，266 份文件必须能滚到底 ——
              与发票业务列表同一口径（容器不滚、t-table__content 内部滚 + 表头 sticky）。 -->
-        <t-table :data="filteredRows" :columns="tableColumns" row-key="id" size="small" :hover="true"
+        <t-table :key="tableRenderKey" :data="filteredRows" :columns="tableColumns" row-key="id" size="small" :hover="true"
           :loading="loading" class="doc-table hist-table"
           :max-height="'100%'" sticky-header
           :selected-row-keys="selectedKeys" :row-class-name="rowClassOf"
@@ -565,7 +565,19 @@ const onSelectChange = (keys: string[]) => {
   const valid = new Set(filteredRows.value.map((r) => r.id))
   selectedKeys.value = keys.filter((k) => valid.has(k))
 }
-const clearSelection = () => { selectedKeys.value = [] }
+/** 表格重建键：仅在强制清空勾选视觉态时递增（见 clearSelection）。 */
+const tableRenderKey = ref(0)
+/**
+ * 清空勾选。
+ *
+ * 第 115.6 轮：与业务页 `clearSelectionSafe` 同一根因与解法 ——
+ * 本表同样是虚拟滚动，只清 `selectedKeys` 会让视口内残留 checked 的 checkbox
+ * （真机 `checked:1`）。因此额外递增 `tableRenderKey` 强制表格按空数据重挂载。
+ */
+const clearSelection = () => {
+  selectedKeys.value = []
+  tableRenderKey.value++
+}
 const rowClassOf = ({ row }: any) => (selectedKeys.value.includes(row.id) ? 'is-selected' : '')
 const onRowClick = ({ row, e }: any) => {
   const t = e?.target as HTMLElement | null
@@ -809,6 +821,8 @@ async function retryReparseThenExtract() {
     else MessagePlugin.warning(`完成 ${okCount} 个，失败 ${failCount} 个`)
     emit('changed')
     await refresh()
+    // 第 115.6 轮：任务提交并刷新后清选、隐藏浮动栏（状态条接管进度反馈）
+    clearSelection()
   } finally {
     extractBusy.value = false
     // 3 秒后清空阶段态，让状态列回到后端真实状态
@@ -860,6 +874,8 @@ async function retryExtractOnly() {
     else MessagePlugin.warning(`完成 ${okCount} 个，失败 ${failCount} 个`)
     emit('changed')
     await refresh()
+    // 第 115.6 轮：任务提交并刷新后清选、隐藏浮动栏（状态条接管进度反馈）
+    clearSelection()
   } finally {
     extractBusy.value = false
     setTimeout(() => { phase.value = {} }, 3000)
@@ -941,6 +957,8 @@ const printList = async () => {
     printData.value = bytes
     printTitle.value = `目录预览（${targets.length} 条）`
     printVisible.value = true
+    // 第 115.6 轮：预览就绪即清选、隐藏浮动栏（弹窗独立展示，不受影响）
+    clearSelection()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '打印预览生成失败')
   } finally {
@@ -1030,6 +1048,8 @@ const printSourceList = async () => {
       ? `源文件打印 · ${targets[0].title || targets[0].fileName}`
       : `源文件打印（${targets.length} 份）`
     printVisible.value = true
+    // 第 115.6 轮：预览就绪即清选、隐藏浮动栏
+    clearSelection()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '源文件打印预览生成失败')
   } finally {
@@ -1038,8 +1058,11 @@ const printSourceList = async () => {
 }
 
 const exportCsv = () => {
-  const targets = selectedRows.value.length ? selectedRows.value : filteredRows.value
-  if (!targets.length) { MessagePlugin.warning('当前无可导出的记录'); return }
+  // 第 115.6 轮：与业务页导出对齐——严格只导出勾选记录，未选中直接提示返回。
+  // 旧实现 `selectedRows.length ? selectedRows : filteredRows` 会在未选中时
+  // 静默导出全表，与浮动栏批量动作的语义不符。
+  const targets = selectedRows.value
+  if (!targets.length) { MessagePlugin.warning('请先勾选要导出的记录'); return }
   const cols = visibleFields.value
   const esc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`
   const lines = [
@@ -1054,6 +1077,8 @@ const exportCsv = () => {
   a.download = `发票历史记录-${new Date().toISOString().slice(0, 10)}.csv`
   a.click()
   URL.revokeObjectURL(url)
+  // 第 115.6 轮：导出完成即清选、隐藏浮动栏
+  clearSelection()
 }
 
 // ---- 打开时拉一次字段配置；共享轮询负责状态实时刷新 ----
