@@ -657,7 +657,9 @@ func buildAnalyticsResult(rows []invoiceFlatRow, q InvoiceAnalyticsQuery) *Invoi
 	sellers := make([]InvoiceSellerStat, 0, len(sellerAgg))
 	for _, st := range sellerAgg {
 		st.TotalAmount = analyticsRound2(st.TotalAmount)
-		st.ShortName = shortSellerName(st.SellerName)
+		// 第 116.5 轮：复用 invoice_filename.go 的智能简称（别名表 + 公用事业特化），
+		// 输出 `国网璧山供电` 而不是硬截断的 `国网重庆市电力公司璧山供`。
+		st.ShortName = SellerSmartShortName(st.SellerName)
 		st.Ratio = percentPtr(st.TotalAmount, sellerTotal)
 		sellers = append(sellers, *st)
 	}
@@ -1113,27 +1115,4 @@ func shiftYear(date string, n int) string {
 	return shifted.Format("2006-01-02")
 }
 
-// shortSellerName 销售方简称：去掉常见后缀与括号内容，过长截断。
-func shortSellerName(name string) string {
-	s := strings.TrimSpace(name)
-	if s == "" {
-		return ""
-	}
-	for _, suf := range []string{"股份有限公司", "有限责任公司", "有限公司", "分公司", "公司"} {
-		if strings.HasSuffix(s, suf) {
-			s = strings.TrimSuffix(s, suf)
-			break
-		}
-	}
-	if i := strings.Index(s, "（"); i > 0 {
-		s = s[:i]
-	}
-	if i := strings.Index(s, "("); i > 0 {
-		s = s[:i]
-	}
-	r := []rune(s)
-	if len(r) > 12 {
-		s = string(r[:12])
-	}
-	return s
-}
+

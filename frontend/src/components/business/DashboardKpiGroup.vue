@@ -707,6 +707,26 @@ onBeforeUnmount(() => {
 }
 .dash-kpi-card.is-warn-surface .dash-kpi-card__num { color: var(--td-warning-color); }
 
+/* 第 116.5 轮：历史记录卡三态语义色（红 > 黄 > 绿，严格优先级由页面判定）。
+   红色态 = 有解析/提取失败；黄色态沿用上面的 is-warn-surface = 有在途任务；
+   绿色态 is-ok-surface 不额外加底色（默认观感即绿），只把数字压回主文本色，
+   避免「全都正常」时整排卡片出现一块绿色噪音（unslop：chrome 保持安静）。 */
+.dash-kpi-card.is-error-surface {
+  background: var(--td-error-color-1);
+  border-color: var(--td-error-color-3, var(--td-error-color));
+}
+.dash-kpi-card.is-error-surface:hover {
+  background: var(--td-error-color-2, var(--td-error-color-1));
+  border-color: var(--td-error-color);
+}
+.dash-kpi-card.is-error-surface .dash-kpi-card__icon {
+  background: var(--td-error-color-2, var(--td-error-color-1));
+  color: var(--td-error-color);
+}
+.dash-kpi-card.is-error-surface .dash-kpi-card__num { color: var(--td-error-color); }
+
+.dash-kpi-card.is-ok-surface .dash-kpi-card__num { color: var(--td-text-color-primary); }
+
 /* 语义化视觉类（兼容既有 cls 透传 + theme 语义） */
 .dash-kpi-card.is-brand .dash-kpi-card__icon,
 .dash-kpi-card.theme-brand .dash-kpi-card__icon {

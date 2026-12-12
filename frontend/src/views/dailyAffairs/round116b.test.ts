@@ -52,10 +52,14 @@ test('R116B-3 点击供应商穿透带出搜索关键词', () => {
 // ② 专项对比 3 Tab
 // ---------------------------------------------------------------------------
 
-test('R116B-4 专项对比含 3 个 Tab', () => {
-  assert.match(PANEL, /税率结构/, '必须有「税率结构」Tab')
-  assert.match(PANEL, /车牌通行费对比/, '必须有「车牌通行费对比」Tab')
-  assert.match(PANEL, /分类月度走势对比/, '必须有「分类月度走势对比」Tab')
+test('R116B-4 专项区块已改为分类驱动动态视图（第 116.5 轮）', () => {
+  // 旧断言要求固定 3 个 Tab；本轮按指令移除「专项对比分析」，
+  // 改为由顶部分类下拉驱动的 4 种视图，同样覆盖税率/车牌/分类月度三类图表。
+  assert.ok(!PANEL.includes('专项对比分析'), '不得再有「专项对比分析」标题')
+  assert.match(PANEL, /viewMode/, '必须有视图模式判定')
+  assert.match(PANEL, /全局税率结构分布/, '必须有税率视图')
+  assert.match(PANEL, /各车牌月度通行费走势对比/, '必须有车牌月度视图')
+  assert.match(PANEL, /各子分类月度走势对比/, '必须有子分类月度视图')
 })
 
 test('R116B-5 税率结构 Tab 用 tax_rates 且 Tooltip 含价税合计', () => {
@@ -74,11 +78,12 @@ test('R116B-7 车牌月度对比支持勾选胶囊且默认 Top5', () => {
   assert.match(PANEL, /slice\(0, 5\)|slice\(0,5\)/, '默认勾选 Top 5')
 })
 
-test('R116B-8 分类月度走势支持预设与多选胶囊（2–5 个）', () => {
+test('R116B-8 分类月度走势改由卡片子分类胶囊驱动', () => {
+  // 第 116.5 轮：固定预设（能耗四类 / 油费 vs 通行费）随 3 Tab 一并移除，
+  // 改为「选中某卡片后，其下全部子分类自动成为胶囊」——更动态、无死预设。
   assert.match(PANEL, /category_monthly|categoryMonthly/, '必须用 category_monthly 数据')
-  assert.match(PANEL, /能耗四类/, '必须有「能耗四类」预设')
-  assert.match(PANEL, /油费 vs 通行费|油费vs通行费/, '必须有「油费 vs 通行费」预设')
-  assert.match(PANEL, /MAX_CATEGORY_COMPARE|maxCompare|5/, '必须限制同时对比数量')
+  assert.match(PANEL, /data-ia-subcat-chip/, '必须有子分类勾选胶囊')
+  assert.match(PANEL, /activeCardGroup/, '胶囊集合必须来自当前卡片的子分类')
 })
 
 // ---------------------------------------------------------------------------

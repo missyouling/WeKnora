@@ -25,18 +25,25 @@
     </header>
 
     <div ref="bodyRef" class="sa-chart-card__body" :style="{ height: `${height}px` }">
-      <!-- 加载态：轻量骨架条，不用 spinner（4 张图同时转圈会很吵） -->
-      <div v-if="loading" class="sa-chart-card__skeleton">
+      <!-- 图表容器**恒常驻**（第 116.5 轮 P0 修复）。
+           旧实现用 `v-if/v-else-if/v-else` 三选一，加载态与空态都会**卸载**默认插槽
+           的 DOM —— 而 ECharts 实例是绑在那个 DOM 上的，节点一被移除，
+           `chart.getDom()` 就与当前 DOM 脱钩，切分类/切时间后图表永久白屏，
+           切回「全部分类」也救不回来（真机复现）。
+           现在插槽永不卸载，加载/空态改为**覆盖式遮罩**叠在上面，
+           图表的挂载节点生命周期因此完全稳定。 -->
+      <div class="sa-chart-card__chart">
+        <slot />
+      </div>
+
+      <!-- 加载遮罩：轻量骨架条，不用 spinner（4 张图同时转圈会很吵） -->
+      <div v-if="loading" class="sa-chart-card__overlay sa-chart-card__skeleton">
         <div v-for="i in 3" :key="i" class="sa-chart-card__skeleton-bar" :style="{ width: `${90 - i * 18}%` }" />
       </div>
-      <!-- 空态：一句话说明「为什么没有」，不是干巴巴的「暂无数据」 -->
-      <div v-else-if="empty" class="sa-chart-card__empty">
+      <!-- 空态遮罩：一句话说明「为什么没有」，不是干巴巴的「暂无数据」 -->
+      <div v-else-if="empty" class="sa-chart-card__overlay sa-chart-card__empty">
         <t-icon name="chart" size="20px" class="sa-chart-card__empty-icon" />
         <span>{{ emptyText }}</span>
-      </div>
-      <!-- 图表容器：调用方用默认插槽挂载（通常是 <div ref="chartEl" />） -->
-      <div v-else class="sa-chart-card__chart">
-        <slot />
       </div>
     </div>
   </section>
@@ -138,8 +145,17 @@ onBeforeUnmount(() => {
 .sa-chart-card__body { position: relative; min-width: 0; }
 .sa-chart-card__chart { width: 100%; height: 100%; }
 
+/* 覆盖式遮罩：不参与布局、不卸载插槽，仅盖在图表之上。
+   背景用容器底色（不透明），确保遮罩期间看不到半渲染的旧图。 */
+.sa-chart-card__overlay {
+  position: absolute;
+  inset: 0;
+  background: var(--td-bg-color-container);
+  border-radius: var(--td-radius-default, 6px);
+  z-index: 1;
+}
+
 .sa-chart-card__skeleton {
-  height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -153,7 +169,6 @@ onBeforeUnmount(() => {
 }
 
 .sa-chart-card__empty {
-  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;

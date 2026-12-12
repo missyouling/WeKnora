@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -903,6 +904,12 @@ func (s *BusinessExtractService) InvoiceOverviewStats(ctx context.Context, kbID 
 		knowledges, _, err := s.repo.ListPagedKnowledgeByKnowledgeBaseID(ctx, tenantID, kbID, p, types.KnowledgeListFilter{})
 		if err != nil {
 			return nil, fmt.Errorf("list knowledge for invoice overview: %w", err)
+		}
+		// 第 116.5 轮：概览统计是页面加载必访入口，顺带惰性自愈僵尸 processing
+		// （进程重启/请求中断导致终态没写回，状态条会永久显示「提取中」）。
+		// 自愈失败只记 warn，绝不影响概览本身。
+		if healed := s.HealStaleProcessingInvoices(ctx, kbID, tenantID, knowledges); healed > 0 {
+			logger.Infof(ctx, "[invoice-overview] healed %d stale processing records", healed)
 		}
 		if len(knowledges) == 0 {
 			break

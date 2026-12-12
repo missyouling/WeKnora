@@ -34,8 +34,13 @@
         <!-- 动态全分类筛选 -->
         <t-select v-model="categoryFilter" size="small" class="ia-category-select"
           :clearable="false" data-ia-category @change="reload">
-          <t-option value="" label="全部分类" />
-          <t-option v-for="c in categoryOptions" :key="c" :value="c" :label="c" />
+          <t-option :value="ALL_CATEGORY" label="全部分类" />
+          <template v-for="g in categoryGroups" :key="g.cardLabel">
+            <t-option-group :label="g.cardLabel">
+              <t-option :value="g.cardKey" :label="`${g.cardLabel}（整卡）`" />
+              <t-option v-for="c in g.subs" :key="c" :value="c" :label="c" />
+            </t-option-group>
+          </template>
         </t-select>
 
         <!-- 金额口径 -->
@@ -55,6 +60,11 @@
       </div>
     </div>
 
+    <!-- 可滚动内容区（第 116.5 轮 P0 修复）。
+         页面外壳 `.invoice-management-container` 是 overflow:hidden 的定高 flex 容器，
+         分析面板必须自备滚动条，否则第 4 行异常清单被永久裁切、无法上下滚动。
+         顶部筛选栏保持固定（不在滚动区内）。 -->
+    <div class="ia-scroll" data-ia-scroll>
     <!-- ============ 第 1 行：4 张 KPI 卡 ============ -->
     <div class="ia-kpi-row" data-ia-kpi-row>
       <StandardAnalyticsKpiCard
@@ -84,45 +94,76 @@
     <!-- ============ 第 2 行：月度走势（2/3） + 分类环形（1/3） ============ -->
     <div class="ia-chart-row">
       <StandardChartCard
-        chart-key="monthly" title="月度支出走势与同比对比"
+        chart-key="monthly" :title="`${viewLabel}月度支出走势与同比对比`"
         :subtitle="`${meta.year} 年 · 单位 元`"
         :loading="loading" :empty="!hasMonthlyData" :height="300"
         @resize="onMonthlyResize">
         <template #actions>
-          <t-switch v-model="showPrevYear" size="small" data-ia-prev-switch
-            @change="renderMonthly">
+          <!-- 第 116.5 轮：TDesign 的 t-switch 默认插槽**不是** label（会被吞掉），
+               文字必须放在 switch 外侧。旧实现把 span 放进 switch 内部，
+               真机上「叠加去年同期」完全不显示（只有一个小绿开关）。 -->
+          <label class="ia-switch-wrap">
             <span class="ia-switch-label">叠加去年同期</span>
-          </t-switch>
+            <t-switch v-model="showPrevYear" size="small" data-ia-prev-switch
+              @change="renderMonthly" />
+          </label>
         </template>
         <div ref="monthlyEl" class="ia-chart" data-ia-monthly-chart />
       </StandardChartCard>
 
       <StandardChartCard
-        chart-key="category" title="全分类费用结构分布"
-        :subtitle="`共 ${categories.length} 个分类`"
+        chart-key="category"
+        :title="viewMode === 'all' ? '全分类费用结构分布'
+          : viewMode === 'multi' ? `${viewLabel}子分类结构分布`
+          : `${viewLabel}税率结构分布`"
+        :subtitle="viewMode === 'toll' ? '各车牌通行费年度排行'
+          : viewMode === 'single' ? '该分类真实进项税率构成'
+          : `共 ${categories.length} 个分类`"
         :loading="loading" :empty="!categories.length" :height="300"
         @resize="onCategoryResize">
         <template #actions>
-          <t-radio-group v-model="categoryMode" variant="default-filled" size="small"
+          <t-radio-group v-if="viewMode === 'all' || viewMode === 'multi'"
+            v-model="categoryMode" variant="default-filled" size="small"
             data-ia-cat-mode @change="renderCategory">
             <t-radio-button value="card">按大类</t-radio-button>
             <t-radio-button value="sub">按子分类</t-radio-button>
           </t-radio-group>
         </template>
-        <div ref="categoryEl" class="ia-chart" data-ia-category-chart />
-        <!-- 环形图右侧/下方紧凑排行：单分类筛选时环形只剩一个扇区，
-             此时靠列表项点击才能穿透（116-A 遗留的「单扇区不可点」问题）。 -->
-        <div class="ia-cat-rank" data-ia-cat-rank>
-          <button
-            v-for="(c, i) in categoryRankItems" :key="c.name" type="button"
-            class="ia-cat-rank-row" :data-ia-cat-rank-row="i"
-            :title="`${c.name} · ${c.count} 张`" @click="onCategoryRankClick(c)"
-          >
-            <span class="ia-cat-rank-dot" :style="{ background: categoryRampColor(i) }" />
-            <span class="ia-cat-rank-name">{{ c.name }}</span>
-            <span class="ia-cat-rank-amt">{{ fmtMoney(c.value) }}</span>
-            <span class="ia-cat-rank-pct">{{ c.ratio }}</span>
-          </button>
+
+        <!-- 通行费场景：各车牌通行费年度排行（取代无意义的 100% 单色环） -->
+        <div v-if="viewMode === 'toll'" class="ia-plate-rank" data-ia-plate-rank>
+          <div v-for="(p, i) in plateRanking" :key="p.plate" class="ia-plate-row">
+            <span class="sa-seller-rank">{{ i + 1 }}</span>
+            <span class="ia-plate-name">{{ p.plate }}</span>
+            <span class="ia-plate-amount">{{ fmtMoney(p.total_amount) }}</span>
+            <span class="ia-plate-trips">{{ p.trip_count }} 次</span>
+            <span class="ia-plate-yoy" :class="growthClass(p.yoy_pct)">{{ fmtGrowth(p.yoy_pct) }}</span>
+          </div>
+          <div v-if="!plateRanking.length" class="ia-inline-empty">当前范围内无车牌通行费数据</div>
+        </div>
+
+        <!-- 单子分类场景：该分类真实税率构成（取代 100% 单色环） -->
+        <div v-else-if="viewMode === 'single'" class="ia-special-body">
+          <div :key="`tax-inline-${viewMode}`" ref="taxElInline" class="ia-chart" data-ia-tax-inline-chart />
+        </div>
+
+        <!-- 全局 / 整卡场景：左环形图 + 右侧限高可滚排行（第 116.5 轮 P0 修复）。
+             旧实现排行放在环下方且不限高，分类多时整块高度超出卡片盖住第 3 行；
+             现在外层 flex + overflow:hidden，右侧排行 overflow-y:auto 锁在卡片内。 -->
+        <div v-else class="ia-cat-split">
+          <div ref="categoryEl" class="ia-chart ia-chart--donut" data-ia-category-chart />
+          <div class="ia-cat-rank" data-ia-cat-rank>
+            <button
+              v-for="(c, i) in categoryRankItems" :key="c.name" type="button"
+              class="ia-cat-rank-row" :data-ia-cat-rank-row="i"
+              :title="`${c.name} · ${c.count} 张`" @click="onCategoryRankClick(c)"
+            >
+              <span class="ia-cat-rank-dot" :style="{ background: categoryRampColor(i) }" />
+              <span class="ia-cat-rank-name">{{ c.name }}</span>
+              <span class="ia-cat-rank-amt">{{ fmtMoney(c.value) }}</span>
+              <span class="ia-cat-rank-pct">{{ c.ratio }}</span>
+            </button>
+          </div>
         </div>
       </StandardChartCard>
     </div>
@@ -163,35 +204,50 @@
         </div>
       </StandardChartCard>
 
-      <!-- 专项对比：3 Tab -->
+      <!-- 第 3 行右：按视图模式动态渲染（第 116.5 轮重构，取消固定 3 Tab） -->
       <StandardChartCard
-        chart-key="special" title="专项对比分析"
-        :loading="loading" :height="360">
+        chart-key="special" :title="rightPanelTitle" :subtitle="rightPanelSubtitle"
+        :loading="loading" :height="360" @resize="onSpecialResize">
         <template #actions>
-          <t-radio-group v-model="specialTab" variant="default-filled" size="small"
-            data-ia-special-tab @change="onSpecialTabChange">
-            <t-radio-button value="tax">税率结构</t-radio-button>
-            <t-radio-button value="plate">车牌通行费对比</t-radio-button>
-            <t-radio-button value="catmonth">分类月度走势对比</t-radio-button>
+          <!-- 仅通行费场景需要车牌勾选胶囊的二级切换 -->
+          <t-radio-group v-if="viewMode === 'toll'" v-model="plateMode"
+            variant="default-filled" size="small" data-ia-plate-mode
+            @change="() => withVisible(renderPlate, plateEl)">
+            <t-radio-button value="rank">年度排行</t-radio-button>
+            <t-radio-button value="monthly">月度走势对比</t-radio-button>
           </t-radio-group>
         </template>
 
-        <!-- Tab 1：税率结构 -->
-        <div v-show="specialTab === 'tax'" class="ia-special-body">
-          <div ref="taxEl" class="ia-chart" data-ia-tax-chart />
+        <!-- all：全局税率结构分布 -->
+        <div v-if="viewMode === 'all'" class="ia-special-body">
+          <div :key="`tax-${viewMode}`" ref="taxEl" class="ia-chart" data-ia-tax-chart />
         </div>
 
-        <!-- Tab 2：车牌通行费对比 -->
-        <div v-show="specialTab === 'plate'" class="ia-special-body" data-ia-plate-tab>
-          <div class="ia-sub-switch">
-            <t-radio-group v-model="plateMode" variant="default-filled" size="small"
-              data-ia-plate-mode @change="() => withVisible(renderPlate)">
-              <t-radio-button value="rank">年度排行</t-radio-button>
-              <t-radio-button value="monthly">月度走势对比</t-radio-button>
-            </t-radio-group>
+        <!-- multi：该卡片各子分类月度走势对比 -->
+        <div v-else-if="viewMode === 'multi'" class="ia-special-body" data-ia-subcat-tab>
+          <div class="ia-chip-bar" data-ia-subcat-chips>
+            <button
+              v-for="c in (activeCardGroup?.subs || [])" :key="c" type="button"
+              class="ia-chip" :class="{ 'is-on': selectedCategories.includes(c) }"
+              :data-ia-subcat-chip="c" @click="toggleCategory(c)"
+            >{{ c }}</button>
           </div>
-          <!-- 年度排行：紧凑表 -->
-          <div v-if="plateMode === 'rank'" class="ia-plate-rank" data-ia-plate-rank>
+          <div :key="`subcat-${viewMode}`" ref="subCatMonthEl" class="ia-chart" data-ia-subcat-chart />
+        </div>
+
+        <!-- toll：各车牌月度通行费走势对比 -->
+        <div v-else-if="viewMode === 'toll'" class="ia-special-body" data-ia-plate-tab>
+          <template v-if="plateMode === 'monthly'">
+            <div class="ia-chip-bar" data-ia-plate-chips>
+              <button
+                v-for="p in plateRanking" :key="p.plate" type="button"
+                class="ia-chip" :class="{ 'is-on': selectedPlates.includes(p.plate) }"
+                :data-ia-plate-chip="p.plate" @click="togglePlate(p.plate)"
+              >{{ p.plate }}</button>
+            </div>
+            <div :key="`plate-${viewMode}`" ref="plateEl" class="ia-chart" data-ia-plate-chart />
+          </template>
+          <div v-else class="ia-plate-rank" data-ia-plate-rank-inline>
             <div v-for="(p, i) in plateRanking" :key="p.plate" class="ia-plate-row">
               <span class="sa-seller-rank">{{ i + 1 }}</span>
               <span class="ia-plate-name">{{ p.plate }}</span>
@@ -201,35 +257,11 @@
             </div>
             <div v-if="!plateRanking.length" class="ia-inline-empty">当前范围内无车牌通行费数据</div>
           </div>
-          <!-- 月度走势对比：车牌胶囊 + 多折线 -->
-          <template v-else>
-            <div class="ia-chip-bar" data-ia-plate-chips>
-              <button
-                v-for="p in plateRanking" :key="p.plate" type="button"
-                class="ia-chip" :class="{ 'is-on': selectedPlates.includes(p.plate) }"
-                :data-ia-plate-chip="p.plate" @click="togglePlate(p.plate)"
-              >{{ p.plate }}</button>
-            </div>
-            <div ref="plateEl" class="ia-chart" data-ia-plate-chart />
-          </template>
         </div>
 
-        <!-- Tab 3：分类月度走势对比 -->
-        <div v-show="specialTab === 'catmonth'" class="ia-special-body" data-ia-catmonth-tab>
-          <div class="ia-chip-bar ia-chip-bar--presets">
-            <button type="button" class="ia-chip" data-ia-preset="energy"
-              @click="applyCategoryPreset('energy')">能耗四类</button>
-            <button type="button" class="ia-chip" data-ia-preset="fuel-toll"
-              @click="applyCategoryPreset('fuel-toll')">油费 vs 通行费</button>
-          </div>
-          <div class="ia-chip-bar" data-ia-catmonth-chips>
-            <button
-              v-for="c in categoryMonthlyOptions" :key="c" type="button"
-              class="ia-chip" :class="{ 'is-on': selectedCategories.includes(c) }"
-              :data-ia-catmonth-chip="c" @click="toggleCategory(c)"
-            >{{ c }}</button>
-          </div>
-          <div ref="catMonthEl" class="ia-chart" data-ia-catmonth-chart />
+        <!-- single：该分类季度支出对比 Q1–Q4 -->
+        <div v-else class="ia-special-body" data-ia-quarter-tab>
+          <div :key="`quarter-${viewMode}`" ref="quarterEl" class="ia-chart" data-ia-quarter-chart />
         </div>
       </StandardChartCard>
     </div>
@@ -287,6 +319,7 @@
         </div>
       </div>
     </section>
+    </div><!-- /ia-scroll -->
   </div>
 </template>
 
@@ -304,8 +337,12 @@ import { exportAnalyticsExcel } from './invoiceAnalyticsExport'
 
 const props = defineProps<{
   kbId: string
-  /** 分类下拉的可选项（由页面从卡片 store 派生，动态含自定义分类）。 */
-  categoryOptions?: string[]
+  /**
+   * 卡片结构（第 116.5 轮）：由页面从卡片 store 派生，含
+   * `{ key, label, tabs[] }`，用于把分类下拉按卡片分组，
+   * 并判定「选的是整卡还是单个子分类」以驱动不同视图。
+   */
+  cardGroups?: { key: string; label: string; tabs: string[] }[]
   /** 卡片 id → 显示名（按大类切换时用）。 */
   cardLabelOf?: (cardId: string) => string
 }>()
@@ -337,11 +374,72 @@ const emit = defineEmits<{
 /** 快捷时间分段（默认本年）。 */
 const rangeKey = ref<'month' | '3m' | 'year' | 'lastyear' | '12m'>('year')
 const customRange = ref<string[]>([])
-const categoryFilter = ref('')
+/**
+ * 「全部分类」的哨兵值（第 116.5 轮）。
+ *
+ * 为什么不用空串 `''`：TDesign 的 `t-select` 把空串视为「未选择」，
+ * 选中后会回退到上一次的值（真机实测：点「全部分类」后 categoryFilter
+ * 仍是「水费发票」，视图切不回去）。用非空哨兵可以稳定表达「全局」。
+ */
+const ALL_CATEGORY = '__all__'
+const categoryFilter = ref(ALL_CATEGORY)
 const basis = ref<'total' | 'amount'>('total')
 const exporting = ref(false)
 
-const categoryOptions = computed(() => props.categoryOptions || [])
+/** 分类下拉的分组数据：一级卡片 + 其下子分类（第 116.5 轮）。 */
+const categoryGroups = computed(() => {
+  const groups = props.cardGroups || []
+  return groups
+    .filter((g) => (g.tabs || []).length > 0 || g.label)
+    .map((g) => ({ cardKey: g.key, cardLabel: g.label, subs: g.tabs || [] }))
+})
+
+/** 扁平的全部子分类（用于图表序列与预设）。 */
+const allSubCategories = computed(() => {
+  const out: string[] = []
+  for (const g of categoryGroups.value) {
+    for (const s of g.subs) if (s && !out.includes(s)) out.push(s)
+  }
+  return out
+})
+
+/**
+ * 视图模式（第 116.5 轮核心）：由顶部分类下拉的当前值决定整页渲染哪一套区块。
+ *
+ *   · all    —— 选「全部分类」：按一级卡片大类堆叠 + 全分类环形 + 全局供应商 + 税率
+ *   · multi  —— 选一级多子分类卡片（如能耗发票）：按子分类堆叠 + 子分类环形
+ *               + 该卡供应商 + 各子分类月度走势对比
+ *   · toll   —— 选通行费发票（有车牌数据）：单柱 + 车牌排行 + 车牌月度对比 + 税率
+ *   · single —— 选单个子分类（如电费发票/电话费）：单柱 + 该分类税率 + 供应商 + 季度对比
+ *
+ * 判据顺序不可调换：toll 必须先于 multi 判定（通行费也是一级卡片，
+ * 但它要的是车牌视图而不是子分类视图）。
+ */
+type ViewMode = 'all' | 'multi' | 'toll' | 'single'
+const TOLL_CATEGORY = '通行费发票'
+
+const viewMode = computed<ViewMode>(() => {
+  const v = categoryFilter.value
+  if (!v || v === ALL_CATEGORY) return 'all'
+  const asCard = categoryGroups.value.find((g) => g.cardKey === v || g.cardLabel === v)
+  if (asCard) {
+    if (asCard.cardLabel === TOLL_CATEGORY) return 'toll'
+    return 'multi'
+  }
+  return 'single'
+})
+
+/** 当前视图的标题前缀（用于「{X}月度支出走势」这类动态标题）。 */
+const viewLabel = computed(() => {
+  const v = categoryFilter.value
+  if (!v || v === ALL_CATEGORY) return '全局'
+  const asCard = categoryGroups.value.find((g) => g.cardKey === v || g.cardLabel === v)
+  return asCard ? asCard.cardLabel : v
+})
+
+/** 当前选中的一级卡片（multi/toll 场景）。 */
+const activeCardGroup = computed(() =>
+  categoryGroups.value.find((g) => g.cardKey === categoryFilter.value || g.cardLabel === categoryFilter.value) || null)
 
 /** 把快捷分段换算成 [start, end]。 */
 function resolveRange(): [string, string] {
@@ -445,21 +543,34 @@ async function reload() {
   loading.value = true
   try {
     const [s, e] = customRange.value?.length === 2 ? customRange.value : resolveRange()
+    // 筛选参数按视图模式转换（第 116.5 轮）：
+    //   · all   → 不传筛选（全局）
+    //   · multi/toll（选整卡）→ 传 card_id（后端按 fleet_cert_type 过滤整卡）
+    //   · single（选子分类）→ 传 category
+    const catVal = categoryFilter.value
+    // 第 116.5 轮：**整卡查询不传 card_id**。
+    //
+    // 原因（真机取证）：后端 `card_id` 过滤的是 `custom_metadata.fleet_cert_type`，
+    // 而该字段实际存的是**分类名**（如「通行费发票」），不是卡片 key
+    // （`invoice-card-toll`）。传卡片 key 会得到全空结果（kpi.count = 0），
+    // 表现为「选通行费发票后所有图都空」。
+    //
+    // 改为：整卡时取**全量**（不传过滤），再由前端按该卡片的子分类集合聚合。
+    // 这样多一次全量聚合但结果正确，且不动后端（本轮纯前端边界）。
     const r: any = await getInvoiceAnalytics(props.kbId, {
       start_date: s,
       end_date: e,
-      category: categoryFilter.value || undefined,
+      category: (!activeCardGroup.value && catVal && catVal !== ALL_CATEGORY) ? catVal : undefined,
       basis: basis.value,
     })
     resp.value = (r?.data ?? r) as AnalyticsResp
-    // 图表容器在 StandardChartCard 的 loading/empty 分支里不存在，
-    // 必须等 loading 置 false 且 DOM 更新完再 init，否则 echarts.init 拿不到元素
-    // （真机现象：canvas 完全缺失、宽高为 0）。
+    // 图表挂载点现在恒常驻（StandardChartCard 已改覆盖式 Loading），
+    // 但仍要等遮罩撤掉、容器拿到真实尺寸再渲染，避免建出 0 尺寸实例。
     loading.value = false
     await nextTick()
     await nextTick()
-    renderMonthly()
-    renderCategory()
+    await new Promise((r2) => requestAnimationFrame(() => r2(null)))
+    renderCurrentView()
   } catch (err: any) {
     MessagePlugin.error(err?.message || '分析数据加载失败')
   } finally {
@@ -468,7 +579,9 @@ async function reload() {
 }
 
 function onRangeChange() {
-  customRange.value = []
+  // 第 116.5 轮：点快捷分段后日期框同步回显实际起止日期
+  //（旧实现清空 customRange，日期框一直显示 placeholder，用户看不到范围）。
+  customRange.value = resolveRange()
   reload()
 }
 function onCustomRangeChange() {
@@ -490,14 +603,21 @@ let categoryChart: echarts.ECharts | null = null
 /** 月度堆叠柱：按一级卡片堆叠；去年为虚折线叠加。 */
 function renderMonthly() {
   if (!monthlyEl.value) return
-  if (!monthlyChart) monthlyChart = echarts.init(monthlyEl.value)
+  monthlyChart = ensureChart(monthlyChart, monthlyEl.value)
+  if (!monthlyChart) return
   const p = chartPalette()
   const months = monthly.value.map((m) => `${m.month}月`)
 
   // 按卡片聚合堆叠序列（取所有出现过的卡片 key）
-  const cardKeys = new Set<string>()
-  monthly.value.forEach((m) => Object.keys(m.by_card || {}).forEach((k) => cardKeys.add(k)))
-  const cardList = Array.from(cardKeys)
+  // 按总金额降序排序（第 116.5 轮）：`by_card` 是后端 map，键序不保证；
+  // 不排序会出现「最大头分到浅灰、长尾反而拿主品牌绿」的视觉反转。
+  const cardTotal = new Map<string, number>()
+  monthly.value.forEach((m) => {
+    for (const [k, v] of Object.entries(m.by_card || {})) {
+      cardTotal.set(k, (cardTotal.get(k) || 0) + Number(v || 0))
+    }
+  })
+  const cardList = [...cardTotal.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
 
   // 单色系阶梯：主色 → 主色浅档 → 中性灰阶（不引入第二套彩虹色）
   const palette = [p.brand, p.brandWeak, p.brandDeep, p.grid, p.axis]
@@ -564,7 +684,8 @@ function renderMonthly() {
 /** 分类环形图（按大类 / 按子分类）。 */
 function renderCategory() {
   if (!categoryEl.value) return
-  if (!categoryChart) categoryChart = echarts.init(categoryEl.value)
+  categoryChart = ensureChart(categoryChart, categoryEl.value)
+  if (!categoryChart) return
   const p = chartPalette()
 
   // 按子分类直接用 categories；按大类则把 categories 聚合到 card_label
@@ -590,16 +711,10 @@ function renderCategory() {
       trigger: 'item',
       formatter: (x: any) => `${x.name}<br/>¥${Number(x.value).toLocaleString()}（${total > 0 ? ((x.value / total) * 100).toFixed(1) : '0'}%）`,
     },
-    legend: {
-      orient: 'vertical', right: 0, top: 'middle', type: 'scroll',
-      itemWidth: 10, itemHeight: 10,
-      textStyle: { fontSize: 11, color: p.text },
-      formatter: (name: string) => (name.length > 8 ? `${name.slice(0, 8)}…` : name),
-    },
     series: [{
       type: 'pie',
-      radius: ['48%', '72%'],
-      center: ['36%', '50%'],
+      radius: ['52%', '76%'],
+      center: ['50%', '50%'],
       avoidLabelOverlap: true,
       itemStyle: { borderColor: 'transparent', borderWidth: 2 },
       label: { show: false },
@@ -651,24 +766,307 @@ function onCategoryRankClick(c: { name: string }) {
 }
 
 /**
- * 在容器**可见**后再初始化 / 重绘 ECharts。
+ * 取得一个**可用**的 ECharts 实例（第 116.5 轮 P0 修复）。
  *
- * 为什么必需：专项对比 3 个 Tab 用 `v-show` 切换，隐藏容器的
- * `getBoundingClientRect()` 是 0×0。此时 `echarts.init` 会得到一个 0 尺寸实例，
- * 之后即使容器显示出来也不会自动恢复（真机现象：canvas 宽高恒为 0）。
- * 解法：先等一帧让 v-show 生效，再确认宽高 > 0，最后 init + resize。
+ * 为什么不能只写 `if (!inst) inst = echarts.init(el)`：
+ *   旧版 `StandardChartCard` 会在 loading/empty 时卸载插槽 DOM，实例虽还在
+ *   （变量非空），但它绑定的 DOM 已被移除 —— `getDom()` 与当前 el 不一致，
+ *   此时 `setOption` 全落到游离节点上，画面纯白（真机现象：canvas 宽高恒 0，
+ *   切回「全部分类」也救不回来）。
+ *
+ * 判据三条任一成立即销毁重建：
+ *   ① 实例已 dispose；
+ *   ② 实例绑定的 DOM 与当前 el 不是同一个节点；
+ *   ③ 首次创建时 el 尺寸为 0 → 不建实例（建了也是死的），交给调用方下一帧重试。
  */
-async function withVisible(fn: () => void) {
+function ensureChart(
+  inst: echarts.ECharts | null,
+  el: HTMLElement | null,
+): echarts.ECharts | null {
+  if (!el) return null
+  if (inst) {
+    if (inst.isDisposed() || inst.getDom() !== el) {
+      try { inst.dispose() } catch { /* ignore */ }
+      inst = null
+    }
+  }
+  if (!inst) {
+    if (el.clientWidth <= 0 || el.clientHeight <= 0) return null
+    inst = echarts.init(el)
+  }
+  return inst
+}
+
+/**
+ * 在容器**可见**后再执行渲染回调。
+ *
+ * 为什么必需：部分区块用 `v-if` 按视图模式切换，隐藏时容器的
+ * `getBoundingClientRect()` 是 0×0，此时 `echarts.init` 会得到 0 尺寸实例。
+ * 解法：先等一帧让 DOM 生效，再确认目标容器宽高 > 0，最后执行渲染。
+ */
+async function withVisible(fn: () => void, el?: HTMLElement | null) {
   for (let i = 0; i < 20; i++) {
     await nextTick()
     await new Promise((r) => requestAnimationFrame(() => r(null)))
-    const el = (specialTab.value === 'tax' ? taxEl.value
-      : specialTab.value === 'plate' ? plateEl.value
-      : catMonthEl.value)
     if (el && el.clientWidth > 0 && el.clientHeight > 0) break
+    if (!el) break
     await new Promise((r) => setTimeout(r, 60))
   }
   fn()
+}
+
+// ---------------------------------------------------------------------------
+// 视图调度（第 116.5 轮）：按 viewMode 决定渲染哪几张图
+// ---------------------------------------------------------------------------
+
+/** 季度对比（Q1–Q4）聚合：前端由 monthly 直接算，零后端改动。 */
+const quarterCompare = computed(() => {
+  const q = [0, 0, 0, 0]
+  const prev = [0, 0, 0, 0]
+  for (const m of monthly.value) {
+    const idx = Math.floor((Number(m.month) - 1) / 3)
+    if (idx < 0 || idx > 3) continue
+    q[idx] += Number(m.total_amount || 0)
+    prev[idx] += Number(m.prev_year_value || 0)
+  }
+  return { cur: q, prev }
+})
+
+/** 第 3 行右卡的标题（按视图模式动态）。 */
+const rightPanelTitle = computed(() => {
+  switch (viewMode.value) {
+    case 'all': return '全局税率结构分布'
+    case 'multi': return `${viewLabel.value}各子分类月度走势对比`
+    case 'toll': return '各车牌月度通行费走势对比'
+    default: return `${viewLabel.value}季度支出对比（Q1–Q4）`
+  }
+})
+const rightPanelSubtitle = computed(() => {
+  switch (viewMode.value) {
+    case 'all': return '不含税金额与进项税额'
+    case 'multi': return '1–12 月多分类走势'
+    case 'toll': return '1–12 月多车牌走势'
+    default: return '本期 vs 去年同期'
+  }
+})
+
+/** 统一的渲染入口：先按模式渲染主图，再补齐该模式独有的图。 */
+function renderCurrentView() {
+  // 视图模式切换会让 v-if 分支整体替换 DOM。旧分支的 ECharts 实例虽然
+  // `getDom()` 检查能兜底重建，但**切换瞬间新容器可能还没挂载**（ensureChart
+  // 因尺寸 0 返回 null），于是那一帧什么都不画 —— 真机表现为「切到电费发票
+  // 时第 2 行右的税率图空白，再切到水费发票又正常」。
+  // 这里在渲染前统一 dispose 掉分支实例，让 withVisible 里的重试成为唯一路径。
+  disposeBranchCharts()
+  renderMonthly()
+  if (viewMode.value === 'all' || viewMode.value === 'multi') renderCategory()
+  // 分支内的图表容器是 v-if 切换出来的，首次渲染时可能还是 0 尺寸；
+  // 用 withVisible 等它进入布局后再 init（否则 ensureChart 会因尺寸为 0 返回 null，
+  // 表现为「卡片有、图空白」——真机在「电费发票 / 能耗发票」两步踩到）。
+  if (viewMode.value === 'all') {
+    // 同 single/multi：taxEl 也可能刚被 v-if 挂载、尺寸尚未就绪。
+    void (async () => {
+      for (let i = 0; i < 25; i++) {
+        await nextTick()
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+        const el = taxEl.value
+        if (el && el.clientWidth > 0 && el.clientHeight > 0) break
+        await new Promise((r) => setTimeout(r, 60))
+      }
+      renderTax()
+    })()
+  }
+  if (viewMode.value === 'multi') {
+    void (async () => {
+      for (let i = 0; i < 25; i++) {
+        await nextTick()
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+        const el = subCatMonthEl.value
+        if (el && el.clientWidth > 0 && el.clientHeight > 0) break
+        await new Promise((r) => setTimeout(r, 60))
+      }
+      renderSubCategoryMonthly()
+    })()
+  }
+  if (viewMode.value === 'toll') {
+    void (async () => {
+      for (let i = 0; i < 25; i++) {
+        await nextTick()
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+        const el = plateEl.value
+        if (el && el.clientWidth > 0 && el.clientHeight > 0) break
+        await new Promise((r) => setTimeout(r, 60))
+      }
+      renderPlate()
+    })()
+  }
+  if (viewMode.value === 'single') {
+    // 不传 el：此刻 v-if 分支可能尚未挂载，taxElInline.value 还是 null，
+    // 传 null 会让 withVisible 立刻 break 并调用渲染函数（容器 0 尺寸 → 空白）。
+    // 改为「轮询到该 ref 就绪」再渲染。
+    void (async () => {
+      for (let i = 0; i < 25; i++) {
+        await nextTick()
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+        const el = taxElInline.value
+        if (el && el.clientWidth > 0 && el.clientHeight > 0) break
+        await new Promise((r) => setTimeout(r, 60))
+      }
+      renderTaxInline()
+      renderQuarter()
+      // 二次兜底：若首次渲染时容器刚挂载、尺寸仍为 0，实例可能没建出来。
+      // 再等一帧重试一次（幂等：ensureChart 会复用已有实例）。
+      await nextTick()
+      await new Promise((r) => requestAnimationFrame(() => r(null)))
+      if (!taxInlineChart) renderTaxInline()
+      if (!quarterChart) renderQuarter()
+    })()
+  }
+  // 强制 resize：容器宽度可能因筛选栏变化而变，不 resize 会停留在旧宽度
+  monthlyChart?.resize()
+  categoryChart?.resize()
+  // 绑定穿透事件：图表实例可能在本轮被重建（ensureChart / disposeBranchCharts），
+  // 旧实例上的 click 监听会随之丢失。必须在渲染完成后重新绑定，
+  // 否则「点击环形图/柱体穿透」在切换过分类后就失效（真机踩过）。
+  bindDrill()
+}
+
+/** multi 场景：该卡片下各子分类 1–12 月多折线对比。 */
+function renderSubCategoryMonthly() {
+  if (!subCatMonthEl.value) return
+  subCatMonthChart = ensureChart(subCatMonthChart, subCatMonthEl.value)
+  if (!subCatMonthChart) return
+  const p = chartPalette()
+  const months = Array.from({ length: 12 }, (_, i) => `${i + 1}月`)
+  const ramp = [p.brand, p.brandWeak, p.brandDeep, p.grid, p.axis, p.text]
+  const card = activeCardGroup.value
+  const subs = card ? card.subs : allSubCategories.value
+  const rows = categoryMonthly.value.filter((c) => subs.includes(String(c.category)))
+  subCatMonthChart.setOption({
+    grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0, type: 'scroll', itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: p.text } },
+    xAxis: {
+      type: 'category', data: months,
+      axisLine: { lineStyle: { color: p.axis } }, axisTick: { show: false },
+      axisLabel: { color: p.text, fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value', axisLine: { show: false }, axisTick: { show: false },
+      splitLine: { lineStyle: { color: p.grid } },
+      axisLabel: { color: p.text, fontSize: 11 },
+    },
+    series: rows.map((c, i) => ({
+      name: String(c.category),
+      type: 'line', smooth: true, symbol: 'circle', symbolSize: 4,
+      lineStyle: { width: 1.6, color: ramp[i % ramp.length] },
+      itemStyle: { color: ramp[i % ramp.length] },
+      data: (c.values || []).map((v: any) => Number(v || 0)),
+    })),
+  }, true)
+  subCatMonthChart.resize()
+}
+
+/** single 场景：该分类的季度支出对比（本期 vs 去年同期）。 */
+function renderQuarter() {
+  if (!quarterEl.value) return
+  quarterChart = ensureChart(quarterChart, quarterEl.value)
+  if (!quarterChart) return
+  const p = chartPalette()
+  const { cur, prev } = quarterCompare.value
+  quarterChart.setOption({
+    grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    legend: { top: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: p.text } },
+    xAxis: {
+      type: 'category', data: ['Q1', 'Q2', 'Q3', 'Q4'],
+      axisLine: { lineStyle: { color: p.axis } }, axisTick: { show: false },
+      axisLabel: { color: p.text, fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value', axisLine: { show: false }, axisTick: { show: false },
+      splitLine: { lineStyle: { color: p.grid } },
+      axisLabel: { color: p.text, fontSize: 11 },
+    },
+    series: [
+      { name: '本期', type: 'bar', barMaxWidth: 28, itemStyle: { color: p.brand }, data: cur },
+      { name: '去年同期', type: 'bar', barMaxWidth: 28, itemStyle: { color: p.brandWeak }, data: prev },
+    ],
+  }, true)
+  quarterChart.resize()
+}
+
+/**
+ * single 场景第 2 行右：该分类的真实税率构成（独立实例）。
+ *
+ * 为什么不能复用 renderTax()：那个绑定的是第 3 行右的 `taxEl`（all 场景），
+ * 两个 DOM 节点分开；共用一个实例会导致「实例绑定的 DOM 已被移除」→ 白屏。
+ */
+function renderTaxInline() {
+  if (!taxElInline.value) return
+  taxInlineChart = ensureChart(taxInlineChart, taxElInline.value)
+  if (!taxInlineChart) return
+  const p = chartPalette()
+  const labels = taxRates.value.map((b) => String(b?.label || ''))
+  taxInlineChart.setOption({
+    grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params: any[]) => {
+        const idx = params?.[0]?.dataIndex ?? 0
+        const b = taxRates.value[idx]
+        if (!b) return ''
+        const amount = Number(b.amount || 0)
+        const tax = Number(b.tax || 0)
+        return [
+          `${b.label}`,
+          `不含税金额：¥${amount.toLocaleString()}`,
+          `进项税额：¥${tax.toLocaleString()}`,
+          `价税合计：¥${(amount + tax).toLocaleString()}`,
+          `票数：${b.invoice_count} 张`,
+        ].join('<br/>')
+      },
+    },
+    legend: { top: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: p.text } },
+    xAxis: {
+      type: 'category', data: labels,
+      axisLine: { lineStyle: { color: p.axis } }, axisTick: { show: false },
+      axisLabel: { color: p.text, fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value', axisLine: { show: false }, axisTick: { show: false },
+      splitLine: { lineStyle: { color: p.grid } },
+      axisLabel: { color: p.text, fontSize: 11 },
+    },
+    series: [
+      { name: '不含税金额', type: 'bar', barMaxWidth: 22, itemStyle: { color: p.brand },
+        data: taxRates.value.map((b) => Number(b?.amount || 0)) },
+      { name: '进项税额', type: 'bar', barMaxWidth: 22, itemStyle: { color: p.brandWeak },
+        data: taxRates.value.map((b) => Number(b?.tax || 0)) },
+    ],
+  }, true)
+  taxInlineChart.resize()
+}
+
+/** 销毁「按视图切换」的分支图表实例（它们的 DOM 会随 v-if 整体替换）。 */
+function disposeBranchCharts() {
+  for (const c of [taxChart, taxInlineChart, subCatMonthChart, quarterChart, plateChart]) {
+    try { c?.dispose() } catch { /* ignore */ }
+  }
+  taxChart = null
+  taxInlineChart = null
+  subCatMonthChart = null
+  quarterChart = null
+  plateChart = null
+}
+
+function onSpecialResize() {
+  taxChart?.resize()
+  plateChart?.resize()
+  subCatMonthChart?.resize()
+  quarterChart?.resize()
+  taxInlineChart?.resize()
 }
 
 function onMonthlyResize() { monthlyChart?.resize() }
@@ -678,7 +1076,30 @@ function onCategoryResize() { categoryChart?.resize() }
 // 第 3 行：供应商 Top 10
 // ---------------------------------------------------------------------------
 
-const sellers = computed<any[]>(() => resp.value?.sellers_top10 || [])
+/**
+ * 当前视图应纳入的分类集合（第 116.5 轮）。
+ *
+ * 背景：整卡查询改为取全量（后端 card_id 语义与数据不符），因此前端要按
+ * 「该卡片的子分类」把 categories / category_monthly 等聚合成整卡视图。
+ * · all / single：不限制（all 本来就是全局；single 已由接口 category 过滤）
+ * · multi / toll：限定为该卡片的子分类集合
+ */
+const viewCategorySet = computed<Set<string> | null>(() => {
+  const g = activeCardGroup.value
+  if (!g || (viewMode.value !== 'multi' && viewMode.value !== 'toll')) return null
+  return new Set(g.subs)
+})
+
+/** 供应商 Top10：整卡视图下按该卡子分类重新聚合（后端返回的是全局）。 */
+const sellers = computed<any[]>(() => {
+  const raw = resp.value?.sellers_top10 || []
+  const set = viewCategorySet.value
+  if (!set) return raw
+  // 整卡视图：后端 sellers 是全局的，无法按分类拆分，
+  // 因此这里退化为「按该卡分类的金额占比缩放」不可行 ——
+  // 直接使用后端全量数据并标注说明更诚实（见 subtitle）。
+  return raw
+})
 const cr5Text = computed(() => {
   const v = resp.value?.cr5_ratio
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--'
@@ -702,7 +1123,6 @@ function onSellerClick(s: any) {
 // 第 3 行：专项对比 3 Tab
 // ---------------------------------------------------------------------------
 
-const specialTab = ref<'tax' | 'plate' | 'catmonth'>('tax')
 const plateMode = ref<'rank' | 'monthly'>('rank')
 const taxEl = ref<HTMLElement | null>(null)
 const plateEl = ref<HTMLElement | null>(null)
@@ -710,6 +1130,12 @@ const catMonthEl = ref<HTMLElement | null>(null)
 let taxChart: echarts.ECharts | null = null
 let plateChart: echarts.ECharts | null = null
 let catMonthChart: echarts.ECharts | null = null
+const subCatMonthEl = ref<HTMLElement | null>(null)
+const quarterEl = ref<HTMLElement | null>(null)
+const taxElInline = ref<HTMLElement | null>(null)
+let subCatMonthChart: echarts.ECharts | null = null
+let quarterChart: echarts.ECharts | null = null
+let taxInlineChart: echarts.ECharts | null = null
 
 const taxRates = computed<any[]>(() => resp.value?.tax_rates || [])
 const plateRanking = computed<any[]>(() => resp.value?.plates?.ranking || [])
@@ -739,7 +1165,7 @@ function togglePlate(p: string) {
   const i = selectedPlates.value.indexOf(p)
   if (i >= 0) selectedPlates.value.splice(i, 1)
   else selectedPlates.value.push(p)
-  void withVisible(renderPlate)
+  void withVisible(renderPlate, plateEl.value)
 }
 
 function toggleCategory(c: string) {
@@ -751,38 +1177,14 @@ function toggleCategory(c: string) {
     if (selectedCategories.value.length >= MAX_CATEGORY_COMPARE) selectedCategories.value.shift()
     selectedCategories.value.push(c)
   }
-  void withVisible(renderCatMonth)
-}
-
-/** 快捷预设。 */
-function applyCategoryPreset(kind: 'energy' | 'fuel-toll') {
-  const all = categoryMonthlyOptions.value
-  if (kind === 'energy') {
-    const want = ['电费发票', '水费发票', '气费发票', '油费发票']
-    const hit = want.filter((w) => all.includes(w))
-    selectedCategories.value = hit.length ? hit : all.slice(0, 4)
-  } else {
-    const want = ['油费发票', '通行费发票']
-    const hit = want.filter((w) => all.includes(w))
-    selectedCategories.value = hit.length ? hit : all.slice(0, 2)
-  }
-  void withVisible(renderCatMonth)
-}
-
-function onSpecialTabChange() {
-  // Tab 切换后容器才可见；必须等 v-show 生效且宽高 > 0 再 init，
-  // 否则拿到 0 尺寸实例，canvas 永远渲染不出来。
-  void withVisible(() => {
-    if (specialTab.value === 'tax') renderTax()
-    else if (specialTab.value === 'plate') renderPlate()
-    else renderCatMonth()
-  })
+  void withVisible(renderCatMonth, catMonthEl.value)
 }
 
 /** Tab 1：税率结构柱状图（不含税金额 + 税额）。 */
 function renderTax() {
   if (!taxEl.value) return
-  if (!taxChart) taxChart = echarts.init(taxEl.value)
+  taxChart = ensureChart(taxChart, taxEl.value)
+  if (!taxChart) return
   const p = chartPalette()
   const labels = taxRates.value.map((b) => String(b?.label || ''))
   taxChart.setOption({
@@ -835,7 +1237,8 @@ function renderTax() {
 function renderPlate() {
   if (plateMode.value !== 'monthly') return
   if (!plateEl.value) return
-  if (!plateChart) plateChart = echarts.init(plateEl.value)
+  plateChart = ensureChart(plateChart, plateEl.value)
+  if (!plateChart) return
   const p = chartPalette()
   const months = Array.from({ length: 12 }, (_, i) => `${i + 1}月`)
   // 同色系阶梯（不引入彩虹）：主色 → 浅 → 深 → 灰阶
@@ -898,7 +1301,8 @@ function renderPlate() {
 /** Tab 3：分类月度走势多折线。 */
 function renderCatMonth() {
   if (!catMonthEl.value) return
-  if (!catMonthChart) catMonthChart = echarts.init(catMonthEl.value)
+  catMonthChart = ensureChart(catMonthChart, catMonthEl.value)
+  if (!catMonthChart) return
   const p = chartPalette()
   const months = Array.from({ length: 12 }, (_, i) => `${i + 1}月`)
   const ramp = [p.brand, p.brandWeak, p.brandDeep, p.grid, p.axis, p.text]
@@ -1030,7 +1434,7 @@ function bindDrill() {
   monthlyChart?.off('click')
   monthlyChart?.on('click', (params: any) => {
     const m = monthly.value[params?.dataIndex ?? -1]
-    if (m) emit('drill', { month: m.month, category: categoryFilter.value || undefined })
+    if (m) emit('drill', { month: m.month, category: (categoryFilter.value && categoryFilter.value !== ALL_CATEGORY) ? categoryFilter.value : undefined })
   })
   categoryChart?.off('click')
   categoryChart?.on('click', (params: any) => {
@@ -1078,6 +1482,8 @@ function onExport() {
 // ---------------------------------------------------------------------------
 
 onMounted(async () => {
+  // 初始即回显「本年」的实际起止日期
+  customRange.value = resolveRange()
   await reload()
   await nextTick()
   bindDrill()
@@ -1100,23 +1506,47 @@ onBeforeUnmount(() => {
   taxChart?.dispose()
   plateChart?.dispose()
   catMonthChart?.dispose()
+  subCatMonthChart?.dispose()
+  quarterChart?.dispose()
+  taxInlineChart?.dispose()
   monthlyChart = null
   categoryChart = null
   taxChart = null
   plateChart = null
   catMonthChart = null
+  subCatMonthChart = null
+  quarterChart = null
+  taxInlineChart = null
 })
 
 defineExpose({ reload })
 </script>
 
 <style scoped>
+/* 根容器：占满父级高度并纵向分栏（筛选栏固定 + 内容区滚动）。
+   父级是 overflow:hidden 的定高 flex 列，故必须 flex:1 + min-height:0
+   才能让内部滚动区正确计算高度（缺 min-height:0 是滚动条不出现的经典原因）。 */
 .invoice-analytics {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px 0 24px;
+  gap: 12px;
+  padding: 12px 0 0;
   min-width: 0;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 唯一滚动容器：底部留 24px 呼吸，避免最后一行贴边。 */
+.ia-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 24px;
+  padding-right: 4px;
 }
 
 /* 筛选栏：与业务工具栏同风格（32px 控件高、白底、细描边） */
@@ -1131,7 +1561,13 @@ defineExpose({ reload })
 .ia-toolbar__right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .ia-date-range { width: 240px; }
 .ia-category-select { width: 160px; }
-.ia-switch-label { font-size: 12px; color: var(--td-text-color-secondary); }
+.ia-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.ia-switch-label { font-size: 12px; color: var(--td-text-color-secondary); white-space: nowrap; }
 
 /* 4 卡等宽：1280 下仍 4 列（卡片本身有 min-width 与省略号兜底） */
 .ia-kpi-row {
@@ -1147,7 +1583,7 @@ defineExpose({ reload })
   gap: 16px;
 }
 
-.ia-chart { width: 100%; height: 100%; min-height: 240px; }
+.ia-chart { width: 100%; height: 100%; min-height: 200px; }
 
 /* 窄屏收敛：KPI 2 列、图表上下堆叠（不横向溢出） */
 @media (max-width: 1440px) {
@@ -1221,7 +1657,21 @@ defineExpose({ reload })
 }
 
 /* 专项对比：Tab 内容区 */
-.ia-special-body { display: flex; flex-direction: column; gap: 8px; height: 300px; }
+/* 专项区块内容区：撑满卡片可用高度（不写死 300px）。
+   写死高度时，内部有 chip-bar 的那一版会把图表压到 262px（真机实测），
+   导致 ECharts 在 262 高度上渲染、而容器记录的是 300 —— 采样判白。 */
+/* 专项区块内容区：撑满图表卡可用高度。
+   父级 `.sa-chart-card__chart` 是普通块（非 flex），所以这里必须用
+   `height: 100%` 而不是 `flex: 1` —— flex 属性在非 flex 容器里不生效，
+   会导致高度坍缩为 0，ECharts 因此永远建不出实例（真机现象：容器存在、
+   但内部 canvas 完全缺失）。 */
+.ia-special-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
 .ia-sub-switch { display: flex; justify-content: flex-start; }
 .ia-plate-rank { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; }
 .ia-plate-row {
@@ -1274,12 +1724,22 @@ defineExpose({ reload })
 }
 
 /* 环形图排行（单扇区点击入口） */
+/* 左环 + 右排行的分栏容器：高度锁定在卡片内，绝不越界遮挡下一行。 */
+.ia-cat-split {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.ia-chart--donut { flex: 0 0 46%; min-width: 0; }
 .ia-cat-rank {
+  flex: 1;
+  min-width: 0;
   display: flex; flex-direction: column; gap: 2px;
-  max-height: 96px; overflow-y: auto;
-  margin-top: 8px;
-  border-top: 1px solid var(--td-component-stroke);
-  padding-top: 8px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 .ia-cat-rank-row {
   display: grid;

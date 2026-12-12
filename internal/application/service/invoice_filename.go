@@ -299,3 +299,23 @@ func lastInvoiceRunes(s string, n int) string {
 	}
 	return string(r[len(r)-n:])
 }
+
+// SellerSmartShortName 是供应商**智能简称**的对外统一入口（第 116.5 轮）。
+//
+// 与 `SellerShortName` 的关系：本函数是后者的显式导出包装，供「数据分析」
+// 的供应商 Top 10 复用同一套命名智能（别名表 → 公用事业特化 → 通用清洗），
+// 避免 analytics 侧再写一份截断逻辑。
+//
+// 为什么必须复用而不是新写：旧实现（`invoice_analytics.go` 的 `shortSellerName`）
+// 只做「去后缀 + 硬截 12 字」，于是 `国网重庆市电力公司璧山供电分公司` 被切成
+// `国网重庆市电力公司璧山供` —— 既难读又丢掉了「供电」这个业务关键词。
+// 本函数输出 `国网璧山供电`（真机已验证）。
+func SellerSmartShortName(raw string) string {
+	s := SellerShortName(raw)
+	if s != "" {
+		return s
+	}
+	// 兜底：极端形态（全称里没有任何可识别片段）仍给一个可读结果。
+	cleaned := sanitizeInvoiceNamePart(normalizeInvoiceNameText(raw))
+	return clipInvoiceRunes(cleaned, 8)
+}

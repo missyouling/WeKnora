@@ -2637,6 +2637,19 @@ func applyFlatItemRow(inv *InvoiceExtractionItem, m []string) {
 // 以此为界把一个 chunk 里的多张票切成独立段，避免跨票串号。
 var flatSegmentAnchorRe = regexp.MustCompile(`发票代码\s*[:：]\s*(\d{10,12})`)
 
+// flatInvoiceNoAnchorRe 是**数电发票**（无「发票代码」）的分段锚点。
+//
+// 为什么必须补这个锚点（第 116.5 轮真机事故）：
+//   数电发票（全面数字化电子发票）自 2021 年起取消了「发票代码」，票面只有
+//   「发票号码」。而 `ExtractInvoicesByFlatLayout` 原来只用「发票代码」切段，
+//   于是这类文档 `FindAllStringSubmatchIndex` 返回 0 次 → 整条确定性规则失配
+//   → 回退 LLM → 该版式下 LLM 漏提票号（实测 `中国电信电话费20250806.pdf`
+//   价税合计 892.80、开票人曾永勤，票号恒为 `--`）。
+//
+// 安全边界：只在**全文完全没有「发票代码」**时才启用本锚点。含代码的旧版式
+// 继续走代码锚点，行为零变化 —— 避免「发票号码」偶然出现在说明文字里造成误切段。
+var flatInvoiceNoAnchorRe = regexp.MustCompile(`发票号码\s*[:：]\s*(\d{6,20})`)
+
 // flatDateLineRe 抓取「开票日期: 2025年11月04日」。
 var flatDateLineRe = regexp.MustCompile(`开票日期\s*[:：]\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日`)
 
@@ -2658,7 +2671,12 @@ func ExtractInvoicesByFlatLayout(content string) (*InvoiceExtractionResult, bool
 	if strings.TrimSpace(content) == "" {
 		return nil, false
 	}
+	// 分段锚点：优先「发票代码」（含代码的旧版式），
+	// 全文无代码时才回退到「发票号码」（数电发票，第 116.5 轮）。
 	locs := flatSegmentAnchorRe.FindAllStringSubmatchIndex(content, -1)
+	if len(locs) == 0 {
+		locs = flatInvoiceNoAnchorRe.FindAllStringSubmatchIndex(content, -1)
+	}
 	if len(locs) == 0 {
 		return nil, false
 	}

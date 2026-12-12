@@ -44,11 +44,15 @@
       </span>
     </div>
 
-    <div v-if="sub && (yoy !== undefined || mom !== undefined)" class="sa-kpi-card__sub">{{ sub }}</div>
+    <!-- 副指标只在「徽标区没有承接 sub」时显示（第 116.5 轮修复重复文案）。
+         旧条件 `mom !== undefined` 对默认值 null 恒成立，于是没有同比/环比的卡片
+         （如「待处理异常」）会把同一句 sub 打印两遍。现在与徽标区用**同一判据**。 -->
+    <div v-if="sub && hasBadges" class="sa-kpi-card__sub">{{ sub }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 const props = withDefaults(defineProps<{
   /** 卡片标识（供 E2E 断言与穿透定位）。 */
   kpiKey?: string
@@ -91,6 +95,11 @@ function formatPct(v: number | null | undefined): string {
   const sign = v > 0 ? '+' : ''
   return `${sign}${v.toFixed(1)}%`
 }
+
+/** 是否真的有徽标（与模板 badges 区的 v-if 判据逐字一致，避免两处漂移）。 */
+const hasBadges = computed(
+  () => props.yoy !== undefined || (props.mom !== undefined && props.mom !== null),
+)
 
 /** 徽标语义：增=品牌绿、减=中性灰、无数据=静默。 */
 function badgeClass(v: number | null | undefined): string {

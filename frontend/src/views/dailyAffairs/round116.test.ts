@@ -108,7 +108,9 @@ test('R116-9 面板默认选中「本年」且提供 5 个快捷分段', () => {
 test('R116-10 面板提供金额口径切换与动态分类筛选', () => {
   assert.match(PANEL, /basis = ref<[^>]*>\('total'\)/, '默认口径必须是价税合计')
   assert.match(PANEL, /不含税金额/, '必须有不含税金额选项')
-  assert.match(PANEL, /categoryOptions/, '分类选项必须动态来自 props')
+  // 第 116.5 轮：分类选项由扁平数组升级为按卡片分组（cardGroups），
+  // 以支持「选整卡 vs 选子分类」驱动不同视图。
+  assert.match(PANEL, /cardGroups/, '分类选项必须动态来自 props（按卡片分组）')
 })
 
 test('R116-11 面板含 4 张 KPI + 月度走势 + 分类环形两大图表', () => {

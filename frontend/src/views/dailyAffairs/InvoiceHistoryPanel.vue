@@ -27,6 +27,15 @@
        再叠一层 24px/32px 内边距（.biz-page 自带 padding），已回退。
        → 这一项属于「看起来不一致、实际同源」，记录在体检表中备查。 -->
   <div class="invoice-history-panel" data-invoice-history-panel>
+    <!-- 第 116.5 轮：历史记录页挂载与业务页同源的实时状态条。
+         数据来自同一个共享轮询 scope（'invoice'），因此「切到历史记录」也能看到
+         解析/提取进度，不必回到业务列表。无在途任务时组件自身 v-if 不渲染。 -->
+    <div data-hist-status-bar>
+      <!-- progress 传空数组：历史页没有「上传任务进度」这个概念（那是业务页
+           上传弹窗的产物），状态条会自动回退到 pendingFiles 的轮询兜底计数，
+           也就是「正在解析/提取 N 个文件」，正是历史页需要的语义。 -->
+      <StandardParseStatusBar :progress="[]" :pending-files="historyStatusBarFiles" />
+    </div>
     <BusinessFilterBar v-model="filterState" :fields="filterFields" :hide-search="true"
       :columns="columnDefs" :visible-keys="visibleKeys" :selected-count="selectedKeys.length"
       settings-text="设置" class="hist-filter-bar"
@@ -184,7 +193,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   delKnowledgeDetails, reparseKnowledge, renameKnowledgeDisplayTitle, updateBusinessMetadata,
@@ -209,7 +218,8 @@ import { buildFootRow, footSpanOf, type SummaryColumn } from './listSummary'
 import { defaultRollingMonthRange } from './invoiceSubTabs'
 import { isExtractInProgress } from '@/composables/extractConflict'
 import { formatExtractErrorMessage } from './extractErrorMessage'
-import { useUploadHistoryScope } from '@/composables/useUploadHistoryFiles'
+import { refreshUploadHistory, useUploadHistoryScope } from '@/composables/useUploadHistoryFiles'
+import { StandardParseStatusBar } from '@/components/business/standard'
 import type { FilterFieldSpec, FilterState } from './businessFilter'
 import type { DetailFieldMeta } from './businessDetailForm'
 
@@ -229,7 +239,12 @@ const FALLBACK_DOC_TYPE = '其它票据'
 const props = defineProps<{ kbId: string; visible?: boolean }>()
 const emit = defineEmits<{ (e: 'changed', payload?: { deletedIds?: string[] }): void }>()
 
-const { uploadHistoryFiles, refresh } = useUploadHistoryScope('invoice', () => props.kbId)
+const { uploadHistoryFiles, runningFiles, refresh } = useUploadHistoryScope('invoice', () => props.kbId)
+
+// 第 116.5 轮：历史记录页也要显示与业务页同源的实时状态条。
+// `runningFiles` 来自同一个共享轮询 scope（'invoice'），因此进度与业务页天然一致，
+// 不需要再起一套轮询（重复轮询会翻倍打后端）。
+const historyStatusBarFiles = computed(() => runningFiles.value)
 const { headerFixStyle, measureTableHeaderFix } = useTableHeaderFix('.doc-list-view thead th')
 
 interface HistRow {
@@ -498,15 +513,28 @@ const footSpan = computed(() => footSpanOf(summaryColumns.value))
 const filterState = ref<FilterState>({
   keyword: '', dateRange: [...defaultRollingMonthRange()], docType: '',
 })
+
 const docTypeOptions = computed(() => {
   const counts = new Map<string, number>()
   for (const r of rows.value) {
     if (!r.docType) continue
     counts.set(r.docType, (counts.get(r.docType) || 0) + 1)
   }
-  const rest = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([value, n]) => ({ label: `${value}（${n}）`, value }))
+  // 并集：分类字典（`invoiceCategoryOptions`，由 loadInvoiceCategoryOptions 加载，
+  // 与详情抽屉「归属分类」下拉**同源**）∪ 当前列表实际出现的 docType。
+  // 复用同一份字典而不是再拉一次接口：两处各自拉取会重复打后端，且可能不同步。
+  const all = new Set<string>([...invoiceCategoryOptions.value, ...counts.keys()])
+  const rest = [...all]
+    .sort((a, b) => {
+      const ca = counts.get(a) || 0
+      const cb = counts.get(b) || 0
+      if (ca !== cb) return cb - ca
+      return a.localeCompare(b)
+    })
+    .map((value) => {
+      const n = counts.get(value) || 0
+      return { label: n > 0 ? `${value}（${n}）` : value, value }
+    })
   return [{ label: '全部来源', value: '' }, ...rest]
 })
 const filterFields = computed<FilterFieldSpec[]>(() => [
@@ -1088,6 +1116,12 @@ watch(() => props.visible, async (v) => {
   loading.value = true
   try {
     await reloadFieldConfig()
+    // 第 116.5 轮：来源下拉需要「全部分类字典」，与字段配置并行拉取。
+    await loadInvoiceCategoryOptions()
+    // 第 116.5 轮：历史页是 v-if 挂载，若共享轮询从未被这个 scope 触发过，
+    // `uploadHistoryFiles` 会一直是空数组（真机实测：切到历史记录后 0 行，
+    // 且网络面板里连一个上传历史请求都没有）。这里显式拉一次。
+    await refreshUploadHistory('invoice')
     await refresh()
   } catch { /* 静默：共享源会在下一轮轮询补齐 */ }
   finally {
@@ -1097,6 +1131,18 @@ watch(() => props.visible, async (v) => {
     measureTableHeaderFix()
   }
 }, { immediate: true })
+
+// 第 116.5 轮：分类字典变化（新建/改名/排序/删除）时刷新「全部来源」下拉。
+// 用 window 自定义事件与其它模块保持一致（AwardPunish / Contract 同款）。
+function onFleetCategoriesChanged() {
+  void loadInvoiceCategoryOptions()
+}
+onMounted(() => {
+  window.addEventListener('fleet-categories-changed', onFleetCategoriesChanged)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('fleet-categories-changed', onFleetCategoriesChanged)
+})
 </script>
 
 <style scoped>

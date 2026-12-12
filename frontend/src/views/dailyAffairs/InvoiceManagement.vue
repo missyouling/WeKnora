@@ -130,7 +130,7 @@
       <!-- 数据分析（第 116 轮）：系统内置分析面板，首次进入才拉聚合数据 -->
       <InvoiceAnalyticsPanel v-else-if="activeCard === ANALYTICS_CARD_KEY"
         :kb-id="kbId || ''"
-        :category-options="analyticsCategoryOptions"
+        :card-groups="analyticsCardGroups"
         :card-label-of="cardLabelOfKey"
         @drill="onAnalyticsDrill" />
 
@@ -882,6 +882,14 @@ const overviewCards = computed(() => {
   // 异常提示改由**卡片整体语义变色**承担（浅橙描边 + 柔和底色 + 图标数字同色），
   // 第一眼即可感知「这张卡有情况」，细节交给历史记录列表里的状态标签。
   const historySub = ''
+  // 第 116.5 轮：历史卡三态语义色（严格优先级，红 > 黄 > 绿）。
+  //   ① 红（--td-error-color）：存在解析失败或提取失败文件；
+  //   ② 黄（--td-warning-color）：无失败，但存在解析中/提取中文件；
+  //   ③ 绿（--td-brand-color，默认）：全部正常。
+  // 只用语义令牌控制描边/数字/图标，不加底色光晕（unslop：克制裁剪）。
+  const runningCount = pendingFiles.value.length
+  const historyTone = failed > 0 ? 'is-error-surface'
+    : runningCount > 0 ? 'is-warn-surface' : 'is-ok-surface'
   return invoiceCards.value.map((c) => {
     if (c.system) {
       // 历史记录卡：计数是已上传文件数（含解析失败），点击切到页面内文件台账
@@ -889,7 +897,7 @@ const overviewCards = computed(() => {
         key: c.key, label: c.label, icon: c.icon,
         // 计数未就绪给占位符：`--` 比假 0 诚实（假 0 会让用户以为真没有数据）
         value: countsReady ? `${fileCount}` : '--', unit: '份',
-        sub: historySub, cls: failed > 0 ? 'is-warn-surface' : '', action: 'type', typeValue: c.key,
+        sub: historySub, cls: historyTone, action: 'type', typeValue: c.key,
         builtin: true,
       }
     }
@@ -960,15 +968,14 @@ function switchCard(key: string) {
   dateRange.value = defaultRollingMonthRange()
 }
 
-/** 分析面板的分类下拉选项：全模块所有启用卡片的子分类（含自定义分类如「电话费」）。 */
-const analyticsCategoryOptions = computed(() => {
-  const set = new Set<string>()
-  for (const c of invoiceCards.value) {
-    if (c.system) continue
-    for (const t of c.tabs || []) set.add(t)
-  }
-  return Array.from(set)
-})
+/**
+ * 分析面板的分类结构（第 116.5 轮）：按一级卡片分组，含全部子分类
+ * （动态包含「电话费」等自定义分类），供下拉分组展示与视图模式判定。
+ */
+const analyticsCardGroups = computed(() =>
+  invoiceCards.value
+    .filter((c) => !c.system)
+    .map((c) => ({ key: c.key, label: c.label, tabs: [...(c.tabs || [])] })))
 
 /** 卡片 id / key → 显示名（分析图表图例用）。 */
 function cardLabelOfKey(key: string): string {
