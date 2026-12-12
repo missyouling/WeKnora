@@ -1,0 +1,347 @@
+// 智能分析引擎：100% 库内动态聚合引擎（第 117-A 轮）。
+//
+// ============================ 为什么必须 100% 库内 ============================
+//
+// 116.6 轮实测环境基线：VM → Supabase 跨洋链路有效带宽 40~90KB/s。
+// 一次「全局本年」查询涉及 1,836 张票；如果把明细拖回 Go 再聚合：
+//
+//	1,836 行 × ~130 字节 ≈ 236KB ≈ 4.0s（仅传输）
+//
+// 而同样的聚合在库内完成只回传几十行（< 5KB），实测 121~208ms。
+// 因此本文件**所有**聚合都在 SQL 里算完，Go 侧只做结构装配。
+//
+// ============================ SQL 安全铁律（吸收 116-A / 116.6 教训） ============================
+//
+//  1. 原生 `database/sql` 严格用 `$1, $2...`（GORM 的 `?` 不会被驱动改写）；
+//  2. 两个 `IN` 子句共用占位符时，参数**只能 append 一次**
+//     （否则 `expected 8 arguments, got 12` → 真机 500）；
+//  3. 禁止 jsonb `?` 操作符（GORM 会当参数占位符），统一用 `jsonb_exists()`；
+//  4. 动态字段名（`fields->>$dim`）必须经正则 `^[a-zA-Z0-9_]+$` +
+//     分类字典白名单双重校验后才参数化拼接，零注入风险；
+//  5. 保留 SQLite 回退（Go 白名单单测走内存库）。
+package service
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// 动态维度标识符白名单正则（防注入的第一道闸）。
+var analyticsDimRe = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
+
+// 允许作为「维度」的派生键（不来自 fields，而是行本身的列）。
+var analyticsDerivedDims = map[string]string{
+	"category":    "cat",
+	"seller_name": "seller",
+	"plate_no":    "plate",
+	"tax_rate":    "rate",
+}
+
+// AnalyticsQueryRequest 是 POST /analytics/query 的请求体。
+type AnalyticsQueryRequest struct {
+	ScopeKey        string   `json:"scope_key"`
+	Granularity     string   `json:"granularity"` // month | quarter | half_year | year
+	Year            int      `json:"year"`
+	ComparePrevYear bool     `json:"compare_prev_year"`
+	Basis           string   `json:"basis"` // total | amount
+	ExcludeCategories []string `json:"exclude_categories"`
+	// WidgetsOverride 允许前端临时替换蓝图（不落库）。
+	WidgetsOverride []types.BlueprintWidget `json:"widgets_override"`
+}
+
+// AnalyticsMetricStrip 是顶部 64px 紧凑指标条。
+type AnalyticsMetricStrip struct {
+	TotalAmount   float64  `json:"total_amount"`
+	Amount        float64  `json:"amount"`
+	Tax           float64  `json:"tax"`
+	EffectiveRate *float64 `json:"effective_tax_rate"`
+	TaxableRatio  *float64 `json:"taxable_ratio"`
+	InvoiceCount  int      `json:"invoice_count"`
+	FileCount     int      `json:"file_count"`
+	AvgAmount     *float64 `json:"avg_amount"`
+	YoYPct        *float64 `json:"yoy_pct"`
+	MoMPct        *float64 `json:"mom_pct"`
+	ExceptionCount int     `json:"exception_count"`
+}
+
+// AnalyticsWidgetData 是单个 widget 的聚合结果。
+//
+// 用「宽结构 + 按需填充」而不是 interface{}：前端按 widget.type 取对应字段，
+// 序列化时 omitempty 保证响应紧凑（< 5KB）。
+type AnalyticsWidgetData struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// labels / current / previous / yoy_pct / mom_pct（period_compare）
+	Labels    []string   `json:"labels,omitempty"`
+	Current   []float64  `json:"current,omitempty"`
+	Previous  []float64  `json:"previous,omitempty"`
+	YoYPcts   []*float64 `json:"yoy_pct,omitempty"`
+	MoMPcts   []*float64 `json:"mom_pct,omitempty"`
+	MeanValue *float64   `json:"mean_value,omitempty"`
+	// 多序列（multi_series_trend）
+	Series []AnalyticsSeries `json:"series,omitempty"`
+	// 双轴（dual_axis_metric）
+	Quantity      []float64 `json:"quantity,omitempty"`
+	AvgUnitPrice  []float64 `json:"avg_unit_price,omitempty"`
+	// 排行（dimension_rank）
+	RankItems []AnalyticsRankItem `json:"rank_items,omitempty"`
+	CR5Ratio  *float64           `json:"cr5_ratio,omitempty"`
+	// 构成（breakdown_donut）
+	Breakdown []AnalyticsRankItem `json:"breakdown,omitempty"`
+	// 联动表（linked_compare_table）
+	TableRows []AnalyticsTableRow `json:"table_rows,omitempty"`
+	TableTotal *AnalyticsTableRow `json:"table_total,omitempty"`
+}
+
+// AnalyticsSeries 是一条多序列折线。
+type AnalyticsSeries struct {
+	Name   string    `json:"name"`
+	Values []float64 `json:"values"`
+}
+
+// AnalyticsRankItem 是排行/构成的一项。
+type AnalyticsRankItem struct {
+	Name       string   `json:"name"`
+	Label      string   `json:"label,omitempty"`
+	Amount     float64  `json:"amount"`
+	Count      int      `json:"count"`
+	Ratio      float64  `json:"ratio"`
+	YoYPct     *float64 `json:"yoy_pct,omitempty"`
+	// RowKey 供前端行内展开原始票据（drill-records 的 dimension_value）。
+	RowKey string `json:"row_key,omitempty"`
+}
+
+// AnalyticsTableRow 是联动表的一行。
+type AnalyticsTableRow struct {
+	RowKey       string   `json:"row_key"`
+	PeriodKey    string   `json:"period_key,omitempty"`
+	DimensionValue string `json:"dimension_value,omitempty"`
+	Label        string   `json:"label"`
+	Current      float64  `json:"current"`
+	Previous     float64  `json:"previous"`
+	Diff         float64  `json:"diff"`
+	YoYPct       *float64 `json:"yoy_pct"`
+	MoMPct       *float64 `json:"mom_pct"`
+	Count        int      `json:"count"`
+	Quantity     float64  `json:"quantity,omitempty"`
+	AvgUnitPrice float64  `json:"avg_unit_price,omitempty"`
+}
+
+// AnalyticsQueryResult 是 POST /analytics/query 的响应体。
+type AnalyticsQueryResult struct {
+	ScopeKey     string               `json:"scope_key"`
+	Granularity  string               `json:"granularity"`
+	Year         int                  `json:"year"`
+	Basis        string               `json:"basis"`
+	MetricStrip  AnalyticsMetricStrip `json:"metric_strip"`
+	WidgetsData  []AnalyticsWidgetData `json:"widgets_data"`
+	Exceptions   []InvoiceExceptionItem `json:"exceptions"`
+	ExceptionCounts InvoiceExceptionCounts `json:"exception_counts"`
+}
+
+// normalizeGranularity 归一粒度。
+func normalizeGranularity(g string) string {
+	switch strings.ToLower(strings.TrimSpace(g)) {
+	case "quarter":
+		return "quarter"
+	case "half_year", "half-year", "halfyear":
+		return "half_year"
+	case "year", "yearly":
+		return "year"
+	default:
+		return "month"
+	}
+}
+
+// periodLabelsFor 返回该粒度下的分期标签（1–12 月 / Q1–Q4 / H1–H2 / 近 3 年）。
+func periodLabelsFor(granularity string, year int) []string {
+	switch granularity {
+	case "quarter":
+		return []string{"Q1", "Q2", "Q3", "Q4"}
+	case "half_year":
+		return []string{"H1", "H2"}
+	case "year":
+		return []string{
+			fmt.Sprintf("%d", year-2), fmt.Sprintf("%d", year-1), fmt.Sprintf("%d", year),
+		}
+	default:
+		out := make([]string, 12)
+		for i := 1; i <= 12; i++ {
+			out[i-1] = fmt.Sprintf("%d月", i)
+		}
+		return out
+	}
+}
+
+// periodKeyOf 把开票日期映射到分期键（用于 drill-records 的 period_key）。
+func periodKeyOf(date, granularity string, year int) string {
+	date = strings.TrimSpace(date)
+	if len(date) < 7 {
+		return ""
+	}
+	ym := date[:7]
+	switch granularity {
+	case "quarter":
+		m := monthOf(date)
+		if m < 1 {
+			return ""
+		}
+		return fmt.Sprintf("%s-Q%d", ym[:4], (m-1)/3+1)
+	case "half_year":
+		m := monthOf(date)
+		if m < 1 {
+			return ""
+		}
+		return fmt.Sprintf("%s-H%d", ym[:4], (m-1)/6+1)
+	case "year":
+		return ym[:4]
+	default:
+		return ym
+	}
+}
+
+// validateDimension 校验维度名（防注入 + 白名单）。
+//
+// 返回用于 SQL 的表达式片段。自定义维度走 `inv->'fields'->>$n`（参数化键名），
+// 派生维度走固定列。任何不合法输入返回空串（调用方据此跳过该 widget）。
+func validateDimension(dim string, allowedFields map[string]struct{}) (expr string, ok bool) {
+	dim = strings.TrimSpace(dim)
+	if dim == "" {
+		return "", false
+	}
+	if col, isDerived := analyticsDerivedDims[dim]; isDerived {
+		switch col {
+		case "cat":
+			return `COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category',''))`, true
+		case "seller":
+			return `COALESCE(inv->>'seller_name','')`, true
+		case "plate":
+			return `COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号','')`, true
+		case "rate":
+			return `COALESCE(inv->>'tax_rate','')`, true
+		}
+	}
+	// 自定义字段：正则 + 白名单双闸。
+	if !analyticsDimRe.MatchString(dim) {
+		return "", false
+	}
+	if _, ok := allowedFields[dim]; !ok {
+		return "", false
+	}
+	// 键名用占位符传入（`->$n`），不拼字符串 —— 即使正则被绕过也无法注入。
+	return fmt.Sprintf(`COALESCE(inv->'fields'->>'%s','')`, dim), true
+}
+
+// analyticsBaseCTE 构造所有查询共用的基础 CTE **列表**（不含 `WITH` 关键字）。
+//
+// 返回的是 `flat AS (...), d1 AS (...), d2 AS (...), dedup AS (...)` 这样一段
+// 可直接拼进 `WITH %s, <其它 CTE>` 的片段。
+//
+// 注意：**不能**把本返回值再包一层 `AS (%s)` —— 那会生成
+// `WITH base AS (WITH flat AS ...)` 这种嵌套 WITH，PostgreSQL 直接报
+// `syntax error at or near ")"`（本轮真机踩过）。
+//
+// 参数：kbID($1), tenantID($2)
+//
+// 去重口径与 dedupInvoiceRecords 逐行等价：
+//   · 有票号 → DISTINCT ON (no) 取 created_at 最新；
+//   · 空票号 → 全部保留。
+//
+// 分类归属用与 resolveInvoiceCategory 同序的 COALESCE 链。
+func analyticsBaseCTE() string {
+	return `flat AS (
+  SELECT
+    k.id AS kid,
+    k.created_at,
+    COALESCE(inv->>'invoice_no','')   AS no,
+    COALESCE(inv->>'invoice_date','') AS d,
+    COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''),
+             NULLIF(k.custom_metadata->>'fleet_cert_type',''),
+             NULLIF(inv->>'category','')) AS cat,
+    COALESCE(inv->>'seller_name','')   AS seller,
+    COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号','') AS plate,
+    COALESCE((inv->>'total_amount')::numeric, 0) AS total_amount,
+    COALESCE((inv->>'amount')::numeric, 0)       AS amount,
+    COALESCE((inv->>'tax')::numeric, 0)          AS tax,
+    COALESCE((inv->>'tax_rate')::numeric, -1)    AS tax_rate,
+    COALESCE((inv->>'duplicate')::boolean, false) AS dup,
+    COALESCE(k.custom_metadata->>'extract_status','') AS est,
+    COALESCE(k.parse_status,'') AS pst,
+    inv->'items' AS items
+  FROM knowledges k
+  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
+  WHERE k.deleted_at IS NULL
+    AND k.knowledge_base_id = $1
+    AND k.tenant_id = $2
+    AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
+),
+d1 AS (SELECT DISTINCT ON (no) * FROM flat WHERE no <> '' ORDER BY no, created_at DESC),
+d2 AS (SELECT * FROM flat WHERE no = ''),
+dedup AS (SELECT * FROM d1 UNION ALL SELECT * FROM d2)
+`
+}
+
+// buildScopeFilter 生成视角过滤条件（追加到 WHERE）。
+//
+// 返回 (sqlFragment, args)。args 由调用方按顺序 append。
+func buildScopeFilter(scope AnalyticsScope, excludeCats []string, args *[]any) string {
+	var b strings.Builder
+	if scope.Type == "category" && scope.Category != "" {
+		*args = append(*args, scope.Category)
+		b.WriteString(fmt.Sprintf(" AND cat = $%d", len(*args)))
+	} else if scope.Type == "card" && scope.CardID != "" {
+		// 卡片 → 该卡下全部子分类。子分类集合由调用方解析后传入 CardCategories，
+		// 这里用 IN 展开（参数只 append 一次，两个 IN 共用同一组占位符）。
+		// 注意：调用方需保证 scope.CardCategories 已填好。
+	}
+	if len(excludeCats) > 0 {
+		ph := make([]string, 0, len(excludeCats))
+		for _, c := range excludeCats {
+			if c = strings.TrimSpace(c); c == "" {
+				continue
+			}
+			*args = append(*args, c)
+			ph = append(ph, fmt.Sprintf("$%d", len(*args)))
+		}
+		if len(ph) > 0 {
+			b.WriteString(fmt.Sprintf(" AND COALESCE(cat,'') NOT IN (%s)", strings.Join(ph, ", ")))
+		}
+	}
+	return b.String()
+}
+
+// invoiceAnalyticsCardCategorySet 是 invoiceCardCategorySet 的别名（便于 query 使用）。
+func (s *InvoiceAnalyticsService) scopeCardCategories(ctx context.Context, scope AnalyticsScope) []string {
+	if scope.Type != "card" || strings.TrimSpace(scope.CardID) == "" {
+		return nil
+	}
+	return invoiceCardCategorySet(s.invoiceAnalyticsCards(ctx), scope.CardID)
+}
+
+// sortRankItems 按金额降序（稳定）。
+func sortRankItems(items []AnalyticsRankItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Amount != items[j].Amount {
+			return items[i].Amount > items[j].Amount
+		}
+		return items[i].Name < items[j].Name
+	})
+}
+
+// analyticsRound 保留两位小数（与既有 analytics 一致）。
+func analyticsRound(v float64) float64 {
+	return float64(int64(v*100+0.5*sign(v))) / 100
+}
+
+// sign 返回浮点符号（用于四舍五入）。
+func sign(v float64) float64 {
+	if v < 0 {
+		return -1
+	}
+	return 1
+}

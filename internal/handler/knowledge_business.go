@@ -64,12 +64,15 @@ func NewBusinessExtractHandler(kh *KnowledgeHandler, db *gorm.DB, ms interfaces.
 	documentReader interfaces.DocumentReader, tenantService interfaces.TenantService,
 ) *BusinessExtractHandler {
 	initBusinessExtractDB(bsvc, db)
+	analyticsSvc := service.NewInvoiceAnalyticsService(db)
+	// 第 117-A 轮：蓝图持久化表幂等建表（单表 AutoMigrate，重复执行无害）。
+	analyticsSvc.EnsureBlueprintSchema(context.Background())
 	return &BusinessExtractHandler{
 		KnowledgeHandler: kh, db: db, modelService: ms, businessSvc: bsvc,
 		storageResolver: storageResolver, resourceCatalog: resourceCatalog,
 		asynqClient:    asynqClient,
 		documentReader: documentReader, tenantService: tenantService,
-		analyticsSvc: service.NewInvoiceAnalyticsService(db),
+		analyticsSvc: analyticsSvc,
 	}
 }
 
@@ -1108,6 +1111,50 @@ func (h *BusinessExtractHandler) applyInvoiceUserCategoryPrecedence(ctx context.
 			}
 		}
 	}
+	// 第 117-A 轮：降级路径必须同步收敛 `invoice_category`。
+	//
+	// 为什么必须在这里补（真实事故）：`invoice_category` 是 116 之后的新权威键，
+	// 列表的分类归属（resolveInvoiceCategory）**优先读它**。旧实现只在
+	// `certType != ""` 时写它，走降级分支时原值原样留在 meta 里 ——
+	// 于是出现「票内 category 已降级为其它票据，但 invoice_category 仍写着
+	// 用户原来的自定义分类（可能已停用）」的分裂状态：
+	//   · 列表按 invoice_category 归档 → 这张票挂在已停用的分类下（卡片不可见）；
+	//   · 下次重提时 ResolveInvoiceCertType 又把这个陈旧值当权威读回来，
+	//     形成「漂移 → 锁定 → 再漂移」的循环。
+	// 现在统一以「票内最终归属」为准回写，保证三处一致且都在启用集合内。
+	if len(meta.Invoices) > 0 {
+		finalCat := strings.TrimSpace(meta.Invoices[0].InvoiceType)
+		allSame := finalCat != ""
+		for _, inv := range meta.Invoices {
+			if strings.TrimSpace(inv.InvoiceType) != finalCat {
+				allSame = false
+				break
+			}
+		}
+		_, finalActive := activeTypes[finalCat]
+		switch {
+		case allSame && finalActive:
+			// 票内归属一致且是启用分类 → 三处统一为该分类。
+			meta.InvoiceCategory = finalCat
+			meta.FleetCertType = finalCat
+		case !allSame:
+			// 票内归属不一致：只在原文件级分类已停用时清理（保留用户的有效选择）。
+			if _, ok := activeTypes[strings.TrimSpace(meta.InvoiceCategory)]; !ok {
+				meta.InvoiceCategory = ""
+				meta.FleetCertType = ""
+			}
+		default:
+			// 票内归属一致但**该分类不在启用集合**（被删除/停用，或降级为
+			// 排除桶「其它票据」）→ 必须清掉陈旧的文件级分类。
+			//
+			// 为什么：继续留着会让这张票永久挂在「看不见的分类」下
+			// （列表按启用分类渲染卡片），而且下次重提时
+			// ResolveInvoiceCertType 又把它当权威读回来，形成
+			// 「漂移 → 锁定 → 再漂移」的循环。
+			meta.InvoiceCategory = ""
+			meta.FleetCertType = ""
+		}
+	}
 }
 
 func (h *BusinessExtractHandler) ExtractInvoice(c *gin.Context, certType string) {
@@ -1633,15 +1680,18 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	}
 	// 归档细分分类：上传弹窗选择的票据类型（cert_type，如"通行费发票"）写入每条
 	// 记录 category，供列表「细分分类」筛选（普通/专用为票面大类，通行费/电费等
-	// 为细分分类，细分记录仍统计进所属大类的卡片）。cert_type 为空（单文件重提取
-	// 直连路由）时从文件级 fleet_cert_type 元数据兜底。
+	// 为细分分类，细分记录仍统计进所属大类的卡片）。
+	//
+	// 第 117-A 轮修正：certType 为空时**必须走完整权威链**（invoice_category
+	// 优先，fleet_cert_type 兜底），而不是只读 fleet_cert_type。
+	//
+	// 旧实现的缺陷（真实事故根因）：这里只解 `fleet_cert_type`。而用户手动
+	// 转移分类后，某些写入路径只更新 `invoice_category`（新权威键），
+	// `fleet_cert_type` 可能缺失 —— 于是重提时 certType 拿不到值，
+	// 下游 `applyInvoiceUserCategoryPrecedence` 走降级分支把票打回「其它发票」。
+	// 现在与 `ruleCertType`（第 1298 行）使用同一个解析函数，口径完全统一。
 	if certType == "" && len(knowledge.CustomMetadata) > 0 {
-		var certMeta struct {
-			FleetCertType string `json:"fleet_cert_type"`
-		}
-		if jerr := json.Unmarshal(knowledge.CustomMetadata, &certMeta); jerr == nil {
-			certType = certMeta.FleetCertType
-		}
+		certType = service.ResolveInvoiceCertType("", knowledge.CustomMetadata)
 	}
 	// 用户指定分类绝对优先 + 停用分类隔离（任务 1）：
 	// certType 非空 → 同文件全部发票的 InvoiceType 与 Category 统一赋值为用户指定分类
@@ -3365,17 +3415,38 @@ func kindOf(meta map[string]interface{}) string {
 }
 
 // ExtractBusinessDocument 统一业务文档提取入口：按 body.scope 分发到具体提取 Handler。
+//
+// 第 117-A 轮：**同时解析 `invoice_category`**。
+//
+// 背景（真实事故，连续复发 3 次）：`invoice_category` 是 116 之后上传弹窗写入的
+// 新权威键，前端按新协议重提时会传 `{"scope":"invoice","invoice_category":"电话费"}`。
+// 但本入口过去只解析 `cert_type`，于是：
+//   · 前端传的 `invoice_category` 被完全丢弃；
+//   · worker 侧 `certType` 为空 → 只走 `legacyFleetCertType`（仅读
+//     `fleet_cert_type`）兜底 → 拿不到分类；
+//   · 最终 `applyInvoiceUserCategoryPrecedence` 走降级分支，把票判回「其它发票」。
+//
+// 修复：显式传入的 `invoice_category` 优先于 `cert_type`（两者同义，
+// 新键优先），发票链路统一按解析后的值锁定分类。
 func (h *BusinessExtractHandler) ExtractBusinessDocument(c *gin.Context) {
 	var body struct {
 		Scope    string `json:"scope"`
 		CertType string `json:"cert_type"`
+		// InvoiceCategory 是新权威键（116 起上传弹窗写它）。与 CertType 同义，
+		// 同时传时以本字段为准。
+		InvoiceCategory string `json:"invoice_category"`
 	}
 	_ = c.ShouldBindJSON(&body)
+	// 发票链路的分类参数：invoice_category 优先，兼容旧的 cert_type。
+	invoiceCert := strings.TrimSpace(body.InvoiceCategory)
+	if invoiceCert == "" {
+		invoiceCert = strings.TrimSpace(body.CertType)
+	}
 	switch body.Scope {
 	case "contract":
 		h.ExtractContract(c, body.CertType)
 	case "invoice":
-		h.ExtractInvoice(c, body.CertType)
+		h.ExtractInvoice(c, invoiceCert)
 	case "regulation":
 		h.ExtractRegulation(c, body.CertType)
 	case "award_punish":

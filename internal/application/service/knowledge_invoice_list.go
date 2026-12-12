@@ -136,34 +136,121 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 		filter.PageSize = 10000
 	}
 
-	// 1. 拉全量 knowledge（分页循环，避免单页上限）
-	records := make([]types.InvoiceRecord, 0, 256)
-	page := 1
-	const batch = 1000
-	for {
-		p := &types.Pagination{Page: page, PageSize: batch}
-		knowledges, _, err := s.repo.ListPagedKnowledgeByKnowledgeBaseID(ctx, tenantID, kbID, p, invoiceListKnowledgeFilter(filter))
-		if err != nil {
-			return nil, fmt.Errorf("list knowledge for invoice records: %w", err)
+	// 1. 拉取候选文件（第 117-A 轮：优先走 PostgreSQL 快速路径）
+	//
+	// 两条路产出**同一种中间结构**，后续平铺/去重/过滤/分页逻辑完全共享，
+	// 因此口径零漂移：
+	//   · 快速路径（postgres）：分类/关键词/日期在 SQL 侧下推 + 瘦身投影
+	//     + 原生扫描，只把候选文件带回 Go（实测切分类不再拉整库 2.2MB）；
+	//   · 旧路径（sqlite / 快速路径不可用）：repo 分页拉整行。
+	type listFile struct {
+		id          string
+		title       string
+		fileName    string
+		fileType    string
+		fileSize    int64
+		parseStatus string
+		createdAt   time.Time
+		kbID        string
+		tags        []string
+		meta        invoiceMetadata
+		hasMeta     bool
+		metaBroken  bool
+	}
+	var files []listFile
+
+	fastQuery := invoiceListFastQuery{
+		KBID:              kbID,
+		TenantID:          tenantID,
+		DateFrom:          strings.TrimSpace(filter.DateFrom),
+		DateTo:            strings.TrimSpace(filter.DateTo),
+		Category:          strings.TrimSpace(filter.InvoiceType),
+		Keyword:           strings.TrimSpace(filter.Keyword),
+		EnabledCategories: filter.EnabledCategories,
+	}
+	if slimFiles, ok := s.loadInvoiceListFast(ctx, fastQuery); ok {
+		ids := make([]string, 0, len(slimFiles))
+		for _, f := range slimFiles {
+			ids = append(ids, f.ID)
 		}
-		if len(knowledges) == 0 {
-			break
+		tagMap := s.loadInvoiceTagsFast(ctx, kbID, ids)
+		files = make([]listFile, 0, len(slimFiles))
+		for _, f := range slimFiles {
+			files = append(files, listFile{
+				id:          f.ID,
+				title:       f.Title,
+				fileName:    f.FileName,
+				fileType:    f.FileType,
+				fileSize:    f.FileSize,
+				parseStatus: f.ParseStatus,
+				createdAt:   f.CreatedAt,
+				kbID:        f.KBID,
+				tags:        tagMap[f.ID],
+				meta:        invoiceMetadataFromListSlim(f),
+				hasMeta:     true,
+			})
 		}
-		// 2. 平铺 invoices
-		for _, k := range knowledges {
-			if k == nil {
-				continue
+	} else {
+		page := 1
+		const batch = 1000
+		for {
+			p := &types.Pagination{Page: page, PageSize: batch}
+			knowledges, _, err := s.repo.ListPagedKnowledgeByKnowledgeBaseID(ctx, tenantID, kbID, p, invoiceListKnowledgeFilter(filter))
+			if err != nil {
+				return nil, fmt.Errorf("list knowledge for invoice records: %w", err)
 			}
+			if len(knowledges) == 0 {
+				break
+			}
+			for _, k := range knowledges {
+				if k == nil {
+					continue
+				}
+				lf := listFile{
+					id:          k.ID,
+					title:       k.Title,
+					fileName:    k.FileName,
+					fileType:    k.FileType,
+					fileSize:    k.FileSize,
+					parseStatus: k.ParseStatus,
+					createdAt:   k.CreatedAt,
+					kbID:        k.KnowledgeBaseID,
+				}
+				for _, t := range k.Tags {
+					if t != nil && t.Name != "" {
+						lf.tags = append(lf.tags, t.Name)
+					}
+				}
+				if len(k.CustomMetadata) > 0 {
+					var meta invoiceMetadata
+					if err := json.Unmarshal(k.CustomMetadata, &meta); err == nil {
+						lf.meta = meta
+						lf.hasMeta = true
+					} else {
+						lf.metaBroken = true
+					}
+				}
+				files = append(files, lf)
+			}
+			if len(knowledges) < batch {
+				break
+			}
+			page++
+		}
+	}
+
+	// 2. 平铺 invoices（两条路共用）
+	records := make([]types.InvoiceRecord, 0, 256)
+	{
+		for _, k := range files {
 			// 解析/提取中的文件由列表顶部状态条展示，不以占位行占用列表
 			// （既有交互契约，见 InvoiceManagement.vue 顶部 BusinessParseStatusBar）。
-			if k.ParseStatus == "pending" || k.ParseStatus == "processing" || k.ParseStatus == "finalizing" {
+			if k.parseStatus == "pending" || k.parseStatus == "processing" || k.parseStatus == "finalizing" {
 				continue
 			}
-			tags := make([]string, 0, len(k.Tags))
-			for _, t := range k.Tags {
-				if t != nil && t.Name != "" {
-					tags = append(tags, t.Name)
-				}
+			tags := k.tags
+			if tags == nil {
+				tags = []string{}
 			}
 			// 铁律一（知识库 ↔ 列表 100% 对齐）：文件还在知识库里，就绝不允许从
 			// 列表里静默消失。凡是无法产出任何发票行的文件，一律渲染文件级占位行，
@@ -171,36 +258,36 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 			// 文件哈希挡住重传"的孤儿数据。
 			placeholderFor := func(reason string, extractStatus, extractError string) {
 				records = append(records, types.InvoiceRecord{
-					KnowledgeID:       k.ID,
-					KnowledgeTitle:    k.Title,
-					FileName:          k.FileName,
-					FileType:          k.FileType,
+					KnowledgeID:       k.id,
+					KnowledgeTitle:    k.title,
+					FileName:          k.fileName,
+					FileType:          k.fileType,
 					Tags:              tags,
 					ExtractStatus:     extractStatus,
 					ExtractError:      extractError,
-					KBID:              k.KnowledgeBaseID,
-					CreatedAt:         k.CreatedAt,
-					FileSize:          k.FileSize,
-					ParseStatus:       k.ParseStatus,
+					KBID:              k.kbID,
+					CreatedAt:         k.createdAt,
+					FileSize:          k.fileSize,
+					ParseStatus:       k.parseStatus,
 					IsPlaceholder:     true,
 					PlaceholderReason: reason,
 				})
 			}
-			if len(k.CustomMetadata) == 0 {
-				placeholderFor(invoicePlaceholderReason("", "", k.ParseStatus), "", "")
+			if !k.hasMeta {
+				if k.metaBroken {
+					placeholderFor("文件记录异常", "", "")
+				} else {
+					placeholderFor(invoicePlaceholderReason("", "", k.parseStatus), "", "")
+				}
 				continue
 			}
-			var meta invoiceMetadata
-			if err := json.Unmarshal(k.CustomMetadata, &meta); err != nil {
-				placeholderFor("文件记录异常", "", "")
-				continue
-			}
+			meta := k.meta
 
 			// 提取尚未产生结论的文件不进主列表（第 23 轮 issue 1）。
 			// 解析/提取中的文件只在顶部进度条与「历史记录」抽屉展示 —— 旧实现会给
 			// 它们渲染占位行，于是主列表出现「发票号码: 提取中 / 待提取」的假记录。
 			// 有存量子记录的（哪怕状态字段为空）继续展示，避免历史数据整体隐身。
-			if extractionShouldHide(k.ParseStatus, meta.ExtractStatus, len(meta.Invoices)) &&
+			if extractionShouldHide(k.parseStatus, meta.ExtractStatus, len(meta.Invoices)) &&
 				meta.AutoDeletedCount == 0 {
 				continue
 			}
@@ -241,7 +328,7 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 				// invoices 为空且不在上面的兜底分支里：提取失败 / 解析出 0 张 /
 				// 最后一票被删后正待清理 —— 同样渲染文件级占位行。
 				placeholderFor(
-					invoicePlaceholderReason(meta.ExtractStatus, meta.ExtractError, k.ParseStatus),
+					invoicePlaceholderReason(meta.ExtractStatus, meta.ExtractError, k.parseStatus),
 					meta.ExtractStatus, meta.ExtractError)
 				continue
 			}
@@ -299,17 +386,17 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 					Fields:         inv.Fields,
 					Page:           inv.Page,
 					PageNo:         inv.PageNo,
-					KnowledgeID:    k.ID,
-					KnowledgeTitle: k.Title,
-					FileName:       k.FileName,
-					FileType:       k.FileType,
+					KnowledgeID:    k.id,
+					KnowledgeTitle: k.title,
+					FileName:       k.fileName,
+					FileType:       k.fileType,
 					Tags:           mergeInvoiceTags(tags, inv.Tags),
 					ExtractStatus:  invoiceRecordExtractStatus(meta.ExtractStatus, inv),
 					ExtractError:   meta.ExtractError,
-					KBID:           k.KnowledgeBaseID,
-					CreatedAt:      k.CreatedAt,
-					FileSize:       k.FileSize,
-					ParseStatus:    k.ParseStatus,
+					KBID:           k.kbID,
+					CreatedAt:      k.createdAt,
+					FileSize:       k.fileSize,
+					ParseStatus:    k.parseStatus,
 					InvoiceCount:   len(meta.Invoices),
 				})
 				appendedForFile++
@@ -319,27 +406,23 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 			// 隐身路径。同样渲染文件级占位行，而不是静默丢弃整份文件。
 			if appendedForFile == 0 {
 				records = append(records, types.InvoiceRecord{
-					KnowledgeID:       k.ID,
-					KnowledgeTitle:    k.Title,
-					FileName:          k.FileName,
-					FileType:          k.FileType,
+					KnowledgeID:       k.id,
+					KnowledgeTitle:    k.title,
+					FileName:          k.fileName,
+					FileType:          k.fileType,
 					Tags:              tags,
 					ExtractStatus:     meta.ExtractStatus,
 					ExtractError:      meta.ExtractError,
-					KBID:              k.KnowledgeBaseID,
-					CreatedAt:         k.CreatedAt,
-					FileSize:          k.FileSize,
-					ParseStatus:       k.ParseStatus,
+					KBID:              k.kbID,
+					CreatedAt:         k.createdAt,
+					FileSize:          k.fileSize,
+					ParseStatus:       k.parseStatus,
 					InvoiceCount:      len(meta.Invoices),
 					IsPlaceholder:     true,
-					PlaceholderReason: invoicePlaceholderReason(meta.ExtractStatus, meta.ExtractError, k.ParseStatus),
+					PlaceholderReason: invoicePlaceholderReason(meta.ExtractStatus, meta.ExtractError, k.parseStatus),
 				})
 			}
 		}
-		if len(knowledges) < batch {
-			break
-		}
-		page++
 	}
 
 	// 3. 按发票号去重（保留 created_at 最新）

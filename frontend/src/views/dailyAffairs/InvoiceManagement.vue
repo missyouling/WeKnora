@@ -1953,6 +1953,23 @@ let listSeq = 0
 // 加载超时兜底：切换类型/筛选后若列表请求长时间未返回（代理/后端瞬慢或挂起），
 // 15s 后强制结束 loading 并提示，避免表格永久转圈；新请求接管时旧 timer 作废。
 let loadTimer: ReturnType<typeof setTimeout> | null = null
+/**
+ * 清空列表状态（行 / 合计 / 分页游标）。
+ *
+ * 第 117-A 轮抽取：此前只有 `reset` 分支手工清 `invoiceRows`，
+ * 超时与失败分支都漏了 —— 于是「切分类 → 请求超时」时表格空了、底部
+ * 却仍显示上一个分类的 `合计（共 N 条）xxx 元`，属于会误导用户算账的
+ * 显示级缺陷。抽成单一函数后三处调用，杜绝再漏。
+ *
+ * 注意：**不清 `listLoading`**（由调用方按需处理），避免把「正在加载」
+ * 误置为 false 导致骨架/空态闪烁。
+ */
+function resetInvoiceListState() {
+  invoiceRows.value = []
+  items.value = []
+  invoiceSummary.value = { total: 0, sumAmount: 0, sumTax: 0, sumTotal: 0 }
+  selectedRowKeys.value = []
+}
 const loadFiles = async (reset = false) => {
   if (!kbId.value) return
   // 防重检查必须在 ++listSeq 之前：非 reset（翻页/onTick 轮询）若在 reset 请求进行中空转，
@@ -1965,14 +1982,20 @@ const loadFiles = async (reset = false) => {
     // 新 reset 会作废旧 timer，非 reset 空转不碰 timer。
     if (loadTimer) { clearTimeout(loadTimer); loadTimer = null }
     page.value = 1
-    invoiceRows.value = []
-    items.value = []
+    resetInvoiceListState()
     hasMore.value = true
     listLoading.value = true
     loadTimer = setTimeout(() => {
       if (listLoading.value && mySeq === listSeq) {
         listLoading.value = false
         loadingMore.value = false
+        // 第 117-A 轮：超时必须**同时清空行与合计**。
+        //
+        // 真实事故：切到「电话费」后请求超时，表格显示「暂无数据」，但底部
+        // 仍挂着上一个分类的 `合计（共 2 条）404,511.28` —— 用户会以为这
+        // 就是当前分类的金额。超时意味着「本次结果不可知」，任何旧数字都
+        // 不能留在界面上冒充新分类的数据。
+        resetInvoiceListState()
         MessagePlugin.warning('列表加载超时，请稍后重试')
       }
     }, 15000)
@@ -2030,6 +2053,9 @@ const loadFiles = async (reset = false) => {
     if (hasMore.value) page.value += 1
   } catch (e: any) {
     if (mySeq !== listSeq) return
+    // 第 117-A 轮：请求失败同样要清空行与合计（理由同超时分支）——
+    // 否则界面会保留上一个分类的合计，被误读成本次筛选的结果。
+    resetInvoiceListState()
     MessagePlugin.error(e?.message || '发票列表加载失败')
   } finally {
     if (loadTimer && mySeq === listSeq) { clearTimeout(loadTimer); loadTimer = null }

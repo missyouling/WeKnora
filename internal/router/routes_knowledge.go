@@ -202,6 +202,19 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 				kbDirectRead.GET("/invoice-overview-stats", g.Viewer(), g.KBAccessRead("id"), business.InvoiceOverviewStats)
 				// 第 116 轮：发票数据分析聚合（KPI/月度/分类/供应商/税率/车牌/分类月度/异常 8 类）。
 				kbDirectRead.GET("/invoices/analytics", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalytics)
+				// 第 117-A 轮：智能动态分析引擎 v2（与上面旧接口并存，117-B 才切前端）。
+				//   scopes      左侧视角导航树（全局 → 卡片 → 子分类，含自定义分类）
+				//   blueprint   视角蓝图（缓存优先 / AI 规划 / 规则兜底）
+				//   query       100% 库内动态聚合（< 5KB）
+				//   drill-records 联动表行内展开明细
+				//   report-summary 图文报告中文结论（LLM 优先，规则兜底）
+				kbDirectRead.GET("/invoices/analytics/scopes", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsScopes)
+				kbDirectRead.GET("/invoices/analytics/blueprint", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsBlueprint)
+				kbDirectRead.GET("/invoices/analytics/drill-records", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsDrillRecords)
+				kbDirect.POST("/invoices/analytics/blueprint/regenerate", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsBlueprintRegenerate)
+				kbDirect.PUT("/invoices/analytics/blueprint", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.InvoiceAnalyticsBlueprintUpdate)
+				kbDirect.POST("/invoices/analytics/query", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsQuery)
+				kbDirect.POST("/invoices/analytics/report-summary", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsReportSummary)
 				// 源文件 ↔ 发票列表 100% 对齐巡检（只读，返回孤儿清单与原因）
 				kbDirectRead.GET("/invoice-alignment-summary", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAlignmentSummaryHandler)
 				kbDirectRead.GET("/invoice-pending-delete-sweep", g.Viewer(), g.KBAccessRead("id"), business.InvoicePendingDeleteSweepHandler)

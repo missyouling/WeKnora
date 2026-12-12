@@ -19,8 +19,10 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
 )
 
@@ -211,6 +213,30 @@ type InvoiceExceptionCounts struct {
 // 避免给既有 struct 增加依赖、影响上游 DI）。
 type InvoiceAnalyticsService struct {
 	db *gorm.DB
+	// blueprintPlanner 是可选的 AI 蓝图规划器（第 117-A 轮）。
+	//
+	// 用接口而不是直接依赖 LLM 客户端：单测可以注入假实现，
+	// 且 LLM 未配置时天然为 nil → 自动走规则兜底，不需要额外开关。
+	blueprintPlanner AnalyticsBlueprintPlanner
+	// reportSummarizer 是可选的 LLM 报告摘要器（第 117-A 轮）。
+	// nil 时 GenerateReport 走确定性中文模板，保证「生成图文报告」始终可用。
+	reportSummarizer reportSummarizer
+}
+
+// AnalyticsBlueprintPlanner 是 AI 蓝图规划能力的最小接口。
+//
+// 只暴露「给画像、出蓝图」一件事：服务层不关心底层是哪个模型、
+// 也不允许规划器直接读数据库（画像由调用方算好传入，避免规划器
+// 偷偷拖明细行导致性能失控）。
+type AnalyticsBlueprintPlanner interface {
+	PlanBlueprint(ctx context.Context, profile AnalyticsScopeProfile) (*types.AnalyticsBlueprint, error)
+}
+
+// SetBlueprintPlanner 注入 AI 规划器（可选）。传 nil 表示只用规则蓝图。
+func (s *InvoiceAnalyticsService) SetBlueprintPlanner(p AnalyticsBlueprintPlanner) {
+	if s != nil {
+		s.blueprintPlanner = p
+	}
 }
 
 // NewInvoiceAnalyticsService 构造。
@@ -299,9 +325,40 @@ func invoiceCardCategorySet(cards []InvoiceAnalyticsCard, cardID string) []strin
 //
 // 用一条聚合查询把两层关系一起取回，避免 N+1（卡片数虽少，但跨区
 // 每次往返约 350ms，N 次会直接吃掉性能预算）。
+// analyticsCardsCache 卡片字典的进程内缓存（第 117-A 轮）。
+//
+// 为什么必须缓存：`invoiceAnalyticsCards` 每次要 join 两张表（跨洋 400~600ms），
+// 而它被 scopes / resolveScope / 蓝图 / query 反复调用 —— 一次 scopes 请求
+// 里就会触发 3 次（实测把 scopes 从 0.3s 拖到 1.9s）。
+// 卡片与子分类是**人工低频变更**数据（新建/改名/排序都是操作行为），
+// 30 秒的进程内缓存足以消除这部分开销。
+//
+// 失效：分类增删改的 handler 调用 `invalidateAnalyticsCardsCache()`。
+const analyticsCardsTTL = 30 * time.Second
+
+var (
+	analyticsCardsMu    sync.RWMutex
+	analyticsCardsCache []InvoiceAnalyticsCard
+	analyticsCardsAt    time.Time
+)
+
+// invalidateAnalyticsCardsCache 主动失效卡片字典缓存。
+func (s *InvoiceAnalyticsService) invalidateAnalyticsCardsCache() {
+	analyticsCardsMu.Lock()
+	analyticsCardsCache = nil
+	analyticsCardsAt = time.Time{}
+	analyticsCardsMu.Unlock()
+}
+
 func (s *InvoiceAnalyticsService) invoiceAnalyticsCards(ctx context.Context) []InvoiceAnalyticsCard {
 	if s.db == nil {
 		return nil
+	}
+	analyticsCardsMu.RLock()
+	cached, at := analyticsCardsCache, analyticsCardsAt
+	analyticsCardsMu.RUnlock()
+	if cached != nil && time.Since(at) < analyticsCardsTTL {
+		return cached
 	}
 	const sqlText = `
 SELECT g.id AS card_key,
@@ -342,6 +399,10 @@ ORDER BY g.sort_order ASC, g.id ASC, cat_sort ASC`
 			out[i].Tabs = append(out[i].Tabs, name)
 		}
 	}
+	analyticsCardsMu.Lock()
+	analyticsCardsCache = out
+	analyticsCardsAt = time.Now()
+	analyticsCardsMu.Unlock()
 	return out
 }
 
