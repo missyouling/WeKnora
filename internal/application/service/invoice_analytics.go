@@ -35,6 +35,12 @@ type InvoiceAnalyticsQuery struct {
 	EndDate   string
 	// CardID 一级业务卡片筛选（对应 fleet_cert_groups.id / card key），空=全部。
 	CardID string
+	// CardCategories 由 CardID 解析出的子分类名集合（第 116.6 轮，服务内部填充）。
+	//
+	// 为什么要多这一层：`custom_metadata.fleet_cert_type` 存的是分类名而不是
+	// 卡片 key，因此 SQL 只能按「分类名 IN (...)」过滤。调用方仍只需传 CardID，
+	// 由 Analytics 内部完成解析，HTTP 契约保持不变。
+	CardCategories []string
 	// Category 子分类筛选（如「油费发票」「电话费」），空=全部。
 	Category string
 	// Basis 金额口径：total=价税合计（默认）| amount=不含税金额。
@@ -234,9 +240,133 @@ type invoiceFlatRow struct {
 	Duplicate   bool
 }
 
+// InvoiceAnalyticsCard 一张一级业务卡片及其下属子分类名。
+//
+// 与前端 `invoiceCards.ts` 的 `InvoiceCard` 同构（key/label/tabs），
+// 但后端只关心「卡片 key → 子分类名集合」这一层映射，
+// 因此用独立的最小结构，避免把前端展示字段带进服务层。
+type InvoiceAnalyticsCard struct {
+	Key   string
+	Label string
+	Tabs  []string
+}
+
+// invoiceCardCategorySet 把「卡片 key（或卡片名）」解析为该卡片下属的
+// 子分类名集合（第 116.6 轮）。
+//
+// 为什么需要它（真机取证）：
+//   `custom_metadata.fleet_cert_type` 存的是**分类名**（「通行费发票」），
+//   不是卡片 key（`invoice-card-toll`）。旧实现拿 card_id 与该列等值比较，
+//   于是「通行费发票（整卡）」返回全空（kpi.count = 0），前端只能退化成
+//   「整卡不传过滤、拉全量」，导致整卡视图仍显示全局 425 万。
+//
+// 语义：
+//   · 命中 key 或 label → 返回该卡片全部启用子分类名（去重、去空白、保序）；
+//   · 未命中 → 返回空集合，调用方据此**不加** IN 过滤（退化为全局），
+//     而不是拼一个 `IN ()` 让 SQL 报错或恒假。
+func invoiceCardCategorySet(cards []InvoiceAnalyticsCard, cardID string) []string {
+	want := strings.TrimSpace(cardID)
+	if want == "" {
+		return nil
+	}
+	for _, c := range cards {
+		if strings.TrimSpace(c.Key) != want && strings.TrimSpace(c.Label) != want {
+			continue
+		}
+		out := make([]string, 0, len(c.Tabs))
+		seen := make(map[string]struct{}, len(c.Tabs))
+		for _, t := range c.Tabs {
+			name := strings.TrimSpace(t)
+			if name == "" {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+		return out
+	}
+	return nil
+}
+
+// invoiceAnalyticsCards 从分类字典表读取发票卡片与其子分类（库内一次查询）。
+//
+// 数据来源（权威链）：
+//   · `fleet_cert_groups`（parent_scope='invoice'）→ 卡片（id 即卡片 key、name 即卡片名）；
+//   · `fleet_categories.group_id` → 该卡片下的子分类（enabled 且未删除）。
+//
+// 用一条聚合查询把两层关系一起取回，避免 N+1（卡片数虽少，但跨区
+// 每次往返约 350ms，N 次会直接吃掉性能预算）。
+func (s *InvoiceAnalyticsService) invoiceAnalyticsCards(ctx context.Context) []InvoiceAnalyticsCard {
+	if s.db == nil {
+		return nil
+	}
+	const sqlText = `
+SELECT g.id AS card_key,
+       COALESCE(g.name, '') AS card_label,
+       COALESCE(c.name, '') AS cat_name,
+       COALESCE(c.sort_order, 0) AS cat_sort
+FROM fleet_cert_groups g
+LEFT JOIN fleet_categories c
+       ON c.group_id = g.id
+      AND c.enabled = TRUE
+      AND c.deleted_at IS NULL
+WHERE g.parent_scope = 'invoice'
+  AND g.deleted_at IS NULL
+ORDER BY g.sort_order ASC, g.id ASC, cat_sort ASC`
+	var rows []struct {
+		CardKey   string `gorm:"column:card_key"`
+		CardLabel string `gorm:"column:card_label"`
+		CatName   string `gorm:"column:cat_name"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText).Scan(&rows).Error; err != nil {
+		return nil
+	}
+	// 按卡片聚合（保持 SQL 的排序，卡片顺序与前端一致）。
+	idx := make(map[string]int, len(rows))
+	out := make([]InvoiceAnalyticsCard, 0, 8)
+	for _, r := range rows {
+		key := strings.TrimSpace(r.CardKey)
+		if key == "" {
+			continue
+		}
+		i, ok := idx[key]
+		if !ok {
+			idx[key] = len(out)
+			i = len(out)
+			out = append(out, InvoiceAnalyticsCard{Key: key, Label: strings.TrimSpace(r.CardLabel)})
+		}
+		if name := strings.TrimSpace(r.CatName); name != "" {
+			out[i].Tabs = append(out[i].Tabs, name)
+		}
+	}
+	return out
+}
+
+// resolveCardCategoryFilter 把 q.CardID 解析成用于 SQL IN 过滤的分类名集合。
+//
+// 返回 nil 表示「不做卡片级过滤」（未传 card_id，或 card_id 无法识别）。
+// 无法识别时选择「不过滤」而不是「过滤成空」：宁可多显示，也不要
+// 因为一次字典读取失败就让用户看到一张全空的面板。
+func (s *InvoiceAnalyticsService) resolveCardCategoryFilter(ctx context.Context, cardID string) []string {
+	if strings.TrimSpace(cardID) == "" {
+		return nil
+	}
+	cards := s.invoiceAnalyticsCards(ctx)
+	cats := invoiceCardCategorySet(cards, cardID)
+	if len(cats) == 0 {
+		return nil
+	}
+	return cats
+}
+
 // Analytics 执行分析聚合。
 func (s *InvoiceAnalyticsService) Analytics(ctx context.Context, kbID string, tenantID uint64, q InvoiceAnalyticsQuery) (*InvoiceAnalyticsResult, error) {
 	q = normalizeAnalyticsQuery(q)
+	// 卡片级过滤：把 card_id 解析成子分类名集合，下推到 SQL 的 IN (...)。
+	q.CardCategories = s.resolveCardCategoryFilter(ctx, q.CardID)
 	rows, err := s.loadFlatRows(ctx, kbID, tenantID, q)
 	if err != nil {
 		return nil, err
@@ -281,7 +411,6 @@ func (s *InvoiceAnalyticsService) loadFlatRowsPostgres(ctx context.Context, kbID
 	var sqlText = `
 SELECT
   k.id::text                        AS knowledge_id,
-  COALESCE(k.title, k.file_name, '') AS title,
   COALESCE(inv->>'category', '')     AS category,
   COALESCE(k.custom_metadata->>'fleet_cert_type', '') AS card_id,
   COALESCE(inv->>'invoice_no', '')   AS invoice_no,
@@ -303,58 +432,134 @@ SELECT
 FROM knowledges k
 CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) inv
 WHERE k.deleted_at IS NULL
-  AND k.knowledge_base_id = ?
-  AND k.tenant_id = ?
+  AND k.knowledge_base_id = $1
+  AND k.tenant_id = $2
   AND COALESCE(k.custom_metadata->>'kind', '') = 'invoice'
-  AND COALESCE(inv->>'invoice_date', '') >= ?
-  AND COALESCE(inv->>'invoice_date', '') <= ?
+  AND COALESCE(inv->>'invoice_date', '') >= $3
+  AND COALESCE(inv->>'invoice_date', '') <= $4
 `
 	args := []any{kbID, tenantID, q.StartDate, q.EndDate}
 	if c := strings.TrimSpace(q.Category); c != "" {
-		sqlText += "  AND COALESCE(inv->>'category', '') = ?\n"
+		sqlText += fmt.Sprintf("  AND COALESCE(inv->>'category', '') = $%d\n", len(args)+1)
 		args = append(args, c)
 	}
-	if c := strings.TrimSpace(q.CardID); c != "" {
-		sqlText += "  AND COALESCE(k.custom_metadata->>'fleet_cert_type', '') = ?\n"
+	// 卡片级过滤（第 116.6 轮）：按该卡片下属子分类名集合做 IN 过滤。
+	//
+	// 为什么不直接用 CardID 与 fleet_cert_type 等值比较：该列存的是分类名
+	// （「通行费发票」），与卡片 key（`invoice-card-toll`）永不相等，
+	// 旧实现因此返回全空。现在由 resolveCardCategoryFilter 先解析成
+	// 分类名集合，这里只负责拼 IN。
+	//
+	// 同时兼容「fleet_cert_type 为空但票内 category 命中」的历史数据：
+	// 用 OR 兜住，避免老数据在整卡视图里凭空消失。
+	if len(q.CardCategories) > 0 {
+		// 用显式展开的 IN 列表（原生驱动不认 `IN ?` 的切片展开语法）。
+		//
+		// 关键：两个 IN 子句**共用同一组占位符**，参数只 append 一次。
+		// 早先把参数 append 了两遍，导致 `expected 8 arguments, got 12`
+		// （真机 500，见 d116_6 验收记录）。
+		placeholders := make([]string, len(q.CardCategories))
+		for i := range q.CardCategories {
+			placeholders[i] = fmt.Sprintf("$%d", len(args)+1+i)
+		}
+		inList := strings.Join(placeholders, ", ")
+		sqlText += fmt.Sprintf(
+			"  AND (COALESCE(k.custom_metadata->>'fleet_cert_type', '') IN (%s)\n"+
+				"       OR COALESCE(inv->>'category', '') IN (%s))\n", inList, inList)
+		for _, c := range q.CardCategories {
+			args = append(args, c)
+		}
+	}
+	if c := strings.TrimSpace(q.CardID); c != "" && len(q.CardCategories) == 0 {
+		// 兜底：卡片未识别（字典读取失败/自定义卡片无子分类）时，仍按
+		// 原语义尝试等值匹配，行为与旧版一致（通常返回空，但不报错）。
+		sqlText += fmt.Sprintf("  AND COALESCE(k.custom_metadata->>'fleet_cert_type', '') = $%d\n", len(args)+1)
 		args = append(args, c)
 	}
 
-	var raw []struct {
-		KnowledgeID   string  `gorm:"column:knowledge_id"`
-		Title         string  `gorm:"column:title"`
-		Category      string  `gorm:"column:category"`
-		CardID        string  `gorm:"column:card_id"`
-		InvoiceNo     string  `gorm:"column:invoice_no"`
-		InvoiceDate   string  `gorm:"column:invoice_date"`
-		TotalAmount   float64 `gorm:"column:total_amount"`
-		Amount        float64 `gorm:"column:amount"`
-		Tax           float64 `gorm:"column:tax"`
-		HasTax        bool    `gorm:"column:has_tax"`
-		SellerName    string  `gorm:"column:seller_name"`
-		SellerTaxNo   string  `gorm:"column:seller_tax_no"`
-		TaxRate       float64 `gorm:"column:tax_rate"`
-		Plate         string  `gorm:"column:plate"`
-		ParseStatus   string  `gorm:"column:parse_status"`
-		ExtractStatus string  `gorm:"column:extract_status"`
-		Duplicate     bool    `gorm:"column:duplicate"`
+	// 用原生 database/sql 扫描（第 116.6 轮）。
+	//
+	// 为什么不 `Raw().Scan()`：GORM 对每一行做反射字段映射，1836 行 × 16 列
+	// 在跨洋链路上额外多花 1~2s（真机实测 4.5~5.4s vs 原生 0.5~1.1s）。
+	sqlDB, err := s.db.DB()
+	if err != nil {
+		return nil, fmt.Errorf("analytics postgres: get sql.DB: %w", err)
 	}
-	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&raw).Error; err != nil {
+	rows, err := sqlDB.QueryContext(ctx, sqlText, args...)
+	if err != nil {
 		return nil, fmt.Errorf("analytics postgres aggregate: %w", err)
 	}
+	defer rows.Close()
 
-	out := make([]invoiceFlatRow, 0, len(raw))
-	for _, r := range raw {
+	out := make([]invoiceFlatRow, 0, 2048)
+	for rows.Next() {
+		var (
+			knowledgeID, category, cardID, invoiceNo, invoiceDate string
+			sellerName, sellerTaxNo, plate, parseStatus, extractStatus string
+			totalAmount, amount, tax, taxRate float64
+			hasTax, duplicate bool
+		)
+		if err := rows.Scan(
+			&knowledgeID, &category, &cardID, &invoiceNo, &invoiceDate,
+			&totalAmount, &amount, &tax, &hasTax,
+			&sellerName, &sellerTaxNo, &taxRate, &plate,
+			&parseStatus, &extractStatus, &duplicate,
+		); err != nil {
+			return nil, fmt.Errorf("analytics postgres scan: %w", err)
+		}
 		out = append(out, invoiceFlatRow{
-			KnowledgeID: r.KnowledgeID, Title: r.Title, Category: r.Category, CardID: r.CardID,
-			InvoiceNo: r.InvoiceNo, InvoiceDate: r.InvoiceDate,
-			TotalAmount: r.TotalAmount, Amount: r.Amount, Tax: r.Tax, HasTax: r.HasTax,
-			SellerName: r.SellerName, SellerTaxNo: r.SellerTaxNo,
-			TaxRate: r.TaxRate, HasRate: r.TaxRate >= 0,
-			Plate: r.Plate, ParseStatus: r.ParseStatus, ExtractStatus: r.ExtractStatus,
-			Duplicate: r.Duplicate,
+			KnowledgeID: knowledgeID, Category: category, CardID: cardID,
+			InvoiceNo: invoiceNo, InvoiceDate: invoiceDate,
+			TotalAmount: totalAmount, Amount: amount, Tax: tax, HasTax: hasTax,
+			SellerName: sellerName, SellerTaxNo: sellerTaxNo,
+			TaxRate: taxRate, HasRate: taxRate >= 0,
+			Plate: plate, ParseStatus: parseStatus, ExtractStatus: extractStatus,
+			Duplicate: duplicate,
 		})
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("analytics postgres rows: %w", err)
+	}
+	// 第 116.6 轮：title 单独一次轻量查询回填。
+	//
+	// 为什么不能放在主 SQL 里：title 是**文件级**字段，却要随每张票重复传输。
+	// 实测 1836 行 × 平均 5.7 次重复 → 传输体积从 270KB 涨到 1MB+，
+	// 主查询耗时从 175ms 飙到 1.34~2.47s（跨洋 140KB/s 下差别被放大）。
+	// 改为「321 行文件映射 + Go 侧 map 回填」后，主查询回到 175ms 量级。
+	s.fillTitlesPostgres(ctx, kbID, tenantID, out)
 	return out, nil
+}
+
+// fillTitlesPostgres 一次性取回该 KB 下文件的 id→title 映射并回填到行上。
+//
+// 只查 321 行、只取两列，实测约 100~200ms；失败时静默（title 仅用于展示，
+// 缺失会退化为空串，不影响任何聚合数值）。
+func (s *InvoiceAnalyticsService) fillTitlesPostgres(
+	ctx context.Context, kbID string, tenantID uint64, rows []invoiceFlatRow,
+) {
+	if len(rows) == 0 {
+		return
+	}
+	var pairs []struct {
+		ID    string `gorm:"column:id"`
+		Title string `gorm:"column:title"`
+	}
+	if err := s.db.WithContext(ctx).Raw(`
+SELECT id::text AS id, COALESCE(title, file_name, '') AS title
+FROM knowledges
+WHERE deleted_at IS NULL AND knowledge_base_id = ? AND tenant_id = ?`,
+		kbID, tenantID).Scan(&pairs).Error; err != nil {
+		return
+	}
+	titles := make(map[string]string, len(pairs))
+	for _, p := range pairs {
+		titles[p.ID] = p.Title
+	}
+	for i := range rows {
+		if t, ok := titles[rows[i].KnowledgeID]; ok {
+			rows[i].Title = t
+		}
+	}
 }
 
 // loadFlatRowsGeneric SQLite/其它方言回退：轻量列投影后在 Go 侧展开。
@@ -926,7 +1131,19 @@ func buildExceptions(cur []invoiceFlatRow, all []invoiceFlatRow) ([]InvoiceExcep
 		counts.ExtractFailed++
 	}
 
-	// ② 疑似重复票号（同票号出现 >1 次，或记录已标记 duplicate）
+	// ② 疑似重复票号：**严格同查询口径内 count >= 2**（第 116.6 轮修复误报）。
+	//
+	// 真实事故（Phase 1 取证）：库里 4 个票号在全库只出现 1 次，但
+	// `invoices[].duplicate` 被历史流程打了 true。旧实现只要看到
+	// `r.Duplicate` 就判定重复，于是输出
+	// 「票号 26502000001704831166 出现 1 次，疑似重复入账」
+	// —— 提示语自己就否定了结论，属于自相矛盾的告警。
+	//
+	// 现在的判据只有一条：本查询口径（`cur`，即当前时间区间 + 分类筛选）
+	// 内同一票号出现 **>= 2 次**。`Duplicate` 标记不再单独触发告警，
+	// 它只在「确实出现多次」时作为佐证（不改变计数，也不单独成项）。
+	//
+	// 这样「出现 N 次」里的 N 恒等于实际命中条数，二者不可能不一致。
 	byNo := map[string][]invoiceFlatRow{}
 	for _, r := range cur {
 		no := strings.TrimSpace(r.InvoiceNo)
@@ -936,13 +1153,8 @@ func buildExceptions(cur []invoiceFlatRow, all []invoiceFlatRow) ([]InvoiceExcep
 		byNo[no] = append(byNo[no], r)
 	}
 	for no, list := range byNo {
-		dup := len(list) > 1
-		for _, r := range list {
-			if r.Duplicate {
-				dup = true
-			}
-		}
-		if !dup {
+		if len(list) < 2 {
+			// 口径内只出现 1 次 → 不是重复，无论历史标记如何。
 			continue
 		}
 		r := list[0]

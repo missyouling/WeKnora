@@ -9,6 +9,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // BusinessExtractService 承载 WeKnora 二次开发中「日常事务」模块的业务提取序号生成、
@@ -17,6 +18,27 @@ type BusinessExtractService struct {
 	repo         interfaces.KnowledgeRepository
 	kbService    interfaces.KnowledgeBaseService
 	chunkService interfaces.ChunkService
+	// db 是**可选**的直连句柄，仅供「精简投影」类只读查询使用（第 116.6 轮）。
+	//
+	// 为什么需要它：发票概览必须绕开 `ListPagedKnowledgeByKnowledgeBaseID`
+	// 的整行拉取（321 份 custom_metadata = 2.2MB，跨洋链路 15s），
+	// 改为在 SQL 侧只投影聚合所需字段（112KB）。repo 接口没有这种能力，
+	// 而扩展上游接口会污染 `internal/types/interfaces`。
+	//
+	// nil 时自动回退到原有 repo 路径（SQLite 单测、以及未注入的构造路径），
+	// 因此这是纯增量、零破坏的改造。
+	db *gorm.DB
+}
+
+// SetDB 注入可选的直连句柄（第 116.6 轮）。
+//
+// 用 setter 而不是改构造函数签名：`NewBusinessExtractService` 由上游
+// container 通过 DI 提供，改签名会波及 `internal/container/container.go`，
+// 违反「上游文件 diff 最小化」的约定。
+func (s *BusinessExtractService) SetDB(db *gorm.DB) {
+	if s != nil {
+		s.db = db
+	}
 }
 
 // NewBusinessExtractService 构造业务提取 Service。

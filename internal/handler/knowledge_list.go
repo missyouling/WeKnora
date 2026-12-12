@@ -143,6 +143,31 @@ func (h *BusinessExtractHandler) InvoiceOverviewStats(c *gin.Context) {
 		return
 	}
 	effCtx := context.WithValue(ctx, types.TenantIDContextKey, effectiveTenantID)
+	// 第 116.6 轮：僵尸 processing 自愈改为**异步后台触发**。
+	//
+	// 116.5 轮把自愈写在 service 的分页循环里（同步、逐条 JSON 解析），
+	// 实测把 overview 从 1.5s 拖到 26~36s，首屏卡片计数卡死在 `--`。
+	// 现在请求线程只做一次 map 查找 + 起 goroutine（微秒级），
+	// 真正的探测在后台用一条 extract_status='processing' 条件 SQL 完成，
+	// 完全不占首屏预算。
+	if h.analyticsSvc != nil {
+		h.analyticsSvc.TriggerStaleProcessingHealAsync(kbID, effectiveTenantID)
+	}
+	// 第 116.6 轮：优先走「库内聚合」。
+	//
+	// 环境基线（实测）：VM→Supabase 跨洋链路有效带宽约 60~90KB/s，
+	// 因此任何 >60KB 的 payload 都无法稳定在 1.5s 内。库内聚合只回传
+	// 几十行（< 5KB），把 overview 从 26~36s 压到 1s 量级。
+	// 失败时回退到 Go 侧聚合（结果相同，只是慢），保证可用性。
+	if h.analyticsSvc != nil {
+		if agg, err := h.analyticsSvc.InvoiceOverviewStatsAggregated(
+			effCtx, kbID, effectiveTenantID, h.invoiceCategoryHitSet(ctx)); err == nil && agg != nil {
+			c.JSON(http.StatusOK, gin.H{"success": true, "data": agg})
+			return
+		} else if err != nil {
+			logger.Warnf(ctx, "aggregated invoice overview failed, falling back to in-memory: %v", err)
+		}
+	}
 	stats, err := h.businessSvc.InvoiceOverviewStats(effCtx, kbID, h.invoiceCategoryHitSet(ctx))
 	if err != nil {
 		logger.Error(ctx, "Failed to load invoice overview stats", err)

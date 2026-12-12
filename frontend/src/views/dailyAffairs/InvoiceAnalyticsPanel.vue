@@ -548,19 +548,22 @@ async function reload() {
     //   · multi/toll（选整卡）→ 传 card_id（后端按 fleet_cert_type 过滤整卡）
     //   · single（选子分类）→ 传 category
     const catVal = categoryFilter.value
-    // 第 116.5 轮：**整卡查询不传 card_id**。
+    // 第 116.6 轮：**整卡恢复传 card_id**。
     //
-    // 原因（真机取证）：后端 `card_id` 过滤的是 `custom_metadata.fleet_cert_type`，
-    // 而该字段实际存的是**分类名**（如「通行费发票」），不是卡片 key
-    // （`invoice-card-toll`）。传卡片 key 会得到全空结果（kpi.count = 0），
-    // 表现为「选通行费发票后所有图都空」。
+    // 116.5 轮因为后端 `card_id` 直接与 `custom_metadata.fleet_cert_type`
+    // 等值比较（该列存的是分类名而非卡片 key）导致整卡返回全空，
+    // 前端临时妥协成「整卡不传过滤、拉全量」，副作用是整卡视图的
+    // KPI / 供应商仍显示全局 425 万。
     //
-    // 改为：整卡时取**全量**（不传过滤），再由前端按该卡片的子分类集合聚合。
-    // 这样多一次全量聚合但结果正确，且不动后端（本轮纯前端边界）。
+    // 本轮后端已改为「先把 card_id 解析成该卡片下属子分类名集合，
+    // 再用 IN (...) 下推到 SQL」，因此前端可以直接传卡片 key。
+    const asCard = activeCardGroup.value
+    const isCardScope = !!asCard && (viewMode.value === 'multi' || viewMode.value === 'toll')
     const r: any = await getInvoiceAnalytics(props.kbId, {
       start_date: s,
       end_date: e,
-      category: (!activeCardGroup.value && catVal && catVal !== ALL_CATEGORY) ? catVal : undefined,
+      card_id: isCardScope ? asCard!.cardKey : undefined,
+      category: !isCardScope && catVal && catVal !== ALL_CATEGORY ? catVal : undefined,
       basis: basis.value,
     })
     resp.value = (r?.data ?? r) as AnalyticsResp
@@ -1077,29 +1080,14 @@ function onCategoryResize() { categoryChart?.resize() }
 // ---------------------------------------------------------------------------
 
 /**
- * 当前视图应纳入的分类集合（第 116.5 轮）。
+ * 供应商 Top10。
  *
- * 背景：整卡查询改为取全量（后端 card_id 语义与数据不符），因此前端要按
- * 「该卡片的子分类」把 categories / category_monthly 等聚合成整卡视图。
- * · all / single：不限制（all 本来就是全局；single 已由接口 category 过滤）
- * · multi / toll：限定为该卡片的子分类集合
+ * 第 116.6 轮：整卡过滤已由后端 `card_id` → 子分类集合的 SQL `IN (...)` 完成，
+ * 这里不再需要前端二次裁剪 —— 后端返回的就是该卡片口径的聚合结果。
+ * （116.5 轮曾因后端 card_id 失效而临时「拉全量 + 前端聚合」，
+ *  该妥协已随后端修复一并移除。）
  */
-const viewCategorySet = computed<Set<string> | null>(() => {
-  const g = activeCardGroup.value
-  if (!g || (viewMode.value !== 'multi' && viewMode.value !== 'toll')) return null
-  return new Set(g.subs)
-})
-
-/** 供应商 Top10：整卡视图下按该卡子分类重新聚合（后端返回的是全局）。 */
-const sellers = computed<any[]>(() => {
-  const raw = resp.value?.sellers_top10 || []
-  const set = viewCategorySet.value
-  if (!set) return raw
-  // 整卡视图：后端 sellers 是全局的，无法按分类拆分，
-  // 因此这里退化为「按该卡分类的金额占比缩放」不可行 ——
-  // 直接使用后端全量数据并标注说明更诚实（见 subtitle）。
-  return raw
-})
+const sellers = computed<any[]>(() => resp.value?.sellers_top10 || [])
 const cr5Text = computed(() => {
   const v = resp.value?.cr5_ratio
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--'

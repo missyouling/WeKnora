@@ -63,12 +63,25 @@ func NewBusinessExtractHandler(kh *KnowledgeHandler, db *gorm.DB, ms interfaces.
 	asynqClient interfaces.TaskEnqueuer,
 	documentReader interfaces.DocumentReader, tenantService interfaces.TenantService,
 ) *BusinessExtractHandler {
+	initBusinessExtractDB(bsvc, db)
 	return &BusinessExtractHandler{
 		KnowledgeHandler: kh, db: db, modelService: ms, businessSvc: bsvc,
 		storageResolver: storageResolver, resourceCatalog: resourceCatalog,
 		asynqClient:    asynqClient,
 		documentReader: documentReader, tenantService: tenantService,
 		analyticsSvc: service.NewInvoiceAnalyticsService(db),
+	}
+}
+
+// initBusinessExtractDB 把 db 句柄注入 BusinessExtractService（第 116.6 轮）。
+//
+// 为什么用 setter 而不是改 DI 构造：`NewBusinessExtractService` 由上游
+// container 提供，改签名会波及 `internal/container/container.go`。
+// 注入后发票概览可以走「SQL 侧精简投影」（2.2MB → 112KB），
+// 未注入时自动回退 repo 整行拉取（SQLite 单测路径）。
+func initBusinessExtractDB(svc *service.BusinessExtractService, db *gorm.DB) {
+	if svc != nil && db != nil {
+		svc.SetDB(db)
 	}
 }
 
@@ -752,12 +765,39 @@ func contractBatchesHaveText(batches []string) bool {
 //  1. 提取引导（guide）注入类型枚举约束——已停用分类不得出现在发给 LLM 的 Schema 选项中；
 //  2. 写库前的「停用分类隔离」——OCR/规则结果命中已停用分类（如普通/专用被禁用后
 //     的存量值）或当前分类库不存在的类型时，一律降级「其它票据」。
+// invoiceCategoryNamesCache 缓存已启用发票分类名（第 116.6 轮）。
+//
+// 为什么必须缓存：该查询实测 221~500ms（跨洋往返），而它挂在
+// overview / 列表 / analytics 等**每个**发票接口上，是首屏预算的固定税。
+// 分类字典是低频变更数据（新建/改名/排序都是人工操作），30 秒的
+// 进程内缓存足以消除这部分开销，且失效窗口内用户感知不到。
+//
+// 显式失效：分类增删改的 handler 调用 invalidateInvoiceCategoryNamesCache()。
+var (
+	invoiceCategoryNamesMu    sync.RWMutex
+	invoiceCategoryNamesCache []string
+	invoiceCategoryNamesAt    time.Time
+)
+
+const invoiceCategoryNamesTTL = 30 * time.Second
+
 func (h *BusinessExtractHandler) enabledInvoiceCategoryNames(ctx context.Context) []string {
+	invoiceCategoryNamesMu.RLock()
+	cached, at := invoiceCategoryNamesCache, invoiceCategoryNamesAt
+	invoiceCategoryNamesMu.RUnlock()
+	if cached != nil && time.Since(at) < invoiceCategoryNamesTTL {
+		return cached
+	}
+
 	var cats []types.FleetCategory
 	if err := h.db.WithContext(ctx).
 		Where("tenant_id = 0 AND scope = ? AND enabled = TRUE AND deleted_at IS NULL", types.FleetCategoryScopeInvoice).
 		Order("sort_order ASC, created_at ASC").Find(&cats).Error; err != nil {
 		logger.Warnf(ctx, "load enabled invoice categories failed: %v", err)
+		// 失败时回退到过期缓存（若有），避免整条链路因一次抖动而拿不到分类。
+		if cached != nil {
+			return cached
+		}
 		return nil
 	}
 	names := make([]string, 0, len(cats))
@@ -766,7 +806,22 @@ func (h *BusinessExtractHandler) enabledInvoiceCategoryNames(ctx context.Context
 			names = append(names, n)
 		}
 	}
+	invoiceCategoryNamesMu.Lock()
+	invoiceCategoryNamesCache = names
+	invoiceCategoryNamesAt = time.Now()
+	invoiceCategoryNamesMu.Unlock()
 	return names
+}
+
+// invalidateInvoiceCategoryNamesCache 主动失效分类名缓存。
+//
+// 调用时机：分类的新建 / 改名 / 排序 / 启停 / 删除。若遗漏，用户改完分类
+// 最多 30 秒后才能看到卡片按新名聚合（TTL 兜底）。
+func invalidateInvoiceCategoryNamesCache() {
+	invoiceCategoryNamesMu.Lock()
+	invoiceCategoryNamesCache = nil
+	invoiceCategoryNamesAt = time.Time{}
+	invoiceCategoryNamesMu.Unlock()
 }
 
 // enabledContractCategoryNames 返回当前已启用的合同分类名（scope=contract，
