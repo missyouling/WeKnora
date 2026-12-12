@@ -129,7 +129,7 @@
 
       <!-- 数据分析（第 116 轮）：系统内置分析面板，首次进入才拉聚合数据 -->
       <InvoiceAnalyticsPanel v-else-if="activeCard === ANALYTICS_CARD_KEY"
-        ref="analyticsPanelRef" :kb-id="kbId || ''"
+        :kb-id="kbId || ''"
         :category-options="analyticsCategoryOptions"
         :card-label-of="cardLabelOfKey"
         @drill="onAnalyticsDrill" />
@@ -978,8 +978,24 @@ function cardLabelOfKey(key: string): string {
 }
 
 /** 分析面板穿透：跳回业务列表并套上分类/月份筛选。 */
-function onAnalyticsDrill(payload: { category?: string; month?: number; cardId?: string }) {
-  // 找到该分类所属卡片并切过去
+function onAnalyticsDrill(payload: {
+  category?: string
+  month?: number
+  cardId?: string
+  seller?: string
+  keyword?: string
+  history?: boolean
+}) {
+  // ① 提取异常 → 切历史记录并按文件名搜索
+  if (payload.history) {
+    activeCard.value = HISTORY_CARD_KEY
+    // 历史面板自带搜索框，通过关键字轴带入
+    keyword.value = payload.keyword || ''
+    MessagePlugin.success(payload.keyword ? `已在历史记录中搜索「${payload.keyword}」` : '已跳转至历史记录')
+    return
+  }
+
+  // ② 找到该分类所属卡片并切过去
   const target = payload.category
     ? invoiceCards.value.find((c) => !c.system && (c.tabs || []).includes(payload.category!))
     : null
@@ -996,7 +1012,11 @@ function onAnalyticsDrill(payload: { category?: string; month?: number; cardId?:
     const lastDay = new Date(y, payload.month, 0).getDate()
     dateRange.value = [`${y}-${mm}-01`, `${y}-${mm}-${String(lastDay).padStart(2, '0')}`]
   }
-  MessagePlugin.success('已跳转至对应发票列表')
+
+  // ③ 供应商 / 票号 → 填搜索框（保留当前时间与分类范围）
+  const kw = payload.seller || payload.keyword || ''
+  if (kw) keyword.value = kw
+  MessagePlugin.success(kw ? `已跳转并按「${kw}」筛选` : '已跳转至对应发票列表')
 }
 
 const onOverviewCardClick = (card: any) => {
