@@ -44,6 +44,9 @@ type BusinessExtractHandler struct {
 	// 二者都是可选依赖：未装配时接口 A 仍可用 text 直传路径。
 	documentReader interfaces.DocumentReader
 	tenantService  interfaces.TenantService
+	// analyticsSvc 发票数据分析聚合（第 116 轮）。由构造时用已有 db 直接创建，
+	// 不新增 DI 参数，避免改动容器装配与上游构造函数签名。
+	analyticsSvc *service.InvoiceAnalyticsService
 	// extractMu 按 knowledgeID 防重入：同一文档并发提取会重复烧 token 且后写覆盖。
 	// 单实例内存锁（多实例部署时需换分布式锁）。
 	//
@@ -65,6 +68,7 @@ func NewBusinessExtractHandler(kh *KnowledgeHandler, db *gorm.DB, ms interfaces.
 		storageResolver: storageResolver, resourceCatalog: resourceCatalog,
 		asynqClient:    asynqClient,
 		documentReader: documentReader, tenantService: tenantService,
+		analyticsSvc: service.NewInvoiceAnalyticsService(db),
 	}
 }
 

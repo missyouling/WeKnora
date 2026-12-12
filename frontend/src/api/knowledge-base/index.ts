@@ -1090,6 +1090,33 @@ export function listInvoiceTaxRates(kbId: string) {
   return get(`/api/v1/knowledge-bases/${kbId}/invoice-tax-rates`);
 }
 
+// ---------------------------------------------------------------------------
+// 发票数据分析（第 116 轮）
+// ---------------------------------------------------------------------------
+
+/** 分析查询参数（与后端 InvoiceAnalyticsQuery 对齐）。 */
+export interface InvoiceAnalyticsParams {
+  start_date?: string
+  end_date?: string
+  card_id?: string
+  category?: string
+  /** total=价税合计（默认）| amount=不含税金额 */
+  basis?: 'total' | 'amount'
+}
+
+/**
+ * 发票数据分析聚合：一次返回 KPI（含同比/环比）、月度、分类、供应商 Top10+CR5、
+ * 税率分桶、车牌通行费（含月度矩阵）、全分类月度矩阵、异常 4 分类。
+ */
+export function getInvoiceAnalytics(kbId: string, params: InvoiceAnalyticsParams = {}) {
+  const qs = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v) !== '') qs.append(k, String(v))
+  })
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return get(`/api/v1/knowledge-bases/${kbId}/invoices/analytics${suffix}`)
+}
+
 /**
  * 按页重新提取发票：只重新提取该知识文档中第 page 张发票（发票按文档内
  * 出现顺序编号），仅替换该张发票数据，不影响同文件其它发票。

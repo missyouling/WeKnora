@@ -68,7 +68,7 @@
 | 19 | `FleetUploadHistoryDrawer` | `frontend/src/views/dailyAffairs/FleetUploadHistoryDrawer.vue` | 上传历史抽屉（6 模块） | 内部包 `StandardDetailDrawer` | 自写上传历史 |
 | 20 | `SourceFieldPicker` | `frontend/src/views/dailyAffairs/SourceFieldPicker.vue` | 源字段选择器（3 模块） | 字段树 + 搜索 | 自写字段选择 |
 | 21 | `InvoiceCardSettingsDrawer` | `frontend/src/views/dailyAffairs/InvoiceCardSettingsDrawer.vue` | 一卡一设设置抽屉（新一代，2135 行） | 两层顶栏 + 胶囊拖拽 + 明细/枚举一体面板 + 手风琴 Prompt + 跨 scope 引用 | 与 `StandardSettingDrawer` 混用 |
-| 22 | `InvoiceTransferDialog` | `frontend/src/views/dailyAffairs/InvoiceTransferDialog.vue` | 转移分组弹窗（当前仅发票） | 二级分组下拉 + 字段差异提示 + 异销售方警示 | 自写转移弹窗 |
+| 22 | `InvoiceTransferDialog` | `frontend/src/views/dailyAffairs/InvoiceTransferDialog.vue` | 转移分类弹窗（当前仅发票） | 二级分组下拉 + 字段差异提示 + 异销售方警示 | 自写转移弹窗 |
 
 ### 1.1 现名 / 建议标准名映射（第 115.6 轮登记，仅文档层，不动旧组件路径）
 
@@ -87,7 +87,32 @@
 | `BusinessKbWizard` | `StandardKbWizard` | 4 模块复用 |
 | `FleetUploadHistoryDrawer` | `StandardUploadHistoryDrawer` | 6 模块复用 |
 | `PrintPreviewDialog` | 保持名，移入 `components/business/` | 与本文档路径对齐 |
-| `InvoiceTransferDialog` | 保持（仅 1 处引用，能力未验证） | 等第 2 个模块需要时再抽 |
+| `InvoiceTransferDialog` | `StandardTransferDialog` | 第 116 轮已纳入标准入口 |
+| `CompactConfirm` | `StandardConfirm` | 19 处引用，最成熟 |
+| `DetailScrollTable` | `StandardDetailScrollTable` | 详情内滚动表 |
+| `FilePreviewDialog` | `StandardFilePreviewDialog` | 文件预览 |
+| `StandardImportDialog` / `StandardSettingDrawer` / `StandardDetailDrawer` / `StandardPageHeader` / `StandardFieldConfigList` / `StandardDetailForm` / `StandardAttachmentField` | 同名（已是标准名） | — |
+| `StandardAnalyticsKpiCard` / `StandardChartCard` | 第 116 轮新增 | 数据分析积木 |
+
+### 1.2 标准入口已落地（第 116 轮）
+
+**唯一入口**：`frontend/src/components/business/standard/index.ts`
+
+```ts
+import { StandardFilterBar, StandardChartCard } from '@/components/business/standard'
+```
+
+- 入口只做**重导出**，旧文件与旧引用零改动（零风险迁移）。
+- **自第 116 轮起，新开发页面/功能必须从该入口导入中台组件**；旧页面按模块渐进迁移。
+- `DaDrawerResizeHandle` 作为与上游 `PanelResizeHandle` 隔离的**显式特例**保留原名。
+- 上游 WeKnora 组件（`PanelResizeHandle`、`CompanySettingsModal`）永不改名/移动/重导出（§0.1）。
+
+### 1.3 规划中的标准组件（尚未下沉，登记备查）
+
+| 规划名 | 计划收口内容 | 触发条件 |
+|---|---|---|
+| `StandardSubTabs` | 二级方块标签（`invoiceSubTabs.ts` 数据 + 各页内联模板） | 发票 / 能耗 / 人事 **三模块**都出现方块标签后下沉 |
+| `StandardDataTable` | `columnWidth.ts` + `listSummary.ts` + `useTableHeaderFix.ts` + `listFootHoist.ts` + `useTableFlatState.ts` + 4 个 CSS（`business-list-shared` / `list-summary-footer` / `row-expand-toggle` / `business-delete-btn`） | 先在发票单页试点，零视觉差异后推广 |
 
 ## 2. 页面骨架契约（定版）
 
@@ -187,7 +212,7 @@ Vue 3 会把声明过的 boolean prop 缺省规范成 `false`，两种形态无�
 
 | 按钮 | 规则 | 禁止 |
 |---|---|---|
-| `转移分组` | 具备分组/分类体系的列表标配；多条需字段结构一致性校验 + 异销售方警示 | 单条与多条走不同入口 |
+| `转移分类` | 具备分组/分类体系的列表标配；多条需字段结构一致性校验 + 异销售方警示 | 单条与多条走不同入口 |
 | `导出 Excel` | **严格只导出勾选记录**，六同步字段 | 「未选中则导出全表」的回退 |
 | `打印列表` | 弹窗直接渲染选中记录；表头六同步；**优先 A4 纵向** | 跳转新页 / 截断列 |
 | `删除` | `CompactConfirm` 二次确认 + 关联安全守卫 | `window.confirm` |
@@ -207,11 +232,11 @@ Vue 3 会把声明过的 boolean prop 缺省规范成 `false`，两种形态无�
 | `重新解析` / `重新提取` | 提交成功后 |
 | `导出 Excel` | 文件写出成功后 |
 | `打印列表` / `单页打印` / `源文件打印` | 预览弹窗打开成功后 |
-| `转移分组` / `删除` | 确认执行成功后（取消保留勾选） |
+| `转移分类` / `删除` | 确认执行成功后（取消保留勾选） |
 
 **④ 按钮顺序**
 
-- 发票业务页：`重新解析` | `重新提取` | `转移分组` | `单页打印` | `打印列表` | `导出 Excel` | `删除`
+- 发票业务页：`重新解析` | `重新提取` | `转移分类` | `单页打印` | `打印列表` | `导出 Excel` | `删除`
 - 历史记录页：`重新解析` | `重新提取` | `打印列表` | `源文件打印` | `导出 Excel` | `删除`
 
 **⑤ 浮动栏外壳**：一律走 `BusinessFilterBar` 的 `#batch-actions` 插槽；**禁止页面自写 `.doc-batch-bar` / `.batch-bar-inner`**（现存 4 处历史遗留：`RegulationManagement`、`SolarManagement`、`TenantBilling`、`UtilityMeterTab`，待收口）。

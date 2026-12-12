@@ -200,6 +200,8 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 			{
 				kbDirectRead.GET("/invoices", g.Viewer(), g.KBAccessRead("id"), business.ListInvoiceRecords)
 				kbDirectRead.GET("/invoice-overview-stats", g.Viewer(), g.KBAccessRead("id"), business.InvoiceOverviewStats)
+				// 第 116 轮：发票数据分析聚合（KPI/月度/分类/供应商/税率/车牌/分类月度/异常 8 类）。
+				kbDirectRead.GET("/invoices/analytics", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalytics)
 				// 源文件 ↔ 发票列表 100% 对齐巡检（只读，返回孤儿清单与原因）
 				kbDirectRead.GET("/invoice-alignment-summary", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAlignmentSummaryHandler)
 				kbDirectRead.GET("/invoice-pending-delete-sweep", g.Viewer(), g.KBAccessRead("id"), business.InvoicePendingDeleteSweepHandler)

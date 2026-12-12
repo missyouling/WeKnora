@@ -127,6 +127,13 @@
       <InvoiceHistoryPanel v-if="activeCard === HISTORY_CARD_KEY" ref="historyPanelRef" :kb-id="kbId || ''"
         :visible="activeCard === HISTORY_CARD_KEY" @changed="onUploadHistoryChanged" />
 
+      <!-- 数据分析（第 116 轮）：系统内置分析面板，首次进入才拉聚合数据 -->
+      <InvoiceAnalyticsPanel v-else-if="activeCard === ANALYTICS_CARD_KEY"
+        ref="analyticsPanelRef" :kb-id="kbId || ''"
+        :category-options="analyticsCategoryOptions"
+        :card-label-of="cardLabelOfKey"
+        @drill="onAnalyticsDrill" />
+
       <template v-else>
       <!-- 筛选工具栏（对齐车队标准中台组件） -->
           <!-- 筛选工具栏走中台 BusinessFilterBar：4 个筛选器改为 FilterFieldSpec 声明 -->
@@ -163,13 +170,13 @@
                 <template #icon><t-icon name="cloud-upload" size="14px" /></template>
                 重新提取
               </t-button>
-              <!-- 第 115.5 轮任务 6：转移归属分组（第 115.6 轮统一文案为「转移分组」）。
+              <!-- 第 115.5 轮任务 6：转移归属分类（第 115.6 轮统一文案为「转移分类」）。
                    单条转移等价于「编辑抽屉改归属保存」；多条转移或同销售方全迁
                    会在弹窗内做字段结构一致性校验，不一致时禁用确定。 -->
               <t-button theme="default" variant="outline" size="small" :disabled="!selectedRows.length"
                 data-invoice-batch-transfer @click="openTransferDialog">
                 <template #icon><t-icon name="swap" size="14px" /></template>
-                转移分组
+                转移分类
               </t-button>
               <t-button theme="default" variant="outline" size="small" @click="handleBatchPrint">
                 <template #icon><t-icon name="print" size="14px" /></template>
@@ -513,6 +520,7 @@ import {
   listInvoiceRecords,
   listInvoiceTaxRates,
   getInvoiceOverviewStats,
+  getInvoiceAnalytics,
   previewKnowledgeFile,
   getRecognitionConfig,
 } from '@/api/knowledge-base'
@@ -546,6 +554,7 @@ import BusinessEmptyState from './BusinessEmptyState.vue'
 import InvoiceHistoryPanel from './InvoiceHistoryPanel.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
 import InvoiceTransferDialog from './InvoiceTransferDialog.vue'
+import InvoiceAnalyticsPanel from './InvoiceAnalyticsPanel.vue'
 import {
   HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultRollingMonthRange,
   useInvoiceCards, cardOfCards, cardCountOfCards, cardKeyOfCategoryIn, defaultCategoryOfCards,
@@ -781,6 +790,32 @@ const loadInvoiceOverview = async () => {
     overviewLoading.value = false
     overviewLoaded.value = true
   }
+  // 第 116 轮：数据分析卡主数值（本年累计价税合计）。
+  // 单独发一次轻量分析请求（只取 kpi 区），不阻塞上面的卡片计数；
+  // 失败时保持 `--` 占位，绝不显示假 0。
+  void loadAnalyticsTotal()
+}
+
+/** 取本年累计价税合计，填充「数据分析」卡主数值。 */
+async function loadAnalyticsTotal() {
+  if (!kbId.value) return
+  try {
+    const y = new Date().getFullYear()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const now = new Date()
+    const r: any = await getInvoiceAnalytics(kbId.value, {
+      start_date: `${y}-01-01`,
+      end_date: `${y}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+      basis: 'total',
+    })
+    const kpi = (r?.data ?? r)?.kpi
+    const total = Number(kpi?.total_amount)
+    analyticsTotalText.value = Number.isFinite(total) && total > 0
+      ? `¥${total >= 10000 ? `${(total / 10000).toFixed(1)}万` : total.toFixed(2)}`
+      : '--'
+  } catch {
+    analyticsTotalText.value = '--'
+  }
 }
 // ---- 卡片 / 子标签状态（第 97 轮静态四卡 → 第 98 轮动态卡片） ----
 // activeCard 是「卡片 id」（内置卡为固定 id，历史记录归一成 history），
@@ -788,6 +823,8 @@ const loadInvoiceOverview = async () => {
 // filterInvoiceType 仍是对外的"当前分类"，与 activeSubTab 恒等（无胶囊的卡=卡名），
 // 这样列表接口 / 字段配置 / 上传落库 / 抽屉全部走同一根轴，不需要第二套概念。
 const { cards: invoiceCards, load: loadInvoiceCards, set: setInvoiceCards } = useInvoiceCards()
+/** 系统内置「数据分析」卡片 key（第 116 轮）：不可编辑/删除，恒在历史记录之后。 */
+const ANALYTICS_CARD_KEY = 'analytics'
 const activeCard = ref<string>(DEFAULT_CARD_KEY)
 const activeSubTab = ref<string>('')
 const subTabOptions = computed<string[]>(() => {
@@ -814,6 +851,11 @@ const reloadInvoiceCards = async (force = false) => {
     }
   }
 }
+
+/** 数据分析卡主数值：本年累计价税合计（未就绪占位 `--`）。 */
+const analyticsTotalText = ref('--')
+/** 分析面板是否已挂载（首次点击才拉数据，避免拖慢首屏）。 */
+const analyticsMounted = ref(false)
 
 const overviewCards = computed(() => {
   const st = overviewStats.value || {}
@@ -864,18 +906,46 @@ const overviewCards = computed(() => {
       action: 'type',
       typeValue: c.key,
       // 第 102 轮：悬浮改名/删除对**所有业务卡**开放（含能耗/通行费/其它票据），
-      // 唯一锁定的是历史记录（system）。这里恒为 false，让插槽按 system 判定。
+      // 唯一锁定的是历史记录（system）。这里恒为 false，让插槽按系统卡判定。
       builtin: false,
     }
-  })
+  }).concat([
+    // 第 116 轮：系统内置「数据分析」卡，恒在历史记录之后、`+` 触发条之前。
+    // 用 `static: true` 让中台组件不响应 hover 编辑、无长按改名、不可删除；
+    // 主数值显示本年累计价税合计（来自分析接口，未就绪时占位 `--`）。
+    {
+      key: ANALYTICS_CARD_KEY,
+      label: '数据分析',
+      icon: 'chart',
+      value: analyticsTotalText.value,
+      unit: '',
+      sub: '',
+      cls: 'is-type is-analytics',
+      // 注意：**不能设 `static: true`** —— 中台组件的 onCardClick 对 static 卡直接
+      // return（static 语义是「纯展示、不可点击」）。分析卡必须可点击进入面板，
+      // 所以只用 `builtin: true` 表达「系统卡、不可改名/删除」。
+      action: 'analytics',
+      builtin: true,
+      typeValue: ANALYTICS_CARD_KEY,
+    } as any,
+  ])
 })
 
 /** 切卡片：重置子标签、日期回到当月、清空多选。 */
 function switchCard(key: string) {
-  const next = cardOfCards(invoiceCards.value, key) ? key : DEFAULT_CARD_KEY
+  // 第 116 轮：数据分析是系统内置虚拟卡（不在 invoiceCards 里），需单独放行。
+  const isAnalytics = key === ANALYTICS_CARD_KEY
+  const next = isAnalytics
+    ? ANALYTICS_CARD_KEY
+    : (cardOfCards(invoiceCards.value, key) ? key : DEFAULT_CARD_KEY)
   if (next === activeCard.value) return
   activeCard.value = next
   clearSelectionSafe()
+  if (isAnalytics) {
+    // 分析面板自带筛选栏，不与列表筛选联动；首次进入才拉聚合数据。
+    analyticsMounted.value = true
+    return
+  }
   // 第 99 轮：税率筛选只服务通行费。切到别的卡片必须清空它的值，
   // 否则筛选器虽然不再渲染，过滤条件仍在生效（列表被一个看不见的条件过滤）。
   if (!isTollCard.value) taxRateFilter.value = ''
@@ -888,6 +958,45 @@ function switchCard(key: string) {
   filterInvoiceType.value = activeSubTab.value
   // 切卡片默认回到"当月"——这是本轮的性能与可读性主诉求（历史月份可手动改/清空）
   dateRange.value = defaultRollingMonthRange()
+}
+
+/** 分析面板的分类下拉选项：全模块所有启用卡片的子分类（含自定义分类如「电话费」）。 */
+const analyticsCategoryOptions = computed(() => {
+  const set = new Set<string>()
+  for (const c of invoiceCards.value) {
+    if (c.system) continue
+    for (const t of c.tabs || []) set.add(t)
+  }
+  return Array.from(set)
+})
+
+/** 卡片 id / key → 显示名（分析图表图例用）。 */
+function cardLabelOfKey(key: string): string {
+  if (!key) return '其它'
+  const hit = invoiceCards.value.find((c) => c.key === key || c.id === key)
+  return hit?.label || key
+}
+
+/** 分析面板穿透：跳回业务列表并套上分类/月份筛选。 */
+function onAnalyticsDrill(payload: { category?: string; month?: number; cardId?: string }) {
+  // 找到该分类所属卡片并切过去
+  const target = payload.category
+    ? invoiceCards.value.find((c) => !c.system && (c.tabs || []).includes(payload.category!))
+    : null
+  const cardKey = payload.cardId || target?.key || DEFAULT_CARD_KEY
+  activeCard.value = cardKey
+  if (payload.category) {
+    activeSubTab.value = payload.category
+    filterInvoiceType.value = payload.category
+  }
+  if (payload.month) {
+    // 该月首末日（用当年）
+    const y = new Date().getFullYear()
+    const mm = String(payload.month).padStart(2, '0')
+    const lastDay = new Date(y, payload.month, 0).getDate()
+    dateRange.value = [`${y}-${mm}-01`, `${y}-${mm}-${String(lastDay).padStart(2, '0')}`]
+  }
+  MessagePlugin.success('已跳转至对应发票列表')
 }
 
 const onOverviewCardClick = (card: any) => {
