@@ -1,112 +1,120 @@
 <!--
-  44px 吸顶控制条（第 117-B 轮）。
+  双行吸顶控制头（第 117-B2 轮）。
 
-  形态定版：**左（折叠开关 + 视角名 + 粒度 + 年份 + 同比 + 口径）｜右（4 个输出动作）**。
+  ============================ 形态定版 ============================
 
-  两条规范：
-    · §10「主操作唯一实心绿底」：整条上只有 `AI 规划` 是实心品牌绿，
-      导出 / 打印 / 图文报告一律白底描边；否则一屏四个绿按钮，用户不知道该点哪个。
-    · 年份下拉 `clearable:false`：年份是分析的前提条件，允许清空会出现
-      「年份为空但图还在画」的矛盾状态。
+    第 1 行 32px：水平视角胶囊条（`AnalyticsScopeBar`）
+    第 2 行 32px：左（粒度 / 年份 / 同比 / 口径）｜右（AI 规划 / 导出 / 打印 / 生成报告）
+    总高 ≤ 76px（两行 32 + 32 + 底边 1px + 上下各留 5px 呼吸）
+
+  三条规范：
+    · §10「主操作唯一实心绿底」：整页只有 `AI 规划` 是实心品牌绿，
+      导出 / 打印 / 生成报告一律白底描边；否则四个绿按钮，用户不知道点哪个。
+    · 年份与分类下钻 `clearable:false`：它们是分析的前提条件，
+      允许清空会出现「年份为空但图还在画」的矛盾状态。
+    · 底边只有 1px 细线、无外框无阴影：控制头是「工具条」，不是卡片。
 -->
 <template>
-  <div class="cb" data-analytics-control-bar>
-    <div class="cb__left">
-      <t-button
-        size="small" variant="text" shape="square" class="cb__collapse"
-        :title="collapsed ? '展开视角栏' : '收起视角栏'" data-analytics-nav-toggle
-        @click="emit('toggle-nav')"
-      >
-        <template #icon><t-icon name="view-list" size="16px" /></template>
-      </t-button>
-
-      <div class="cb__scope" :title="scopeTitle">
-        <span class="cb__scope-name" data-analytics-scope-title>{{ scopeTitle }}</span>
-        <span class="cb__scope-sub" data-analytics-scope-sub>{{ subtitle }}</span>
-      </div>
-
-      <t-radio-group
-        :value="granularity" variant="default-filled" size="small"
-        data-analytics-granularity @change="onGranularity"
-      >
-        <t-radio-button value="month">按月</t-radio-button>
-        <t-radio-button value="quarter">按季</t-radio-button>
-        <t-radio-button value="half_year">按半年</t-radio-button>
-        <t-radio-button value="year">按年</t-radio-button>
-      </t-radio-group>
-
-      <t-select
-        :value="year" :options="yearSelectOptions" size="small" class="cb__year"
-        :clearable="false" data-analytics-year @change="onYear"
+  <div class="ch" data-analytics-control-bar>
+    <!-- 第 1 行：视角胶囊 -->
+    <div class="ch__row ch__row--scope">
+      <AnalyticsScopeBar
+        :root="scopeRoot" :active-key="activeKey" :loading="scopesLoading"
+        :show-amount="wideEnough"
+        @select="(key) => emit('select-scope', key)"
       />
-
-      <label class="cb__switch" title="叠加去年同期对比">
-        <span class="cb__switch-label">同比去年</span>
-        <t-switch :value="comparePrevYear" size="small" data-analytics-compare
-          @change="onCompare" />
-      </label>
-
-      <t-radio-group
-        :value="basis" variant="default-filled" size="small"
-        data-analytics-basis @change="onBasis"
-      >
-        <t-radio-button value="total">价税合计</t-radio-button>
-        <t-radio-button value="amount">不含税</t-radio-button>
-      </t-radio-group>
     </div>
 
-    <div class="cb__right">
-      <t-button
-        size="small" theme="primary" variant="base" :loading="blueprintLoading"
-        data-analytics-ai-plan @click="emit('open-blueprint')"
-      >
-        <template #icon><t-icon name="chart-bubble" size="14px" /></template>
-        AI 规划
-      </t-button>
-      <t-button size="small" variant="outline" :loading="exporting" data-analytics-export
-        @click="emit('export')">
-        <template #icon><t-icon name="download" size="14px" /></template>
-        导出对比表
-      </t-button>
-      <t-button size="small" variant="outline" data-analytics-print @click="emit('print')">
-        <template #icon><t-icon name="print" size="14px" /></template>
-        打印
-      </t-button>
-      <t-button size="small" variant="outline" :loading="reporting" data-analytics-report
-        @click="emit('report')">
-        <template #icon><t-icon name="file" size="14px" /></template>
-        生成图文报告
-      </t-button>
+    <!-- 第 2 行：筛选与输出 -->
+    <div class="ch__row ch__row--filter">
+      <div class="ch__left">
+        <t-radio-group
+          :value="granularity" variant="default-filled" size="small"
+          data-analytics-granularity @change="onGranularity"
+        >
+          <t-radio-button value="month">按月</t-radio-button>
+          <t-radio-button value="quarter">按季</t-radio-button>
+          <t-radio-button value="half_year">半年</t-radio-button>
+          <t-radio-button value="year">按年</t-radio-button>
+        </t-radio-group>
+
+        <t-select
+          :value="year" :options="yearSelectOptions" size="small" class="ch__year"
+          :clearable="false" data-analytics-year @change="onYear"
+        />
+
+        <label class="ch__switch" title="叠加去年同期数据">
+          <t-switch :value="comparePrevYear" size="small" data-analytics-compare @change="onCompare" />
+          <span class="ch__switch-label">同比</span>
+        </label>
+
+        <t-radio-group
+          :value="basis" variant="default-filled" size="small"
+          data-analytics-basis @change="onBasis"
+        >
+          <t-radio-button value="total">价税合计</t-radio-button>
+          <t-radio-button value="amount">不含税</t-radio-button>
+        </t-radio-group>
+      </div>
+
+      <div class="ch__right">
+        <t-button
+          size="small" theme="primary" variant="base" :loading="blueprintLoading"
+          data-analytics-ai-plan @click="emit('open-blueprint')"
+        >
+          <template #icon><t-icon name="chart-bubble" size="14px" /></template>
+          AI 规划
+        </t-button>
+        <t-button size="small" variant="outline" :loading="exporting" data-analytics-export
+          @click="emit('export')">
+          <template #icon><t-icon name="download" size="14px" /></template>
+          导出
+        </t-button>
+        <t-button size="small" variant="outline" data-analytics-print @click="emit('print')">
+          <template #icon><t-icon name="print" size="14px" /></template>
+          打印
+        </t-button>
+        <t-button size="small" variant="outline" :loading="reporting" data-analytics-report
+          @click="emit('report')">
+          <template #icon><t-icon name="file" size="14px" /></template>
+          生成报告
+        </t-button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { AnalyticsBasis, AnalyticsGranularity } from '@/api/invoice-analytics'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type {
+  AnalyticsBasis,
+  AnalyticsGranularity,
+  AnalyticsScopeNode,
+} from '@/api/invoice-analytics'
+import AnalyticsScopeBar from './AnalyticsScopeBar.vue'
 
 const props = withDefaults(defineProps<{
-  scopeTitle: string
-  subtitle?: string
+  /** 视角树根节点（`scopes[0]`，即 module:all）。 */
+  scopeRoot: AnalyticsScopeNode | null
+  activeKey: string
   granularity: AnalyticsGranularity
   year: number
   yearOptions: number[]
   basis: AnalyticsBasis
   comparePrevYear: boolean
-  collapsed?: boolean
+  scopesLoading?: boolean
   blueprintLoading?: boolean
   exporting?: boolean
   reporting?: boolean
 }>(), {
-  subtitle: '',
-  collapsed: false,
+  scopesLoading: false,
   blueprintLoading: false,
   exporting: false,
   reporting: false,
 })
 
 const emit = defineEmits<{
-  (e: 'toggle-nav'): void
+  (e: 'select-scope', key: string): void
   (e: 'change-granularity', value: AnalyticsGranularity): void
   (e: 'change-year', value: number): void
   (e: 'change-basis', value: AnalyticsBasis): void
@@ -120,6 +128,28 @@ const emit = defineEmits<{
 const yearSelectOptions = computed(() =>
   props.yearOptions.map((y) => ({ label: `${y} 年`, value: y })),
 )
+
+/**
+ * 一级胶囊是否显示金额。
+ *
+ * 窄屏（≤1440）关掉：一级卡片数量会随用户新建而增长，
+ * 带金额时 4 个胶囊就吃掉整行，子分类被挤到横向滚动区外。
+ */
+const wideEnough = ref(true)
+let mq: MediaQueryList | null = null
+function syncWide(e: MediaQueryListEvent | MediaQueryList) {
+  wideEnough.value = !e.matches
+}
+onMounted(() => {
+  if (typeof window === 'undefined' || !window.matchMedia) return
+  mq = window.matchMedia('(max-width: 1440px)')
+  syncWide(mq)
+  mq.addEventListener('change', syncWide)
+})
+onBeforeUnmount(() => {
+  mq?.removeEventListener('change', syncWide)
+  mq = null
+})
 
 function onGranularity(v: any) {
   emit('change-granularity', String(v) as AnalyticsGranularity)
@@ -140,76 +170,57 @@ function onCompare(v: any) {
 </script>
 
 <style scoped>
-.cb {
+.ch {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0 12px;
+  flex-direction: column;
+  flex-shrink: 0;
+  padding: 5px 16px 5px;
   background: var(--td-bg-color-container);
   border-bottom: 1px solid var(--td-component-stroke);
-  flex-wrap: nowrap;
-  overflow: hidden;
 }
-.cb__left {
+.ch__row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  height: 32px;
+  min-height: 32px;
   min-width: 0;
-  flex-wrap: nowrap;
 }
-.cb__collapse { flex-shrink: 0; color: var(--td-text-color-secondary); }
-.cb__scope {
+.ch__row--scope { gap: 8px; }
+.ch__row--filter { justify-content: space-between; gap: 12px; }
+
+.ch__left {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: 300px;
-  flex-shrink: 1;
-}
-.cb__scope-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--td-text-color-primary);
-  white-space: nowrap;
+  flex-wrap: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
-.cb__scope-sub {
-  font-size: 11px;
-  color: var(--td-text-color-placeholder);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cb__year { width: 100px; flex-shrink: 0; }
-.cb__switch {
+.ch__year { width: 92px; flex-shrink: 0; }
+.ch__switch {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-shrink: 0;
   cursor: pointer;
 }
-.cb__switch-label {
+.ch__switch-label {
   font-size: 12px;
+  line-height: 1;
   color: var(--td-text-color-secondary);
   white-space: nowrap;
 }
-.cb__right {
+.ch__right {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
 }
 
-/* 1280 窄屏：收紧间距并隐藏副标题，保证 44px 单行不溢出 */
-@media (max-width: 1440px) {
-  .cb__left { gap: 8px; }
-  .cb__scope-sub { display: none; }
-}
+/* 1280 窄屏：收紧间距，保证第 2 行不溢出 */
 @media (max-width: 1320px) {
-  .cb__switch-label { display: none; }
+  .ch { padding: 5px 12px; }
+  .ch__left { gap: 6px; }
+  .ch__right { gap: 6px; }
 }
 </style>

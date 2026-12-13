@@ -66,7 +66,7 @@ function buildOption(): EChartsCoreOption {
     animationDuration: 400,
     animationDurationUpdate: 350,
     color: series.map((_, i) => withAlpha(p.brand, alphas[i] ?? 0.2)),
-    grid: { left: 4, right: 8, top: 26, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 8, top: 26, bottom: 0, containLabel: true },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'cross', crossStyle: { color: p.axis } },
@@ -75,7 +75,7 @@ function buildOption(): EChartsCoreOption {
     legend: {
       show: true,
       type: 'scroll',
-      right: 0,
+      left: 0,
       top: 0,
       itemWidth: 10,
       itemHeight: 3,
@@ -160,5 +160,5 @@ onBeforeUnmount(() => {
   background: var(--td-bg-color-container);
   border-color: var(--td-brand-color);
 }
-.ms-chart { flex: 1; min-height: 160px; width: 100%; }
+.ms-chart { flex: 1; min-height: 140px; width: 100%; }
 </style>

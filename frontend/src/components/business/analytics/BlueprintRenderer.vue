@@ -1,156 +1,168 @@
 <!--
-  蓝图画布：按后端 `AnalyticsBlueprint` 渲染 12 列对称网格（第 117-B 轮）。
+  蓝图画布（第 117-B2 轮：主图 + 联动表 7:5 并排）。
 
   ============================ 三条渲染铁律 ============================
 
-  ① **4 种受控槽位，绝不出现 2:1 拼 1:1 的错位**：
-       primary_12（通栏主图）→ table_12（通栏联动表）→ aux_left_6 + aux_right_6。
-     两个辅助位都有时严格 50/50 且等高；只有一个时**铺满 12 列**，
-     不留空洞占位（电话费视角只有一张辅助图，旧版会空出右半边）。
+  ① **主图 7 列 + 联动表 5 列，严格等高 300px、顶部对齐**：
+     旧版是「主图通栏 + 表通栏」上下排。1500px 宽下主图被拉成 1500×320 的
+     扁平长条（柱间距 120px，读不出趋势），表格再单独吃掉一屏。
+     并排后「趋势 ↔ 证据」在同一视线内，比例本身在说话：趋势是主角。
 
   ② **图表容器恒驻 DOM**：数据为空时传空结构而不是 `v-if` 掉组件 ——
      ECharts 实例绑在 DOM 上，节点一被移除就永久白屏（116.5 轮事故）。
-     空态用 `StandardChartCard` 的覆盖式遮罩表达。
+     空态用 `AnalyticsCard` 的覆盖式遮罩表达。
 
-  ③ **交互全部向上抛**：hover / 展开 / 下钻 / 切视角都 emit 给工作台，
+  ③ **交互全部向上抛**：hover / 点行 / 切视角都 emit 给工作台，
      积木本身不持有跨组件状态，保证「图表高亮 ↔ 表格高亮」只有一份真相。
+
+  窄屏：<= 1100px 时 7:5 与 6:6 全部折成单列（1280 仍保持并排）。
 -->
 <template>
   <div class="bp" data-analytics-blueprint>
-    <!-- ① 主图 -->
-    <section v-if="primary" class="bp__cell bp__cell--12" data-blueprint-slot="primary_12">
-      <StandardChartCard
-        :chart-key="primary.widget.id" :title="primary.widget.title"
-        :subtitle="primarySubtitle" :loading="loading" :empty="isEmpty(primary)" :height="320"
-      >
-        <template #actions>
-          <label v-if="excludeOption" class="bp__exclude" data-analytics-exclude-toggle>
-            <span class="bp__exclude-label">{{ excludeOption.label }}</span>
-            <t-switch :value="excludeActive" size="small" @change="emit('toggle-exclude')" />
-          </label>
-        </template>
-        <PeriodCompareWidget
-          v-if="primary.widget.type === 'period_compare'"
-          :widget-id="primary.widget.id" :data="asPeriod(primary)"
-          :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
-        />
-        <DualAxisMetricWidget
-          v-else-if="primary.widget.type === 'dual_axis_metric'"
-          :widget-id="primary.widget.id" :data="asPeriod(primary)"
-          :right-metric="rightMetricOf(primary)" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')"
-        />
-        <MultiSeriesTrendWidget
-          v-else-if="primary.widget.type === 'multi_series_trend'"
-          :widget-id="primary.widget.id" :data="asSeries(primary)" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')"
-        />
-      </StandardChartCard>
-    </section>
+    <!-- ① 主分析区：7 列主图 + 5 列联动表，等高并排 -->
+    <div v-if="primary || table" class="bp__main">
+      <section v-if="primary" class="bp__primary" data-blueprint-slot="primary_12">
+        <AnalyticsCard
+          :chart-key="primary.widget.id" :title="primaryTitle"
+          :meta="primaryMeta" :loading="loading" :empty="isEmpty(primary)" :height="240"
+        >
+          <template #actions>
+            <label v-if="excludeOption" class="bp__exclude" data-analytics-exclude-toggle>
+              <t-switch
+                :value="excludeActive" size="small"
+                @change="emit('toggle-exclude')"
+              />
+              <span class="bp__exclude-label">{{ excludeLabel }}</span>
+            </label>
+          </template>
+          <PeriodCompareWidget
+            v-if="primary.widget.type === 'period_compare'"
+            :widget-id="primary.widget.id" :data="asPeriod(primary)"
+            :show-prev-year="showPrevYear" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
+          />
+          <DualAxisMetricWidget
+            v-else-if="primary.widget.type === 'dual_axis_metric'"
+            :widget-id="primary.widget.id" :data="asPeriod(primary)"
+            :right-metric="rightMetricOf(primary)" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')"
+          />
+          <MultiSeriesTrendWidget
+            v-else-if="primary.widget.type === 'multi_series_trend'"
+            :widget-id="primary.widget.id" :data="asSeries(primary)" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')"
+          />
+          <DimensionRankWidget
+            v-else-if="primary.widget.type === 'dimension_rank'"
+            :data="asRank(primary)" @select="(i) => onRankSelect(primary!, i)"
+          />
+          <BreakdownDonutWidget
+            v-else-if="primary.widget.type === 'breakdown_donut'"
+            :widget-id="primary.widget.id" :data="asBreakdown(primary)"
+            @select="(i) => onRankSelect(primary!, i)"
+          />
+        </AnalyticsCard>
+      </section>
 
-    <!-- ② 联动对比表 -->
-    <section v-if="table" class="bp__cell bp__cell--12" data-blueprint-slot="table_12">
-      <StandardChartCard
-        :chart-key="table.widget.id" :title="table.widget.title || '分期对比表'"
-        :subtitle="tableSubtitle" :loading="loading" :empty="isEmpty(table)" :height="380"
-      >
-        <LinkedCompareTableWidget
-          :data="asTable(table)" :mode="tableModeOf(table)" :hover-index="hoverIndex"
-          :expanded-row-key="expandedRowKey" :drill-records="drillRecords"
-          :drill-loading="drillLoading"
-          @hover="onHover" @leave="emit('leave')"
-          @toggle="(row) => emit('toggle-row', row)"
-          @select="(row) => emit('select-category', row.label)"
-          @open-detail="(rec) => emit('open-detail', rec)"
-        />
-      </StandardChartCard>
-    </section>
+      <section v-if="table" class="bp__table" data-blueprint-slot="table_12">
+        <AnalyticsCard
+          :chart-key="table.widget.id" :title="tableTitle"
+          :meta="tableMeta" :loading="loading" :empty="isEmpty(table)" :height="240"
+        >
+          <LinkedCompareTableWidget
+            :data="asTable(table)" :mode="tableModeOf(table)" :hover-index="hoverIndex"
+            :dimension="table.widget.dimension || ''"
+            @hover="onHover" @leave="emit('leave')" @open-row="onOpenRow"
+          />
+        </AnalyticsCard>
+      </section>
+    </div>
 
-    <!-- ③ 对称辅助位（两个都有一律 6/6，只有一个则通栏） -->
-    <section
-      v-if="auxLeft" class="bp__cell" :class="auxRight ? 'bp__cell--6' : 'bp__cell--12'"
-      data-blueprint-slot="aux_left_6"
-    >
-      <StandardChartCard
-        :chart-key="auxLeft.widget.id" :title="auxLeft.widget.title || '辅助分析'"
-        :subtitle="auxSubtitle" :loading="loading" :empty="isEmpty(auxLeft)" :height="300"
+    <!-- ② 次级洞察：对称 6 + 6（只在蓝图真有辅助积木时渲染） -->
+    <div v-if="auxLeft || auxRight" class="bp__aux">
+      <section
+        v-if="auxLeft" class="bp__aux-cell" :class="{ 'is-full': !auxRight }"
+        data-blueprint-slot="aux_left_6"
       >
-        <DimensionRankWidget
-          v-if="auxLeft.widget.type === 'dimension_rank'"
-          :data="asRank(auxLeft)" @select="(i) => onRankSelect(auxLeft!, i)"
-        />
-        <BreakdownDonutWidget
-          v-else-if="auxLeft.widget.type === 'breakdown_donut'"
-          :widget-id="auxLeft.widget.id" :data="asBreakdown(auxLeft)"
-          @select="(i) => onRankSelect(auxLeft!, i)"
-        />
-        <DualAxisMetricWidget
-          v-else-if="auxLeft.widget.type === 'dual_axis_metric'"
-          :widget-id="auxLeft.widget.id" :data="asPeriod(auxLeft)"
-          :right-metric="rightMetricOf(auxLeft)" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')"
-        />
-        <MultiSeriesTrendWidget
-          v-else-if="auxLeft.widget.type === 'multi_series_trend'"
-          :widget-id="auxLeft.widget.id" :data="asSeries(auxLeft)" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')"
-        />
-        <PeriodCompareWidget
-          v-else-if="auxLeft.widget.type === 'period_compare'"
-          :widget-id="auxLeft.widget.id" :data="asPeriod(auxLeft)"
-          :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
-        />
-      </StandardChartCard>
-    </section>
+        <AnalyticsCard
+          :chart-key="auxLeft.widget.id" :title="auxTitle(auxLeft)"
+          :meta="auxMeta(auxLeft)" :loading="loading" :empty="isEmpty(auxLeft)" :height="190"
+        >
+          <DimensionRankWidget
+            v-if="auxLeft.widget.type === 'dimension_rank'"
+            :data="asRank(auxLeft)" @select="(i) => onRankSelect(auxLeft!, i)"
+          />
+          <BreakdownDonutWidget
+            v-else-if="auxLeft.widget.type === 'breakdown_donut'"
+            :widget-id="auxLeft.widget.id" :data="asBreakdown(auxLeft)"
+            @select="(i) => onRankSelect(auxLeft!, i)"
+          />
+          <DualAxisMetricWidget
+            v-else-if="auxLeft.widget.type === 'dual_axis_metric'"
+            :widget-id="auxLeft.widget.id" :data="asPeriod(auxLeft)"
+            :right-metric="rightMetricOf(auxLeft)" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')"
+          />
+          <MultiSeriesTrendWidget
+            v-else-if="auxLeft.widget.type === 'multi_series_trend'"
+            :widget-id="auxLeft.widget.id" :data="asSeries(auxLeft)" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')"
+          />
+          <PeriodCompareWidget
+            v-else-if="auxLeft.widget.type === 'period_compare'"
+            :widget-id="auxLeft.widget.id" :data="asPeriod(auxLeft)"
+            :show-prev-year="showPrevYear" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
+          />
+        </AnalyticsCard>
+      </section>
 
-    <section
-      v-if="auxRight" class="bp__cell" :class="auxLeft ? 'bp__cell--6' : 'bp__cell--12'"
-      data-blueprint-slot="aux_right_6"
-    >
-      <StandardChartCard
-        :chart-key="auxRight.widget.id" :title="auxRight.widget.title || '辅助分析'"
-        :subtitle="auxSubtitle" :loading="loading" :empty="isEmpty(auxRight)" :height="300"
+      <section
+        v-if="auxRight" class="bp__aux-cell" :class="{ 'is-full': !auxLeft }"
+        data-blueprint-slot="aux_right_6"
       >
-        <DimensionRankWidget
-          v-if="auxRight.widget.type === 'dimension_rank'"
-          :data="asRank(auxRight)" @select="(i) => onRankSelect(auxRight!, i)"
-        />
-        <BreakdownDonutWidget
-          v-else-if="auxRight.widget.type === 'breakdown_donut'"
-          :widget-id="auxRight.widget.id" :data="asBreakdown(auxRight)"
-          @select="(i) => onRankSelect(auxRight!, i)"
-        />
-        <MultiSeriesTrendWidget
-          v-else-if="auxRight.widget.type === 'multi_series_trend'"
-          :widget-id="auxRight.widget.id" :data="asSeries(auxRight)" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')"
-        />
-        <DualAxisMetricWidget
-          v-else-if="auxRight.widget.type === 'dual_axis_metric'"
-          :widget-id="auxRight.widget.id" :data="asPeriod(auxRight)"
-          :right-metric="rightMetricOf(auxRight)" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')"
-        />
-        <PeriodCompareWidget
-          v-else-if="auxRight.widget.type === 'period_compare'"
-          :widget-id="auxRight.widget.id" :data="asPeriod(auxRight)"
-          :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-          @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
-        />
-      </StandardChartCard>
-    </section>
+        <AnalyticsCard
+          :chart-key="auxRight.widget.id" :title="auxTitle(auxRight)"
+          :meta="auxMeta(auxRight)" :loading="loading" :empty="isEmpty(auxRight)" :height="190"
+        >
+          <DimensionRankWidget
+            v-if="auxRight.widget.type === 'dimension_rank'"
+            :data="asRank(auxRight)" @select="(i) => onRankSelect(auxRight!, i)"
+          />
+          <BreakdownDonutWidget
+            v-else-if="auxRight.widget.type === 'breakdown_donut'"
+            :widget-id="auxRight.widget.id" :data="asBreakdown(auxRight)"
+            @select="(i) => onRankSelect(auxRight!, i)"
+          />
+          <MultiSeriesTrendWidget
+            v-else-if="auxRight.widget.type === 'multi_series_trend'"
+            :widget-id="auxRight.widget.id" :data="asSeries(auxRight)" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')"
+          />
+          <DualAxisMetricWidget
+            v-else-if="auxRight.widget.type === 'dual_axis_metric'"
+            :widget-id="auxRight.widget.id" :data="asPeriod(auxRight)"
+            :right-metric="rightMetricOf(auxRight)" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')"
+          />
+          <PeriodCompareWidget
+            v-else-if="auxRight.widget.type === 'period_compare'"
+            :widget-id="auxRight.widget.id" :data="asPeriod(auxRight)"
+            :show-prev-year="showPrevYear" :hover-index="hoverIndex"
+            @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
+          />
+        </AnalyticsCard>
+      </section>
+    </div>
 
-    <!-- 区块 D：用户固定的分析卡（0 条时整块不渲染） -->
+    <!-- ③ 区块 D：用户固定的分析卡（0 条时整块不渲染） -->
     <AnalyticsPinnedSection
-      v-if="pinnedViews.length" class="bp__pinned" :views="pinnedViews"
+      v-if="pinnedViews.length" :views="pinnedViews"
       :loading="loading" :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-      :expanded-row-key="expandedRowKey" :drill-records="drillRecords"
       :drill-loading="drillLoading"
       @hover="onHover" @leave="emit('leave')"
       @move="onMovePin" @remove="onRemovePin"
-      @toggle-row="onToggleRow" @select-category="onSelectCategory" @open-detail="onOpenDetailRow"
+      @open-row="onOpenRow" @select-category="onSelectCategory" @open-detail="onOpenDetailRow"
     />
 
     <!-- 蓝图为空（接口抖动且无聚合结果）：给一句可执行的说明，而不是空白 -->
@@ -163,9 +175,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { StandardChartCard } from '@/components/business/standard'
+import AnalyticsCard from './AnalyticsCard.vue'
 import type {
-  AnalyticsBlueprint,
   AnalyticsDrillRecord,
   AnalyticsRankItem,
   AnalyticsTableRow,
@@ -187,31 +198,29 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   showPrevYear?: boolean
   hoverIndex?: number
-  expandedRowKey?: string
-  drillRecords?: AnalyticsDrillRecord[]
   drillLoading?: boolean
   excludeOption?: ExcludeTopOption | null
   excludeActive?: boolean
-  blueprint?: AnalyticsBlueprint | null
   /** 已固定分析卡（与蓝图积木共用同一份聚合数据）。 */
   pinnedViews?: AnalyticsWidgetView[]
+  /** 当前粒度（主图标题随粒度变化）。 */
+  granularity?: string
 }>(), {
   loading: false,
   showPrevYear: true,
   hoverIndex: -1,
-  expandedRowKey: '',
-  drillRecords: () => [],
   drillLoading: false,
   excludeOption: null,
   excludeActive: false,
-  blueprint: null,
   pinnedViews: () => [],
+  granularity: 'month',
 })
 
 const emit = defineEmits<{
   (e: 'hover', index: number): void
   (e: 'leave'): void
-  (e: 'toggle-row', row: AnalyticsTableRow): void
+  /** 点表格行：分类模式切视角，其余模式打开明细抽屉。 */
+  (e: 'open-row', row: AnalyticsTableRow, mode: string): void
   (e: 'select-category', name: string): void
   (e: 'drill-seller', name: string): void
   (e: 'toggle-exclude'): void
@@ -227,7 +236,7 @@ const EMPTY_DATA: AnalyticsWidgetData = { id: '', type: 'period_compare' }
  * 有效积木：剔除「单色死环」（判据见 widgetGuards.ts，三处区块共用一份）。
  *
  * 后端画像统计的是全库分类基数，单分类卡片仍可能拿到 1 个扇区的环形图；
- * 这里按实际数据兜底，不进入布局，省出的槽位让另一张辅助图铺满 12 列。
+ * 这里按实际数据兜底，不进入布局，省出的槽位让另一张辅助图铺满。
  */
 const usableViews = computed(() =>
   props.views.filter((v) => !isDeadRing(v.widget, v.data)),
@@ -246,22 +255,107 @@ const auxRight = computed(
   () => usableViews.value.find((v) => v.widget.slot === 'aux_right_6') || null,
 )
 
-const primarySubtitle = computed(() => subtitleOf(primary.value))
-const tableSubtitle = computed(() => {
-  const mode = table.value ? tableModeOf(table.value) : 'period'
-  return mode === 'category' ? '点分类行切换左侧视角' : '点行展开原始票据明细'
-})
-const auxSubtitle = computed(() => {
-  const bp = props.blueprint
-  if (!bp) return ''
-  return `口径：${bp.source === 'ai' ? 'AI 规划' : bp.source === 'user' ? '人工微调' : '规则生成'}`
+// ---------------------------------------------------------------------------
+// 卡片文案（全部走《极简中文文案词典》：主标题短、说明压同一行）
+// ---------------------------------------------------------------------------
+
+/**
+ * 主图标题：随粒度变（月度 / 季度 / 半年度 / 年度）。
+ *
+ * 刻意**不用**蓝图下发的 title：后端给的是「全局总览分期支出与同比」这类
+ * 把视角名 + 维度名 + 比较口径拼起来的长标题，同屏 4 张卡时会把卡片头撑爆，
+ * 也与其它卡片的短名（供应商排行 / 分类占比）不成体系。
+ * 视角名已经在第 1 行胶囊里高亮，标题不需要再说一遍。
+ */
+const primaryTitle = computed(() => {
+  const view = primary.value
+  if (!view) return ''
+  switch (props.granularity) {
+    case 'quarter':
+      return '季度支出走势'
+    case 'half_year':
+      return '半年度走势'
+    case 'year':
+      return '年度支出走势'
+    default:
+      return '月度支出走势'
+  }
 })
 
-function subtitleOf(view: AnalyticsWidgetView | null): string {
-  if (!view) return ''
-  if (view.widget.type === 'dual_axis_metric') return '左轴金额 · 右轴用量/均价'
-  if (view.widget.type === 'multi_series_trend') return '按占比取前若干个对象'
-  return '今年实心柱 · 去年灰柱 · 虚折线为同比'
+/** 主图说明：单位 + 同比口径，压在同一行。 */
+const primaryMeta = computed(() => {
+  const view = primary.value
+  if (!view) return '元'
+  if (view.widget.type === 'dual_axis_metric') return '元 · 右轴用量'
+  if (view.widget.type === 'multi_series_trend') return '元'
+  return props.showPrevYear ? '元 · 灰柱为去年同期' : '元'
+})
+
+const tableTitle = computed(() => {
+  const mode = table.value ? tableModeOf(table.value) : 'period'
+  if (mode === 'category') return '分类对比'
+  if (table.value?.widget.dimension && table.value.widget.dimension !== 'category') return '车牌对比'
+  return '分期对比'
+})
+
+/** 表说明：把「点行会怎样」说清楚（但不再单独占一行副标题）。 */
+const tableMeta = computed(() => {
+  const mode = table.value ? tableModeOf(table.value) : 'period'
+  return mode === 'category' ? '点行切分类' : '点行看明细'
+})
+
+/** 辅助卡标题：按类型给固定短名（不信任后端的长标题）。 */
+function auxTitle(view: AnalyticsWidgetView): string {
+  const dim = view.widget.dimension || ''
+  if (view.widget.type === 'dimension_rank') {
+    if (dim === 'seller_name') return '供应商排行'
+    if (dim === 'plate_no') return '车牌排行'
+    if (dim === 'tax_rate') return '税率排行'
+    if (dim === 'category') return '分类排行'
+    return '维度排行'
+  }
+  if (view.widget.type === 'breakdown_donut') {
+    if (dim === 'seller_name') return '供应商占比'
+    if (dim === 'tax_rate') return '税率分布'
+    if (dim === 'plate_no') return '车牌占比'
+    return '分类占比'
+  }
+  if (view.widget.type === 'dual_axis_metric') return '电量与均价'
+  if (view.widget.type === 'multi_series_trend') {
+    return dim === 'plate_no' ? '车牌通行费' : '多对象走势'
+  }
+  if (view.widget.type === 'period_compare') return '分期走势'
+  return view.widget.title || '辅助分析'
+}
+
+/**
+ * 前 5 名集中度（%）。
+ *
+ * 优先用后端 `cr5_ratio`（排行积木有）；构成积木后端不返回该字段，
+ * 这里按 breakdown 自算 —— 后端已按金额降序返回，前 5 之和 / 总和即可。
+ * 这是**展示层聚合**，不改变任何账目口径（明细仍逐条来自库内聚合）。
+ */
+function top5Share(view: AnalyticsWidgetView): number | null {
+  const cr5 = Number(view.data?.cr5_ratio)
+  if (Number.isFinite(cr5) && cr5 > 0) return cr5
+  const items = view.data?.breakdown || view.data?.rank_items || []
+  if (items.length < 2) return null
+  const amounts = items.map((it) => Number(it.amount) || 0)
+  const total = amounts.reduce((s, v) => s + v, 0)
+  if (total <= 0) return null
+  const top5 = amounts.slice(0, 5).reduce((s, v) => s + v, 0)
+  return (top5 / total) * 100
+}
+
+/** 辅助卡说明：集中度写成「前5占 91.8%」（不出现 CR5）。 */
+function auxMeta(view: AnalyticsWidgetView): string {
+  if (view.widget.type === 'dimension_rank' || view.widget.type === 'breakdown_donut') {
+    const share = top5Share(view)
+    if (share !== null) return `前5占 ${share.toFixed(1)}%`
+    return '元'
+  }
+  if (view.widget.type === 'dual_axis_metric') return '元 · 右轴用量'
+  return '元'
 }
 
 /** 统一取聚合数据（缺失时给空结构，保持挂载）。 */
@@ -294,6 +388,22 @@ function rightMetricOf(view: AnalyticsWidgetView): 'quantity' | 'avg_unit_price'
   return 'quantity'
 }
 
+/**
+ * 剔除开关的可见文案：「不含电费」。
+ *
+ * 后端 `exclude_top_option.label` 是「剔除电费发票看日常」这类带解释的长句
+ * （它是给 AI 蓝图看的描述，不是给卡片头看的按钮文案）。
+ * 卡片头只有 28px 高、右侧还要放开关，必须压到 4~5 个字：
+ * 取分类名去掉「发票」后缀，前缀「不含」。
+ */
+const excludeLabel = computed(() => {
+  const opt = props.excludeOption
+  if (!opt) return ''
+  const raw = String(opt.category || opt.label || '').trim()
+  const name = raw.replace(/发票$/, '')
+  return name ? `不含${name}` : '不含'
+})
+
 /** 空态判定：与固定卡片、问数卡片共用同一份判据。 */
 function isEmpty(view: AnalyticsWidgetView): boolean {
   return isWidgetEmpty(view.widget, view.data)
@@ -308,26 +418,28 @@ function onRemovePin(id: string) {
   emit('remove-pin', id)
 }
 
-function onToggleRow(row: AnalyticsTableRow) {
-  emit('toggle-row', row)
+function onOpenDetailRow(rec: AnalyticsDrillRecord) {
+  emit('open-detail', rec)
 }
 
 function onSelectCategory(name: string) {
   emit('select-category', name)
 }
 
-function onOpenDetailRow(rec: AnalyticsDrillRecord) {
-  emit('open-detail', rec)
-}
-
 function onHover(index: number) {
   emit('hover', index)
 }
 
-/** 主图柱体点击：把对应期间的表格行展开（1:1 对齐，下标即可）。 */
+/** 点表格行：分类模式切视角，其余模式交给工作台打开明细抽屉。 */
+function onOpenRow(row: AnalyticsTableRow) {
+  const mode = table.value ? tableModeOf(table.value) : 'period'
+  emit('open-row', row, mode)
+}
+
+/** 主图柱体点击：与表格行 1:1 对齐（同一分期下标）。 */
 function onSelectPeriod(index: number) {
   const row = table.value?.data?.table_rows?.[index]
-  if (row) emit('toggle-row', row)
+  if (row) onOpenRow(row)
 }
 
 /** 排行/扇区点击：分类维度切视角，其余维度直接穿透到业务列表。 */
@@ -343,21 +455,41 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
 
 <style scoped>
 .bp {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-.bp__cell { min-width: 0; display: flex; }
-.bp__cell > :deep(.sa-chart-card) { flex: 1; min-width: 0; }
-.bp__cell--12 { grid-column: span 12; }
-.bp__pinned { grid-column: span 12; }
-.bp__cell--6 { grid-column: span 6; }
+
+/* 主分析区：7 : 5 并排，等高（卡片自身 300px = 头 28 + 间距 8 + 画布 240 + 内边距 24） */
+.bp__main {
+  display: grid;
+  grid-template-columns: 7fr 5fr;
+  gap: 12px;
+  align-items: stretch;
+}
+.bp__primary,
+.bp__table {
+  min-width: 0;
+  display: flex;
+}
+.bp__primary > :deep(.ac),
+.bp__table > :deep(.ac) { flex: 1; min-width: 0; }
+
+/* 次级洞察：对称 6 + 6；只有一个时铺满 */
+.bp__aux {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.bp__aux-cell { min-width: 0; display: flex; }
+.bp__aux-cell > :deep(.ac) { flex: 1; min-width: 0; }
+.bp__aux-cell.is-full { grid-column: span 2; }
 
 .bp__exclude {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   cursor: pointer;
 }
 .bp__exclude-label {
@@ -367,7 +499,6 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
 }
 
 .bp__empty {
-  grid-column: span 12;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -381,8 +512,10 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
   border-radius: var(--td-radius-medium, 10px);
 }
 
-@media (max-width: 1320px) {
-  .bp { gap: 12px; }
-  .bp__cell--6 { grid-column: span 12; }
+/* 只有 <=1100px 才折行：1280 下 7:5 仍然并排（这是本轮几何断言的前提） */
+@media (max-width: 1100px) {
+  .bp__main { grid-template-columns: minmax(0, 1fr); }
+  .bp__aux { grid-template-columns: minmax(0, 1fr); }
+  .bp__aux-cell.is-full { grid-column: span 1; }
 }
 </style>

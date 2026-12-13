@@ -59,14 +59,15 @@ function buildOption(): EChartsCoreOption {
   return {
     animationDuration: 400,
     animationDurationUpdate: 350,
-    grid: { left: 4, right: 8, top: 26, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 8, top: 26, bottom: 0, containLabel: true },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'cross', crossStyle: { color: p.axis } },
     },
+    // 图例靠左：右侧要留给右轴刻度，两者都放右上角会互相压字
     legend: {
       show: true,
-      right: 0,
+      left: 0,
       top: 0,
       itemWidth: 10,
       itemHeight: 10,
@@ -82,15 +83,12 @@ function buildOption(): EChartsCoreOption {
     yAxis: [
       {
         type: 'value',
-        name: '金额',
-        nameTextStyle: { color: p.text, fontSize: 11, align: 'right' },
+        // 轴名交给卡片头 meta（「元 · 右轴用量」）：图内再写一次会与图例抢右上角
         axisLabel: { color: p.text, fontSize: 11, formatter: (v: number) => axisMoney(v) },
         splitLine: { lineStyle: { color: p.grid } },
       },
       {
         type: 'value',
-        name: right.name,
-        nameTextStyle: { color: p.text, fontSize: 11, align: 'left' },
         axisLabel: { color: p.text, fontSize: 11 },
         splitLine: { show: false },
       },
@@ -100,7 +98,8 @@ function buildOption(): EChartsCoreOption {
         name: '金额',
         type: 'bar',
         data: amount,
-        barMaxWidth: 20,
+        barMaxWidth: 32,
+        barCategoryGap: '46%',
         itemStyle: { color: p.brand, borderRadius: [3, 3, 0, 0] },
         emphasis: { focus: 'series' },
       },
@@ -150,5 +149,5 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.dw-chart { width: 100%; height: 100%; min-height: 200px; }
+.dw-chart { width: 100%; height: 100%; min-height: 180px; }
 </style>

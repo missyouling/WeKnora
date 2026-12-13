@@ -35,7 +35,7 @@ function granLabel(g: AnalyticsGranularity): string {
     case 'quarter':
       return '按季'
     case 'half_year':
-      return '按半年'
+      return '半年'
     case 'year':
       return '按年'
     default:

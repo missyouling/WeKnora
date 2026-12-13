@@ -21,14 +21,14 @@ const WORKSPACE = fs.readFileSync(
   path.join(HERE, '../../components/business/analytics/useAnalyticsWorkspace.ts'), 'utf8')
 const API = fs.readFileSync(path.join(HERE, '../../api/invoice-analytics.ts'), 'utf8')
 const NAV_SRC = fs.readFileSync(
-  path.join(HERE, '../../components/business/analytics/AnalyticsScopeNav.vue'), 'utf8')
+  path.join(HERE, '../../components/business/analytics/AnalyticsScopeBar.vue'), 'utf8')
 
 test('R116_6-1 查询以 scope_key 单轴驱动（视角键完全由后端下发）', () => {
   assert.match(WORKSPACE, /scope_key:\s*activeScopeKey\.value/, '查询必须把当前视角键传给后端')
   assert.match(API, /scope_key/, '接口层必须声明 scope_key')
   // 视角键（含 card: / cat: 前缀）由后端树返回，前端只透传、不自造。
-  assert.match(NAV_SRC, /:data-scope-key="entry\.node\.key"/, '导航必须直接使用接口下发的键')
-  assert.match(NAV_SRC, /emit\('select', node\.key\)/, '点击必须直接上抛接口下发的键')
+  assert.match(NAV_SRC, /:data-scope-key="top\.key"/, '导航必须直接使用接口下发的键')
+  assert.match(NAV_SRC, /emit\('select', top\.key\)/, '点击必须直接上抛接口下发的键')
   assert.ok(!/'card:'|`card:\$\{/.test(NAV_SRC), '前端不得自行拼接 card: 前缀（键的权威在后端）')
 })
 

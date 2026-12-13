@@ -59,9 +59,10 @@ function collectSources(dir: string, out: string[] = []): string[] {
 // ① AI 问数条
 // ---------------------------------------------------------------------------
 
-test('R117C-1 问数条为 44px 单行：图标 + 输入 + 提交 + 胶囊', () => {
+test('R117C-1 问数条为 40px 单行：图标 + 输入 + 提交 + 胶囊', () => {
   assert.match(AI_BAR, /data-analytics-ai-bar/, '必须有问数条锚点')
-  assert.match(AI_BAR, /height:\s*44px/, '问数条高度必须是 44px')
+  // 第 117-B2 轮：44px → 40px（与 50px 指标条、28px 卡片头同一密度语言）
+  assert.match(AI_BAR, /height:\s*40px/, '问数条高度必须是 40px')
   assert.match(AI_BAR, /data-ai-input/, '必须有输入框')
   assert.match(AI_BAR, /data-ai-submit/, '必须有提交按钮')
   assert.match(AI_BAR, /data-ai-chip/, '必须有推荐胶囊')

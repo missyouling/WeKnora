@@ -1,10 +1,10 @@
 <!--
   AI 问数探索条 + 临时分析卡片（第 117-C 轮）。
 
-  形态定版：**44px 单行白底问数条 + 可展开的临时分析卡**。
+  形态定版：**40px 单行白底问数条 + 可展开的临时分析卡**。
 
   三条设计决定：
-    ① 问数条只有 44px，压在指标条正下方：它不是页面主角，而是「一条问题入口」。
+    ① 问数条只有 40px，压在指标条正下方：它不是页面主角，而是「一条问题入口」。
        旧设想做成大搜索框会再吃掉 80px，主图又要滚出首屏。
     ② 推荐胶囊直接取后端 `recommended_questions`，随视角实时切换 ——
        这样「能问什么」由数据本身决定，不靠运营预置话术。
@@ -35,16 +35,14 @@
       >{{ chipText(q) }}</button>
     </div>
 
-    <!-- 临时分析卡片 -->
+    <!-- 临时分析卡片：淡绿细描边表示「临时的」，与蓝图卡片区分 -->
     <section v-if="result" class="aib__card" data-ask-card>
       <header class="aib__card-head">
-        <div class="aib__card-titles">
-          <h4 class="aib__card-title" data-ask-title>{{ result.suggested_title }}</h4>
-          <span class="aib__badge" :class="{ 'is-ai': result.source === 'ai' }" data-ask-source>
-            {{ result.source === 'ai' ? 'AI 生成' : '规则生成' }}
-          </span>
-          <span class="aib__card-question" :title="result.question">{{ result.question }}</span>
-        </div>
+        <h4 class="aib__card-title" data-ask-title>{{ result.suggested_title }}</h4>
+        <span class="aib__badge" :class="{ 'is-ai': result.source === 'ai' }" data-ask-source>
+          {{ result.source === 'ai' ? 'AI 生成' : '规则生成' }}
+        </span>
+        <span class="aib__card-question" :title="result.question">{{ result.question }}</span>
         <div class="aib__card-actions">
           <t-button
             size="small" variant="text" :loading="pinning" :disabled="pinned"
@@ -62,7 +60,7 @@
           :widget="result.widget_spec" :data="result.widget_data"
           :show-prev-year="showPrevYear" :hover-index="hoverIndex"
           :right-metric="rightMetric"
-          @hover="(i) => emit('hover', i)" @leave="emit('leave')"
+          @hover="(i: number) => emit('hover', i)" @leave="emit('leave')"
         />
       </div>
     </section>
@@ -138,12 +136,13 @@ function askQuestion(q: string) {
 <style scoped>
 .aib { display: flex; flex-direction: column; gap: 12px; }
 
-/* 44px 单行：图标 / 输入 / 提交 / 分隔 / 胶囊 */
+/* 40px 单行：图标 / 输入 / 提交 / 分隔 / 胶囊 */
 .aib__bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 44px;
+  height: 40px;
+  min-height: 40px;
   padding: 0 12px;
   background: var(--td-bg-color-container);
   border: 1px solid var(--td-component-stroke);
@@ -196,30 +195,30 @@ function askQuestion(q: string) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 16px 16px;
+  padding: 12px 16px;
   background: var(--td-bg-color-container);
   border: 1px solid var(--td-brand-color-3);
   border-radius: var(--td-radius-medium, 10px);
 }
+/* 单行 28px 卡片头：标题 / 来源徽标 / 原问题 / 三个操作 */
 .aib__card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.aib__card-titles {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 28px;
+  min-height: 28px;
   min-width: 0;
-  flex-wrap: wrap;
 }
 .aib__card-title {
   margin: 0;
+  flex-shrink: 0;
   font-size: 14px;
   font-weight: 500;
   color: var(--td-text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 320px;
 }
 .aib__badge {
   font-size: 11px;
@@ -231,21 +230,22 @@ function askQuestion(q: string) {
 }
 .aib__badge.is-ai { color: var(--td-brand-color); background: var(--td-brand-color-light); }
 .aib__card-question {
+  flex: 1;
+  min-width: 0;
   font-size: 11px;
   color: var(--td-text-color-placeholder);
-  max-width: 420px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.aib__card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.aib__card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
 .aib__summary {
   margin: 0;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.6;
   color: var(--td-text-color-secondary);
 }
-.aib__chart { height: 260px; min-height: 260px; }
+.aib__chart { height: 220px; min-height: 220px; }
 .aib__error {
   margin: 0;
   font-size: 12px;
@@ -254,5 +254,6 @@ function askQuestion(q: string) {
 
 @media (max-width: 1320px) {
   .aib__chip:nth-of-type(n + 3) { display: none; }
+  .aib__card-title { max-width: 200px; }
 }
 </style>

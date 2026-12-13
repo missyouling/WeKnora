@@ -134,7 +134,9 @@ export { default as StandardChartCard } from '../StandardChartCard.vue'
 // ---------------------------------------------------------------------------
 
 /**
- * 单页双栏智能分析工作台（左视角树 + 右控制条 / 指标条 / 12 列蓝图画布）。
+ * 单页智能分析工作台（顶部双行控制头 + 50px 指标条 + 7:5 蓝图画布）。
+ *
+ * 第 117-B2 轮起**不再有左侧竖栏**：视角改为顶部水平胶囊条，画布拿回全部宽度。
  *
  * 这一层是**完整工作台**，不是卡片：它自带状态机（`useAnalyticsWorkspace`）、
  * 蓝图渲染、异常与蓝图抽屉、图文报告。业务页只需要传 `kbId`，并把
@@ -142,16 +144,22 @@ export { default as StandardChartCard } from '../StandardChartCard.vue'
  */
 export { default as StandardSmartAnalytics } from '../analytics/StandardSmartAnalytics.vue'
 
-/** 左侧视角导航树（192px，可收起，数据来自 scopes 接口）。 */
-export { default as AnalyticsScopeNav } from '../analytics/AnalyticsScopeNav.vue'
+/** 水平视角胶囊条（第 117-B2 轮取代 192px 竖栏；一级卡片 + 子分类，横向滚动）。 */
+export { default as AnalyticsScopeBar } from '../analytics/AnalyticsScopeBar.vue'
 
-/** 44px 吸顶控制条（粒度 / 年份 / 同比 / 口径 + 四个输出动作）。 */
+/** 兼容别名：旧代码若仍引用 `AnalyticsScopeNav`，指向新的水平胶囊条。 */
+export { default as AnalyticsScopeNav } from '../analytics/AnalyticsScopeBar.vue'
+
+/** 双行吸顶控制头（第 1 行视角胶囊 32px + 第 2 行筛选输出 32px，总高 ≤76px）。 */
 export { default as AnalyticsControlBar } from '../analytics/AnalyticsControlBar.vue'
 
-/** 64px 紧凑指标条（4 格 + 异常抽屉入口）。 */
+/** 50px 扁平指标条（4 格 + 异常抽屉入口）。 */
 export { default as AnalyticsMetricStrip } from '../analytics/AnalyticsMetricStrip.vue'
 
-/** 蓝图渲染器（12 列对称槽位 + 6 种标准积木）。 */
+/** 分析密度专用卡片容器（28px 单行头 / 12px 16px 内边距 / 零阴影）。 */
+export { default as AnalyticsCard } from '../analytics/AnalyticsCard.vue'
+
+/** 蓝图渲染器（主图 7 + 联动表 5 并排 + 次级 6/6 + 6 种标准积木）。 */
 export { default as BlueprintRenderer } from '../analytics/BlueprintRenderer.vue'
 
 /** 六个标准分析积木（单一职责，只吃数据、只抛事件）。 */
@@ -162,8 +170,9 @@ export { default as DimensionRankWidget } from '../analytics/widgets/DimensionRa
 export { default as BreakdownDonutWidget } from '../analytics/widgets/BreakdownDonutWidget.vue'
 export { default as LinkedCompareTableWidget } from '../analytics/widgets/LinkedCompareTableWidget.vue'
 
-/** 异常核查抽屉 / AI 蓝图抽屉 / 图文报告弹窗。 */
+/** 异常核查抽屉 / 明细抽屉 / AI 蓝图抽屉 / 图文报告弹窗。 */
 export { default as AnalyticsExceptionDrawer } from '../analytics/overlays/AnalyticsExceptionDrawer.vue'
+export { default as AnalyticsDrillDrawer } from '../analytics/overlays/AnalyticsDrillDrawer.vue'
 export { default as AnalyticsBlueprintDrawer } from '../analytics/overlays/AnalyticsBlueprintDrawer.vue'
 export { default as AnalyticsReportDialog } from '../analytics/overlays/AnalyticsReportDialog.vue'
 

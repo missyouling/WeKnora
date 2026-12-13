@@ -1,5 +1,5 @@
 <!--
-  已固定分析卡区块（第 117-C 轮）。
+  已固定分析卡区块（第 117-C 轮建立，第 117-B2 轮改用密度专用卡片）。
 
   形态定版：**2 列对称网格 + 悬浮操作（上移 / 下移 / 取消固定）**。
 
@@ -22,9 +22,9 @@
         v-for="(view, i) in views" :key="view.widget.id" class="pin__item"
         :data-pinned-card="view.widget.id"
       >
-        <StandardChartCard
+        <AnalyticsCard
           :chart-key="view.widget.id" :title="view.widget.title || '已固定分析'"
-          :loading="loading" :empty="isEmpty(view)" :height="300"
+          :meta="metaOf(view)" :loading="loading" :empty="isEmpty(view)" :height="190"
         >
           <template #actions>
             <div class="pin__ops">
@@ -51,21 +51,19 @@
           <AnalyticsWidgetHost
             :widget="view.widget" :data="asData(view)"
             :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-            :right-metric="rightMetricOf(view)" :expanded-row-key="expandedRowKey"
-            :drill-records="drillRecords" :drill-loading="drillLoading"
+            :right-metric="rightMetricOf(view)"
             @hover="(idx) => emit('hover', idx)" @leave="emit('leave')"
-            @toggle-row="(row) => emit('toggle-row', row)"
-            @select-row="(row) => emit('select-category', row.label)"
-            @open-detail="(rec) => emit('open-detail', rec)"
+            @open-row="(row: AnalyticsTableRow) => emit('open-row', row)"
+            @select-row="(row: AnalyticsTableRow) => emit('select-category', row.label)"
+            @open-detail="(rec: AnalyticsDrillRecord) => emit('open-detail', rec)"
           />
-        </StandardChartCard>
+        </AnalyticsCard>
       </article>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { StandardChartCard } from '@/components/business/standard'
 import type {
   AnalyticsDrillRecord,
   AnalyticsTableRow,
@@ -74,22 +72,17 @@ import type {
 import type { AnalyticsWidgetView } from './useAnalyticsWorkspace'
 import { isWidgetEmpty } from './widgetGuards'
 import AnalyticsWidgetHost from './AnalyticsWidgetHost.vue'
+import AnalyticsCard from './AnalyticsCard.vue'
 
 withDefaults(defineProps<{
   views: AnalyticsWidgetView[]
   loading?: boolean
   showPrevYear?: boolean
   hoverIndex?: number
-  expandedRowKey?: string
-  drillRecords?: AnalyticsDrillRecord[]
-  drillLoading?: boolean
 }>(), {
   loading: false,
   showPrevYear: true,
   hoverIndex: -1,
-  expandedRowKey: '',
-  drillRecords: () => [],
-  drillLoading: false,
 })
 
 const emit = defineEmits<{
@@ -97,7 +90,7 @@ const emit = defineEmits<{
   (e: 'leave'): void
   (e: 'move', id: string, dir: -1 | 1): void
   (e: 'remove', id: string): void
-  (e: 'toggle-row', row: AnalyticsTableRow): void
+  (e: 'open-row', row: AnalyticsTableRow): void
   (e: 'select-category', name: string): void
   (e: 'open-detail', record: AnalyticsDrillRecord): void
 }>()
@@ -109,6 +102,31 @@ function asData(view: AnalyticsWidgetView): AnalyticsWidgetData {
 
 function isEmpty(view: AnalyticsWidgetView): boolean {
   return isWidgetEmpty(view.widget, view.data)
+}
+
+/**
+ * 前 5 名集中度（%）：优先后端 cr5_ratio，构成积木按 breakdown 自算。
+ * 与 `BlueprintRenderer.top5Share` 同一判据，保证主画布与固定卡片口径一致。
+ */
+function top5Share(view: AnalyticsWidgetView): number | null {
+  const cr5 = Number(view.data?.cr5_ratio)
+  if (Number.isFinite(cr5) && cr5 > 0) return cr5
+  const items = view.data?.breakdown || view.data?.rank_items || []
+  if (items.length < 2) return null
+  const amounts = items.map((it) => Number(it.amount) || 0)
+  const total = amounts.reduce((s, v) => s + v, 0)
+  if (total <= 0) return null
+  return ((amounts.slice(0, 5).reduce((s, v) => s + v, 0)) / total) * 100
+}
+
+/** 说明行：集中度写「前5占 x%」，其余给单位（不出现 CR5 / 来源徽标）。 */
+function metaOf(view: AnalyticsWidgetView): string {
+  if (view.widget.type === 'dimension_rank' || view.widget.type === 'breakdown_donut') {
+    const share = top5Share(view)
+    if (share !== null) return `前5占 ${share.toFixed(1)}%`
+    return '元'
+  }
+  return '元'
 }
 
 function rightMetricOf(view: AnalyticsWidgetView): 'quantity' | 'avg_unit_price' | 'count' {
@@ -127,11 +145,11 @@ function rightMetricOf(view: AnalyticsWidgetView): 'quantity' | 'avg_unit_price'
 .pin__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 12px;
   align-items: stretch;
 }
 .pin__item { min-width: 0; display: flex; }
-.pin__item > :deep(.sa-chart-card) { flex: 1; min-width: 0; }
+.pin__item > :deep(.ac) { flex: 1; min-width: 0; }
 
 /* 悬浮操作：默认透明，hover / 键盘聚焦才出现，避免按钮淹没图表 */
 .pin__ops {
@@ -139,12 +157,12 @@ function rightMetricOf(view: AnalyticsWidgetView): 'quantity' | 'avg_unit_price'
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 0.2s;
+  transition: opacity 0.15s;
 }
 .pin__item:hover .pin__ops,
 .pin__item:focus-within .pin__ops { opacity: 1; }
 
-@media (max-width: 1320px) {
+@media (max-width: 1100px) {
   .pin__grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

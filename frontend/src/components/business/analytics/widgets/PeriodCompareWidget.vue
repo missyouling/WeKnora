@@ -55,18 +55,23 @@ function buildOption(): EChartsCoreOption {
       name: '本期',
       type: 'bar',
       data: current,
-      barMaxWidth: 20,
+      // 7 列宽（约 900px）下 12 根柱：20px 上限会显得稀疏，32px 才「饱满不拥挤」
+      barMaxWidth: 32,
+      barGap: '18%',
+      barCategoryGap: '42%',
       itemStyle: { color: p.brand, borderRadius: [3, 3, 0, 0] },
       emphasis: { focus: 'series', itemStyle: { color: p.brand } },
       markLine: mean !== null && mean !== undefined && mean > 0
         ? {
             silent: true,
             symbol: 'none',
+            // 标签放左端：右侧最后一根柱就在刻度边，insideEndTop 会压住柱顶数值
             label: {
               formatter: `均值 ${axisMoney(mean)}`,
               color: p.text,
               fontSize: 11,
-              position: 'insideEndTop',
+              position: 'insideStartTop',
+              padding: [0, 0, 2, 2],
             },
             lineStyle: { color: p.text, type: 'dashed', width: 1, opacity: 0.6 },
             data: [{ yAxis: mean }],
@@ -79,7 +84,9 @@ function buildOption(): EChartsCoreOption {
       name: '去年同期',
       type: 'bar',
       data: previous,
-      barMaxWidth: 20,
+      barMaxWidth: 32,
+      barGap: '18%',
+      barCategoryGap: '42%',
       itemStyle: { color: p.neutral, borderRadius: [3, 3, 0, 0] },
       emphasis: { focus: 'series' },
     })
@@ -103,15 +110,17 @@ function buildOption(): EChartsCoreOption {
   return {
     animationDuration: 400,
     animationDurationUpdate: 350,
-    grid: { left: 4, right: hasYoy && props.showPrevYear ? 40 : 8, top: 22, bottom: 4, containLabel: true },
+    // top 26：给图例留一行；bottom 0：横轴标签已由 containLabel 计入
+    grid: { left: 4, right: hasYoy && props.showPrevYear ? 36 : 8, top: 26, bottom: 0, containLabel: true },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'cross', crossStyle: { color: p.axis } },
       valueFormatter: (v: any) => (v === null || v === undefined ? '--' : axisMoney(Number(v))),
     },
+    // 图例靠左：右侧要留给右轴（同比 %）刻度，两者都放右上角会互相压字
     legend: {
       show: true,
-      right: 0,
+      left: 0,
       top: 0,
       itemWidth: 10,
       itemHeight: 10,
@@ -183,6 +192,6 @@ onBeforeUnmount(() => {
 .pw-chart {
   width: 100%;
   height: 100%;
-  min-height: 240px;
+  min-height: 200px;
 }
 </style>

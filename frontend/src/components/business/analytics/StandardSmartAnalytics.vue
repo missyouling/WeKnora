@@ -1,13 +1,19 @@
 <!--
-  中台通用「单页双栏智能分析工作台」（第 117-B 轮）。
+  中台通用「单页智能分析工作台」（第 117-B2 轮：去掉嵌套左栏）。
 
   ============================ 这一层负责什么 ============================
 
   它只做四件事，业务细节一概不碰：
-    ① 布局编排：左 192px 视角树（可收起）+ 右吸顶控制条 / 指标条 / 可滚动画布；
+    ① 布局编排：顶部双行控制头（视角胶囊 + 筛选输出）+ 50px 指标条 + 可滚动画布；
     ② 把 `useAnalyticsWorkspace` 的状态分发给各组件（单向数据 + 事件回传）；
     ③ 承接三种输出：Excel 对比表、A4 打印、图文报告；
     ④ 把业务穿透（打开某张票的详情 / 跳到历史记录）**抛给页面层**。
+
+  为什么本轮彻底删掉 192px 左侧竖栏：
+    竖栏把「视角」和「内容」切成两个世界，画布被永久吃掉 192px；而「视角」
+    本质是**范围筛选**，属于控制层。发票页自己的分类标签一直是水平的，
+    分析页再竖一个，同一产品里出现两套导航语言。现在改为顶部一行水平胶囊，
+    画布拿回全部宽度（1920 下主图从 1330 → 1522px）。
 
   为什么穿透要抛出去而不是在这里做：
     详情抽屉属于发票业务模块（字段配置、编辑态、PDF 预览都在那边）。
@@ -15,85 +21,72 @@
     这正是「中台」与「业务页」的边界。
 -->
 <template>
-  <div ref="rootRef" class="ssa" :class="{ 'is-collapsed': collapsed }" data-analytics-workspace>
-    <!-- 左：视角树 -->
-    <div class="ssa__nav" data-analytics-nav>
-      <AnalyticsScopeNav
-        :nodes="ws.scopeNodes.value" :active-key="ws.activeScopeKey.value"
-        :loading="ws.scopesLoading.value"
-        @select="onSelectScope"
-      />
-    </div>
+  <div ref="rootRef" class="ssa" data-analytics-workspace>
+    <!-- 顶部双行控制头（吸顶）：第 1 行视角胶囊，第 2 行筛选与输出 -->
+    <AnalyticsControlBar
+      :scope-root="ws.scopeRoot.value"
+      :active-key="ws.activeScopeKey.value"
+      :granularity="ws.granularity.value"
+      :year="ws.year.value"
+      :year-options="ws.yearOptions.value"
+      :basis="ws.basis.value"
+      :compare-prev-year="ws.comparePrevYear.value"
+      :scopes-loading="ws.scopesLoading.value"
+      :blueprint-loading="ws.blueprintLoading.value"
+      :exporting="exporting"
+      :reporting="reporting"
+      @select-scope="onSelectScope"
+      @change-granularity="onGranularity"
+      @change-year="onYear"
+      @change-basis="onBasis"
+      @change-compare="ws.setComparePrevYear"
+      @open-blueprint="blueprintVisible = true"
+      @export="onExport"
+      @print="onPrint"
+      @report="onReport"
+    />
 
-    <!-- 右：控制条 + 指标条 + 画布 -->
-    <div class="ssa__main">
-      <AnalyticsControlBar
-        :scope-title="ws.scopeTitle.value"
-        :subtitle="ws.scopeSubtitle.value"
+    <!-- 50px 扁平指标条 -->
+    <AnalyticsMetricStrip
+      :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
+      @open-exceptions="exceptionVisible = true"
+    />
+    <p v-if="ws.errorMessage.value" class="ssa__error" data-analytics-error>
+      {{ ws.errorMessage.value }}
+    </p>
+
+    <!-- 可滚动画布 -->
+    <div class="ssa__scroll" data-analytics-canvas>
+      <!-- AI 问数：44px 单行，临时分析卡就地展开在它下方 -->
+      <AnalyticsAiBar
+        :questions="askQuestions" :result="ws.askResult.value" :asking="ws.asking.value"
+        :error="ws.askError.value" :pinned="ws.isPinned(ws.askResult.value?.widget_spec || null)"
+        :pinning="ws.pinning.value" :show-prev-year="ws.comparePrevYear.value"
+        :hover-index="ws.hoverIndex.value"
+        @ask="onAsk" @close="ws.clearAsk" @pin="onPinAsk" @export="onExportAsk"
+        @hover="ws.hoverAt" @leave="ws.clearHover"
+      />
+
+      <BlueprintRenderer
+        :views="ws.widgetViews.value"
+        :loading="ws.loading.value"
+        :show-prev-year="ws.comparePrevYear.value"
+        :hover-index="ws.hoverIndex.value"
+        :drill-loading="ws.expandedLoading.value"
+        :exclude-option="ws.excludeOption.value"
+        :exclude-active="ws.excludeActive.value"
+        :pinned-views="ws.pinnedViews.value"
         :granularity="ws.granularity.value"
-        :year="ws.year.value"
-        :year-options="ws.yearOptions.value"
-        :basis="ws.basis.value"
-        :compare-prev-year="ws.comparePrevYear.value"
-        :collapsed="collapsed"
-        :blueprint-loading="ws.blueprintLoading.value"
-        :exporting="exporting"
-        :reporting="reporting"
-        @toggle-nav="collapsed = !collapsed"
-        @change-granularity="onGranularity"
-        @change-year="onYear"
-        @change-basis="onBasis"
-        @change-compare="ws.setComparePrevYear"
-        @open-blueprint="blueprintVisible = true"
-        @export="onExport"
-        @print="onPrint"
-        @report="onReport"
+        @hover="ws.hoverAt"
+        @leave="ws.clearHover"
+        @open-row="onOpenRow"
+        @select-category="onSelectCategory"
+        @drill-seller="onDrillSeller"
+        @toggle-exclude="ws.toggleExclude"
+        @open-detail="onOpenDetail"
+        @move-pin="onMovePin"
+        @remove-pin="onRemovePin"
       />
-
-      <div class="ssa__strip">
-        <AnalyticsMetricStrip
-          :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
-          @open-exceptions="exceptionVisible = true"
-        />
-        <p v-if="ws.errorMessage.value" class="ssa__error" data-analytics-error>
-          {{ ws.errorMessage.value }}
-        </p>
-      </div>
-
-      <div class="ssa__scroll" data-analytics-canvas>
-        <!-- AI 问数：44px 单行，临时分析卡就地展开在它下方 -->
-        <AnalyticsAiBar
-          :questions="askQuestions" :result="ws.askResult.value" :asking="ws.asking.value"
-          :error="ws.askError.value" :pinned="ws.isPinned(ws.askResult.value?.widget_spec || null)"
-          :pinning="ws.pinning.value" :show-prev-year="ws.comparePrevYear.value"
-          :hover-index="ws.hoverIndex.value"
-          @ask="onAsk" @close="ws.clearAsk" @pin="onPinAsk" @export="onExportAsk"
-          @hover="ws.hoverAt" @leave="ws.clearHover"
-        />
-
-        <BlueprintRenderer
-          :views="ws.widgetViews.value"
-          :blueprint="ws.blueprint.value"
-          :loading="ws.loading.value"
-          :show-prev-year="ws.comparePrevYear.value"
-          :hover-index="ws.hoverIndex.value"
-          :expanded-row-key="ws.expandedRowKey.value"
-          :drill-records="ws.expandedRecords.value"
-          :drill-loading="ws.expandedLoading.value"
-          :exclude-option="ws.excludeOption.value"
-          :exclude-active="ws.excludeActive.value"
-          :pinned-views="ws.pinnedViews.value"
-          @hover="ws.hoverAt"
-          @leave="ws.clearHover"
-          @toggle-row="onToggleRow"
-          @select-category="onSelectCategory"
-          @drill-seller="onDrillSeller"
-          @toggle-exclude="ws.toggleExclude"
-          @open-detail="onOpenDetail"
-          @move-pin="onMovePin"
-          @remove-pin="onRemovePin"
-        />
-      </div>
     </div>
 
     <!-- 抽屉与弹窗 -->
@@ -101,6 +94,13 @@
       v-model:visible="exceptionVisible"
       :exceptions="ws.exceptions.value" :counts="ws.exceptionCounts.value"
       @handle="onHandleException"
+    />
+    <AnalyticsDrillDrawer
+      v-model:visible="drillVisible"
+      :row="ws.expandedRow.value"
+      :records="ws.expandedRecords.value"
+      :loading="ws.expandedLoading.value"
+      @open-detail="onOpenDetail"
     />
     <AnalyticsBlueprintDrawer
       v-model:visible="blueprintVisible"
@@ -146,12 +146,12 @@ import {
   type AnalyticsGranularity,
   type AnalyticsTableRow,
 } from '@/api/invoice-analytics'
-import AnalyticsScopeNav from './AnalyticsScopeNav.vue'
 import AnalyticsControlBar from './AnalyticsControlBar.vue'
 import AnalyticsAiBar from './AnalyticsAiBar.vue'
 import AnalyticsMetricStrip from './AnalyticsMetricStrip.vue'
 import BlueprintRenderer from './BlueprintRenderer.vue'
 import AnalyticsExceptionDrawer from './overlays/AnalyticsExceptionDrawer.vue'
+import AnalyticsDrillDrawer from './overlays/AnalyticsDrillDrawer.vue'
 import AnalyticsBlueprintDrawer from './overlays/AnalyticsBlueprintDrawer.vue'
 import AnalyticsReportDialog from './overlays/AnalyticsReportDialog.vue'
 import { useAnalyticsWorkspace } from './useAnalyticsWorkspace'
@@ -190,7 +190,6 @@ const emit = defineEmits<{
 const ws = useAnalyticsWorkspace({ kbId: () => props.kbId })
 
 // ---- 布局 ----
-const collapsed = ref(false)
 let rootRo: ResizeObserver | null = null
 const rootRef = ref<HTMLElement | null>(null)
 
@@ -198,6 +197,8 @@ const rootRef = ref<HTMLElement | null>(null)
 const exceptionVisible = ref(false)
 const blueprintVisible = ref(false)
 const reportVisible = ref(false)
+/** 明细抽屉（点联动表行 / 主图柱体打开）。 */
+const drillVisible = ref(false)
 
 // ---- 输出状态 ----
 const exporting = ref(false)
@@ -213,14 +214,12 @@ const reportGeneratedAt = ref('')
 // ---------------------------------------------------------------------------
 
 onMounted(async () => {
-  // 1280 窄屏默认收起左栏（否则主图只剩 1088px，标记会挤在一起）。
-  if (typeof window !== 'undefined') collapsed.value = window.innerWidth < 1360
   await ws.init()
+  // 容器宽度变化时通知图表重算（画布是 flex 子项，窗口 resize 不一定触发）
   const el = rootRef.value
   if (el && typeof ResizeObserver !== 'undefined') {
     rootRo = new ResizeObserver(() => {
-      // 只自动收起、不自动展开：用户手动展开后不应被一次 resize 又收回去。
-      if (el.clientWidth > 0 && el.clientWidth < 900) collapsed.value = true
+      window.dispatchEvent(new Event('resize'))
     })
     rootRo.observe(el)
   }
@@ -256,8 +255,19 @@ function onBasis(b: AnalyticsBasis) {
   void ws.setBasis(b)
 }
 
-function onToggleRow(row: AnalyticsTableRow) {
-  void ws.toggleRow(row, 'category')
+/**
+ * 点联动表行 / 主图柱体：分类模式切视角，其余模式打开明细抽屉。
+ *
+ * 旧版是在窄表里展开子表（5 列再嵌 5 列），票号被截成「INV-2…」；
+ * 现在改为 480px 抽屉，宽度足够、可关闭、不与主表争空间。
+ */
+async function onOpenRow(row: AnalyticsTableRow, mode: string) {
+  if (mode === 'category') {
+    onSelectCategory(row.label)
+    return
+  }
+  await ws.toggleRow(row, 'category')
+  drillVisible.value = Boolean(ws.expandedRowKey.value)
 }
 
 /** 排行/分类行点击：直接切到该分类专属视角（1 次点击，无需回退）。 */
@@ -472,40 +482,21 @@ function nowText(): string {
 </script>
 
 <style scoped>
+/* 单列纵向：控制头 → 指标条 → 可滚动画布（不再有左侧竖栏） */
 .ssa {
   display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
   background: var(--td-bg-color-page);
 }
-.ssa__nav {
-  width: 192px;
-  flex: 0 0 192px;
-  min-height: 0;
-  overflow: hidden;
-  transition: flex-basis 0.2s, width 0.2s, opacity 0.2s;
-}
-.ssa.is-collapsed .ssa__nav {
-  width: 0;
-  flex-basis: 0;
-  opacity: 0;
-  border-right: 0;
-}
-.ssa__main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.ssa__strip {
-  padding: 12px 16px 0;
-  flex-shrink: 0;
-}
 .ssa__error {
-  margin: 8px 0 0;
+  margin: 0;
+  padding: 4px 16px;
   font-size: 12px;
   color: var(--td-error-color);
+  background: var(--td-bg-color-container);
+  border-bottom: 1px solid var(--td-component-stroke);
 }
 .ssa__scroll {
   flex: 1;
@@ -515,5 +506,8 @@ function nowText(): string {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+@media (max-width: 1320px) {
+  .ssa__scroll { padding: 12px 12px 20px; }
 }
 </style>

@@ -37,11 +37,9 @@
   <LinkedCompareTableWidget
     v-else-if="widget.type === 'linked_compare_table'"
     :data="data" :mode="widget.table_mode || 'period'" :hover-index="hoverIndex"
-    :expanded-row-key="expandedRowKey" :drill-records="drillRecords" :drill-loading="drillLoading"
-    @hover="(i) => emit('hover', i)" @leave="emit('leave')"
-    @toggle="(row) => emit('toggle-row', row)"
-    @select="(row) => emit('select-row', row)"
-    @open-detail="(rec) => emit('open-detail', rec)"
+    :dimension="widget.dimension || ''"
+    @hover="(i: number) => emit('hover', i)" @leave="emit('leave')"
+    @open-row="(row: AnalyticsTableRow) => emit('open-row', row)"
   />
 </template>
 
@@ -65,16 +63,10 @@ withDefaults(defineProps<{
   showPrevYear?: boolean
   hoverIndex?: number
   rightMetric?: 'quantity' | 'avg_unit_price' | 'count'
-  expandedRowKey?: string
-  drillRecords?: AnalyticsDrillRecord[]
-  drillLoading?: boolean
 }>(), {
   showPrevYear: true,
   hoverIndex: -1,
   rightMetric: 'quantity',
-  expandedRowKey: '',
-  drillRecords: () => [],
-  drillLoading: false,
 })
 
 const emit = defineEmits<{
@@ -85,7 +77,8 @@ const emit = defineEmits<{
   /** 排行/扇区点击（按排名下标）。 */
   (e: 'select-rank', index: number): void
   (e: 'select-row', row: AnalyticsTableRow): void
-  (e: 'toggle-row', row: AnalyticsTableRow): void
+  /** 点表格行：分类模式切视角，其余模式由上层打开明细抽屉。 */
+  (e: 'open-row', row: AnalyticsTableRow): void
   (e: 'open-detail', record: AnalyticsDrillRecord): void
 }>()
 </script>

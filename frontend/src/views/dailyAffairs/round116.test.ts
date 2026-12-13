@@ -144,7 +144,8 @@ test('R116-8 图表卡内置 ResizeObserver（侧栏拖拽不靠 window.resize�
 
 test('R116-9 默认粒度为「按月」且提供 4 档粒度', () => {
   assert.match(WORKSPACE, /granularity = ref<AnalyticsGranularity>\('month'\)/, '默认必须是按月')
-  for (const label of ['按月', '按季', '按半年', '按年']) {
+  // 第 117-B2 轮：粒度文案统一为 2 字（按半年 → 半年），四档并排才不挤
+  for (const label of ['按月', '按季', '半年', '按年']) {
     assert.ok(CONTROL_BAR.includes(label), `控制条必须有「${label}」`)
   }
 })
@@ -162,7 +163,8 @@ test('R116-11 指标条为 4 格紧凑条，不再用 4 张巨型 KPI 卡', () =
     (PANEL.match(/<StandardAnalyticsKpiCard/g) || []).length, 0,
     '适配层不得再渲染 KPI 卡（已由指标条承接）',
   )
-  assert.match(METRIC_STRIP, /height:\s*64px/, '指标条高度必须是 64px')
+  // 第 117-B2 轮：64px 卡片式 → 50px 扁平条（首屏要同时容纳控制头 + 指标条 + 主图）
+  assert.match(METRIC_STRIP, /height:\s*50px/, '指标条高度必须是 50px')
 })
 
 test('R116-12 分析中台零硬编码色值（配色必须来自 chartTheme / --td-* 令牌）', () => {

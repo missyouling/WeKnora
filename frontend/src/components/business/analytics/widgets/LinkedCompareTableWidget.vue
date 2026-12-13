@@ -1,20 +1,25 @@
 <!--
-  标准积木 ⑥：双向联动对比表（第 117-B 轮）。
+  标准积木 ⑥：双向联动数据表（第 117-B2 轮：行内子表 → 480px 明细抽屉）。
 
-  形态定版：**分期对比表 + 行悬停与主图互相高亮 + 行内懒加载展开原始票据**。
+  ============================ 本轮改了什么 ============================
 
-  三条设计决定：
-    ① 用官方 `t-table`（不手搓网格）：行高、边框、表头对齐交给组件，
-       二开只负责哪些列显示、展开行里放什么。
-    ② 展开态由外部状态**完全受控**（`expandedRowKeys` 由父级给），
-       因此「点击图表柱体 → 表格自动展开对应行」和「点击表格行」
-       走的是同一条路径，不会出现两套互相打架的展开逻辑。
-    ③ 合计行作为**最后一行数据**而不是 footer 插槽：footer 与列宽
-       对不齐（需要手动补偿像素），而数据分析里「合计」必须与上面每一列
-       严格对齐，否则读者会怀疑数字算错了。
+  旧形态是「5 列主表 + 行内展开再嵌 5 列子表」。真实问题：
+    右侧只有 5/12 宽度（约 620px），主表已用掉 5 列；再嵌一层 5 列子表，
+    每列被压到 60~90px，票号与销售方全部截断成「渝A1…」—— 明细等于没给。
+
+  现在：**点行 → 滑出 480px 明细抽屉**（`AnalyticsDrillDrawer`）。
+    宽度足够、可关闭、不与主表争空间；主表只保留最关键的 4 列：
+      · 分期模式：期间 | 本期 | 同期 | 同比
+      · 分类模式：分类 | 本期 | 占比 | 同比
+      · 车牌模式：车牌 | 本期 | 次数 | 同比
+
+  保留的三条契约：
+    ① 用官方 `t-table`，行高/边框/表头对齐交给组件；
+    ② 悬停行与主图双向联动（`hoverIndex` 唯一真相）；
+    ③ 合计行作为**最后一行数据**而不是 footer 插槽（footer 与列宽对不齐）。
 -->
 <template>
-  <div class="lt-widget" data-linked-compare-table>
+  <div class="lt" data-linked-compare-table>
     <t-table
       :data="displayRows"
       :columns="columns"
@@ -23,48 +28,25 @@
       hover
       :bordered="false"
       :resizable="false"
-      :expanded-row-keys="expandedKeys"
-      :expand-icon="false"
       :row-class-name="rowClassName"
       :on-row-mouseenter="onRowEnter"
       :on-row-mouseleave="onRowLeave"
       :on-row-click="onRowClick"
     >
+      <template #current="{ row }">
+        <span class="lt-num">{{ row.current }}</span>
+      </template>
+      <template #previous="{ row }">
+        <span class="lt-num">{{ row.previous }}</span>
+      </template>
+      <template #ratio="{ row }">
+        <span class="lt-num">{{ row.ratio }}</span>
+      </template>
+      <template #count="{ row }">
+        <span class="lt-num">{{ row.count }}</span>
+      </template>
       <template #yoy="{ row }">
         <span class="lt-num" :class="growthClass(row.raw?.yoy_pct)">{{ row.yoy }}</span>
-      </template>
-      <template #mom="{ row }">
-        <span class="lt-num" :class="growthClass(row.raw?.mom_pct)">{{ row.mom }}</span>
-      </template>
-      <template #op="{ row }">
-        <t-button
-          v-if="!row.isTotal"
-          size="small"
-          variant="text"
-          :data-linked-expand="row.rowKey"
-          @click.stop="emit('toggle', row.raw)"
-        >{{ expandedKeys.includes(row.rowKey) ? '收起' : '明细' }}</t-button>
-        <span v-else class="lt-muted">—</span>
-      </template>
-      <template #expandedRow="{ row }">
-        <div class="lt-drill" :data-linked-drill="row.rowKey">
-          <div v-if="drillLoading" class="lt-drill__state">正在读取该行原始票据…</div>
-          <div v-else-if="!drillRecords.length" class="lt-drill__state">该期间内没有可展开的票据</div>
-          <t-table
-            v-else
-            :data="drillRows"
-            :columns="drillColumns"
-            row-key="knowledge_id"
-            size="small"
-            :bordered="false"
-          >
-            <template #detail="{ row: drow }">
-              <t-button size="small" variant="text" data-linked-detail @click.stop="emit('open-detail', drow.raw)">
-                查看详情
-              </t-button>
-            </template>
-          </t-table>
-        </div>
       </template>
     </t-table>
   </div>
@@ -72,36 +54,28 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type {
-  AnalyticsDrillRecord,
-  AnalyticsTableRow,
-} from '@/api/invoice-analytics'
+import type { AnalyticsTableRow } from '@/api/invoice-analytics'
 
 type TableMode = 'period' | 'category' | 'dimension_matrix'
 
 const props = withDefaults(defineProps<{
   data: { table_rows?: AnalyticsTableRow[]; table_total?: AnalyticsTableRow | null }
   mode?: TableMode
-  /** 主图/其它积木传来的高亮行下标（-1 表示无）。 */
+  /** 主图传来的高亮行下标（-1 表示无）。 */
   hoverIndex?: number
-  /** 当前展开行（受控）。 */
-  expandedRowKey?: string
-  drillRecords?: AnalyticsDrillRecord[]
-  drillLoading?: boolean
+  /** 维度名（车牌模式时列名显示「车牌」而不是「期间」）。 */
+  dimension?: string
 }>(), {
   mode: 'period',
   hoverIndex: -1,
-  expandedRowKey: '',
-  drillRecords: () => [],
-  drillLoading: false,
+  dimension: '',
 })
 
 const emit = defineEmits<{
   (e: 'hover', index: number): void
   (e: 'leave'): void
-  (e: 'toggle', row: AnalyticsTableRow): void
-  (e: 'select', row: AnalyticsTableRow): void
-  (e: 'open-detail', record: AnalyticsDrillRecord): void
+  /** 点行：分类模式切视角，其余模式打开明细抽屉。 */
+  (e: 'open-row', row: AnalyticsTableRow): void
 }>()
 
 interface DisplayRow {
@@ -109,10 +83,9 @@ interface DisplayRow {
   label: string
   current: string
   previous: string
-  diff: string
-  yoy: string
-  mom: string
+  ratio: string
   count: string
+  yoy: string
   isTotal: boolean
   raw: AnalyticsTableRow
 }
@@ -124,15 +97,7 @@ function money(v: unknown): string {
   return n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
-/** 增减额：保留符号，0 不显示符号。 */
-function signedMoney(v: unknown): string {
-  const n = Number(v)
-  if (!Number.isFinite(n)) return '--'
-  const s = Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return n > 0 ? `+${s}` : n < 0 ? `-${s}` : '0.00'
-}
-
-/** 同比/环比：缺失显示 `--`（基数为 0 时后端返回 null，不能当 0%）。 */
+/** 同比：缺失显示 `--`（基数为 0 时后端返回 null，不能当 0%）。 */
 function growthText(v: unknown): string {
   if (v === null || v === undefined) return '--'
   const n = Number(v)
@@ -147,26 +112,47 @@ function growthClass(v: unknown): string {
   return n > 0 ? 'is-up' : n < 0 ? 'is-down' : 'is-flat'
 }
 
+/** 首列名：分类模式「分类」、车牌维度「车牌」、其余「期间」。 */
+const firstColTitle = computed(() => {
+  if (props.mode === 'category') return '分类'
+  if (props.dimension && props.dimension !== 'category') return '车牌'
+  return '期间'
+})
+
+/**
+ * 4 列定版（不含首列）。
+ *
+ * 为什么是 4 列而不是 7 列：右侧只有约 620px，7 列时每列 80px，
+ * 「1,234,567.89」会被截成「1,234…」，读者反而读不出金额。
+ * 删掉的「增减」「环比」在明细抽屉与导出表里都有。
+ */
 const columns = computed(() => {
   if (props.mode === 'category') {
     return [
-      { colKey: 'label', title: '分类', width: 180, ellipsis: true },
-      { colKey: 'current', title: '本期（元）', align: 'right' as const, width: 140 },
-      { colKey: 'count', title: '票据数', align: 'right' as const, width: 90 },
-      { colKey: 'yoy', title: '同比', align: 'right' as const, width: 100 },
-      { colKey: 'op', title: '', align: 'right' as const, width: 72 },
+      { colKey: 'label', title: firstColTitle.value, minWidth: 120, ellipsis: true },
+      { colKey: 'current', title: '本期', align: 'right' as const, width: 128 },
+      { colKey: 'ratio', title: '占比', align: 'right' as const, width: 72 },
+      { colKey: 'yoy', title: '同比', align: 'right' as const, width: 78 },
     ]
   }
+  const isPlate = firstColTitle.value === '车牌'
   return [
-    { colKey: 'label', title: '期间', width: 120, ellipsis: true },
-    { colKey: 'current', title: '本期（元）', align: 'right' as const, width: 140 },
-    { colKey: 'previous', title: '同期（元）', align: 'right' as const, width: 140 },
-    { colKey: 'diff', title: '增减（元）', align: 'right' as const, width: 130 },
-    { colKey: 'yoy', title: '同比', align: 'right' as const, width: 100 },
-    { colKey: 'mom', title: '环比', align: 'right' as const, width: 100 },
-    { colKey: 'count', title: '票据数', align: 'right' as const, width: 90 },
-    { colKey: 'op', title: '', align: 'right' as const, width: 72 },
+    { colKey: 'label', title: firstColTitle.value, minWidth: 96, ellipsis: true },
+    { colKey: 'current', title: '本期', align: 'right' as const, width: 124 },
+    isPlate
+      ? { colKey: 'count', title: '次数', align: 'right' as const, width: 64 }
+      : { colKey: 'previous', title: '同期', align: 'right' as const, width: 118 },
+    { colKey: 'yoy', title: '同比', align: 'right' as const, width: 78 },
   ]
+})
+
+/** 合计金额（分类模式下用来算占比）。 */
+const totalAmount = computed(() => {
+  const t = props.data.table_total
+  const rows = props.data.table_rows || []
+  const base = Number(t?.current)
+  if (Number.isFinite(base) && base > 0) return base
+  return rows.reduce((s, r) => s + (Number(r.current) || 0), 0)
 })
 
 /** 表格行（数据行 + 合计行）。 */
@@ -174,15 +160,15 @@ const displayRows = computed<DisplayRow[]>(() => {
   const out: DisplayRow[] = []
   const rows = props.data.table_rows || []
   for (const r of rows) {
+    const cur = Number(r.current) || 0
     out.push({
       rowKey: r.row_key || r.label,
       label: r.label,
       current: money(r.current),
-      previous: props.mode === 'category' ? '—' : money(r.previous),
-      diff: props.mode === 'category' ? '—' : signedMoney(r.diff),
-      yoy: growthText(r.yoy_pct),
-      mom: props.mode === 'category' ? '—' : growthText(r.mom_pct),
+      previous: money(r.previous),
+      ratio: totalAmount.value > 0 ? `${((cur / totalAmount.value) * 100).toFixed(1)}%` : '--',
       count: String(r.count ?? 0),
+      yoy: growthText(r.yoy_pct),
       isTotal: false,
       raw: r,
     })
@@ -191,42 +177,18 @@ const displayRows = computed<DisplayRow[]>(() => {
   if (t) {
     out.push({
       rowKey: '__total__',
-      label: `合计（${rows.length} 期）`,
+      label: props.mode === 'category' ? '合计' : `合计（${rows.length} 期）`,
       current: money(t.current),
-      previous: props.mode === 'category' ? '—' : money(t.previous),
-      diff: props.mode === 'category' ? '—' : signedMoney(t.diff),
-      yoy: growthText(t.yoy_pct),
-      mom: '—',
+      previous: money(t.previous),
+      ratio: '100.0%',
       count: String(t.count ?? 0),
+      yoy: growthText(t.yoy_pct),
       isTotal: true,
       raw: t,
     })
   }
   return out
 })
-
-/** 展开态：只允许展开真实数据行（合计行没有 period_key）。 */
-const expandedKeys = computed<string[]>(() => (props.expandedRowKey ? [props.expandedRowKey] : []))
-
-/** 明细行（预格式化，避免在模板里堆格式化函数）。 */
-const drillRows = computed(() =>
-  (props.drillRecords || []).map((r) => ({
-    knowledge_id: r.knowledge_id,
-    invoice_no: r.invoice_no || '—',
-    invoice_date: r.invoice_date || '—',
-    seller: r.seller_short || r.seller_name || '—',
-    total: money(r.total_amount),
-    raw: r,
-  })),
-)
-
-const drillColumns = [
-  { colKey: 'invoice_no', title: '发票号码', width: 150, ellipsis: true },
-  { colKey: 'invoice_date', title: '开票日期', width: 110 },
-  { colKey: 'seller', title: '销售方', ellipsis: true },
-  { colKey: 'total', title: '价税合计（元）', align: 'right' as const, width: 140 },
-  { colKey: 'detail', title: '', align: 'right' as const, width: 96 },
-]
 
 function rowClassName({ row }: { row: DisplayRow }): string {
   const classes: string[] = []
@@ -248,37 +210,44 @@ function onRowLeave() {
 function onRowClick(ctx: { row: DisplayRow }) {
   const row = ctx?.row
   if (!row || row.isTotal) return
-  // 分类汇总模式：点击某分类直接切左侧视角（不展开明细）。
-  if (props.mode === 'category') {
-    emit('select', row.raw)
-    return
-  }
-  emit('toggle', row.raw)
+  // 分类模式：点行切到该分类视角（不展开）；其余模式：打开明细抽屉。
+  emit('open-row', row.raw)
 }
 </script>
 
 <style scoped>
-.lt-widget {
+.lt {
+  height: 100%;
   min-height: 0;
-  max-height: 360px;
   overflow: auto;
 }
 .lt-num { font-variant-numeric: tabular-nums; }
 .lt-num.is-up { color: var(--td-brand-color); }
 .lt-num.is-down { color: var(--td-text-color-secondary); }
 .lt-num.is-flat { color: var(--td-text-color-placeholder); }
-.lt-muted { color: var(--td-text-color-placeholder); }
-.lt-drill { padding: 4px 0 8px 24px; }
-.lt-drill__state {
-  padding: 12px 0;
+
+/* 紧凑行高 34px + 表头吸顶（表体独立滚动时表头不跟着滚走） */
+:deep(.t-table) { background: transparent; }
+:deep(.t-table__th-cell-inner) {
   font-size: 12px;
-  color: var(--td-text-color-placeholder);
+  font-weight: 500;
+  color: var(--td-text-color-secondary);
 }
+:deep(.t-table__content) { background: transparent; }
+:deep(.t-table thead) { position: sticky; top: 0; z-index: 2; }
+:deep(.t-table thead th) { background: var(--td-bg-color-container); }
+:deep(.t-table__body tr) { height: 34px; }
+:deep(.t-table td) {
+  height: 34px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+}
+:deep(.t-table__body tr) { cursor: pointer; }
 :deep(.lt-total-row) {
   font-weight: 600;
   background: var(--td-bg-color-secondarycontainer);
 }
-:deep(.lt-hover-row) {
-  background: var(--td-brand-color-light);
-}
+:deep(.lt-hover-row) { background: var(--td-brand-color-light); }
 </style>

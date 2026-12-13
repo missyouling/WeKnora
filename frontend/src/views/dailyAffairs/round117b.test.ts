@@ -34,7 +34,8 @@ const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
 
 const DIR = path.resolve(HERE, '../../components/business/analytics')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
-const NAV = read('../../components/business/analytics/AnalyticsScopeNav.vue')
+const NAV = read('../../components/business/analytics/AnalyticsScopeBar.vue')
+const CARD = read('../../components/business/analytics/AnalyticsCard.vue')
 const BAR = read('../../components/business/analytics/AnalyticsControlBar.vue')
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
@@ -44,6 +45,7 @@ const REPORT = read('../../components/business/analytics/overlays/AnalyticsRepor
 const BLUEPRINT_DRAWER = read('../../components/business/analytics/overlays/AnalyticsBlueprintDrawer.vue')
 const EX_DRAWER = read('../../components/business/analytics/overlays/AnalyticsExceptionDrawer.vue')
 const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
+const DRILL_DRAWER = read('../../components/business/analytics/overlays/AnalyticsDrillDrawer.vue')
 const CHART_HOST = read('../../components/business/analytics/useChartHost.ts')
 const API = read('../../api/invoice-analytics.ts')
 const STD_INDEX = read('../../components/business/standard/index.ts')
@@ -76,7 +78,8 @@ function collectSources(dir: string, out: string[] = []): string[] {
 
 test('R117B-1 标准入口导出工作台与全部子组件', () => {
   const required = [
-    'StandardSmartAnalytics', 'AnalyticsScopeNav', 'AnalyticsControlBar',
+    'StandardSmartAnalytics', 'AnalyticsScopeBar', 'AnalyticsCard', 'AnalyticsDrillDrawer',
+    'AnalyticsControlBar',
     'AnalyticsMetricStrip', 'BlueprintRenderer',
     'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'DualAxisMetricWidget',
     'DimensionRankWidget', 'BreakdownDonutWidget', 'LinkedCompareTableWidget',
@@ -107,18 +110,21 @@ test('R117B-2 适配层只做转发（不含任何取数/图表逻辑）', () =>
 // ② 紧凑指标条
 // ---------------------------------------------------------------------------
 
-test('R117B-3 指标条为 64px 单行 4 格，带竖直分隔', () => {
+test('R117B-3 指标条为 50px 单行 4 格，带竖直分隔', () => {
   assert.equal((STRIP.match(/data-metric-cell="/g) || []).length, 4, '必须 4 格')
-  assert.match(STRIP, /height:\s*64px/, '高度必须 64px（告别 140px 巨型卡）')
+  // 第 117-B2 轮：64px 卡片式 → 50px 扁平条（去掉圆角外框与上下内边距）
+  assert.match(STRIP, /height:\s*50px/, '高度必须 50px（告别 140px 巨型卡）')
   assert.match(STRIP, /grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/, '必须 4 等分栅格')
   assert.match(STRIP, /border-left:\s*1px solid var\(--td-component-stroke\)/, '必须有细竖线分隔')
 })
 
 test('R117B-4 异常格：0 项显示绿色「正常」且不可点，>0 显示告警数字与箭头', () => {
-  assert.match(STRIP, /metric__value--ok[\s\S]{0,200}正常/, '0 项必须显示「正常」')
+  assert.match(STRIP, /ms__value--ok[\s\S]{0,200}正常/, '0 项必须显示「正常」')
   assert.match(STRIP, /:disabled="count === 0"/, '0 项时入口必须禁用（无可查看内容）')
-  assert.match(STRIP, /metric__value--warn[\s\S]{0,120}项/, '>0 必须显示「N 项」')
-  assert.match(STRIP, /chevron-right/, '>0 必须有 › 箭头暗示可进入')
+  assert.match(STRIP, /ms__value--warn[\s\S]{0,120}项/, '>0 必须显示「N 项」')
+  // 第 117-B2 轮：箭头改用纯 CSS 三角（图标组件在 baseline 对齐的扁条里会换行）
+  assert.match(STRIP, /\.ms__arrow\s*\{[\s\S]{0,300}transform:\s*rotate\(45deg\)/,
+    '>0 必须有 › 箭头暗示可进入')
   assert.match(STRIP, /emit\('open-exceptions'\)/, '点击必须抛出开抽屉事件')
   assert.match(SHELL, /exceptionVisible = true/, '工作台必须打开异常抽屉')
 })
@@ -127,18 +133,19 @@ test('R117B-4 异常格：0 项显示绿色「正常」且不可点，>0 显示�
 // ③ 蓝图画布对称性
 // ---------------------------------------------------------------------------
 
-test('R117B-5 画布为 12 列栅格，槽位严格对称', () => {
-  assert.match(RENDERER, /grid-template-columns:\s*repeat\(12, minmax\(0, 1fr\)\)/, '必须 12 列栅格')
-  assert.match(RENDERER, /\.bp__cell--12\s*\{\s*grid-column:\s*span 12/, '通栏槽位必须 span 12')
-  assert.match(RENDERER, /\.bp__cell--6\s*\{\s*grid-column:\s*span 6/, '辅助槽位必须 span 6')
-  // 单辅助位 → 通栏（不留空洞）
-  assert.match(RENDERER, /auxRight \? 'bp__cell--6' : 'bp__cell--12'/, '左辅助：有右辅助才 6，否则通栏')
-  assert.match(RENDERER, /auxLeft \? 'bp__cell--6' : 'bp__cell--12'/, '右辅助：有左辅助才 6，否则通栏')
+test('R117B-5 主区 7:5 并排 + 次级 6:6 对称（第 117-B2 轮布局）', () => {
+  // 主图 + 联动表并排（7fr : 5fr），彻底治好通栏拉伸的空洞感
+  assert.match(RENDERER, /grid-template-columns:\s*7fr 5fr/, '主区必须是 7:5 并排')
+  // 次级洞察仍是对称两列；只有一个时铺满
+  assert.match(RENDERER, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, '次级必须是 2 列对称')
+  assert.match(RENDERER, /is-full[\s\S]{0,160}grid-column:\s*span 2/, '单辅助位必须铺满两列')
   // 槽位渲染顺序：主图 → 联动表 → 左右辅助
   const iPrimary = RENDERER.indexOf('data-blueprint-slot="primary_12"')
   const iTable = RENDERER.indexOf('data-blueprint-slot="table_12"')
   const iLeft = RENDERER.indexOf('data-blueprint-slot="aux_left_6"')
   assert.ok(iPrimary > 0 && iPrimary < iTable && iTable < iLeft, '渲染顺序必须是 主图 → 表 → 辅助')
+  // 折行阈值必须是 1100（1280 下仍并排，这是本轮几何断言的前提）
+  assert.match(RENDERER, /max-width:\s*1100px/, '折行阈值必须是 1100px')
 })
 
 test('R117B-6 数据缺失时组件不被卸载（ECharts 实例存活）', () => {
@@ -182,16 +189,16 @@ test('R117B-9 双向联动：图表高亮 ↔ 表格行高亮', () => {
   assert.match(SHELL, /@hover="ws\.hoverAt"/, '工作台必须把 hover 写进统一状态')
 })
 
-test('R117B-10 行内展开：受控展开键 + 懒加载 + 明细表 + 查看详情', () => {
-  assert.match(TABLE, /:expanded-row-keys="expandedKeys"/, '展开态必须受控（与图表点击同源）')
-  assert.match(TABLE, /:expand-icon="false"/, '关闭默认展开图标（避免两套展开逻辑）')
-  assert.match(TABLE, /<template #expandedRow=/, '必须有展开行插槽')
-  assert.match(TABLE, /emit\('open-detail', drow\.raw\)/, '明细行必须能打开详情')
-  assert.match(TABLE, /drillLoading/, '必须显示明细加载态')
+test('R117B-10 点行打开 480px 明细抽屉：懒加载 + 缓存 + 查看详情', () => {
+  // 第 117-B2 轮：行内子表（5 列再嵌 5 列，票号被截断）→ 480px 抽屉
+  assert.match(TABLE, /emit\('open-row', row\.raw\)/, '点行必须上抛 open-row')
+  assert.ok(!/expandedRow/.test(TABLE), '不得再在窄表里展开子表')
+  assert.match(DRILL_DRAWER, /size="480px"/, '明细抽屉必须 480px')
+  assert.match(DRILL_DRAWER, /emit\('open-detail', rec\)/, '明细行必须能打开详情')
   assert.match(WORKSPACE, /async function ensureDrill/, '必须懒加载明细')
   assert.match(WORKSPACE, /drillCache\.has\(key\)/, '同一行明细必须缓存（避免重复请求）')
   assert.match(WORKSPACE, /getAnalyticsDrillRecords/, '必须调用下钻接口')
-  assert.match(RENDERER, /onSelectPeriod/, '点击主图柱体必须自动展开对应行')
+  assert.match(RENDERER, /onSelectPeriod/, '点击主图柱体必须打开对应期明细')
 })
 
 // ---------------------------------------------------------------------------
@@ -405,23 +412,30 @@ test('R117B-21 接口路径与后端 handler 完全一致（7 个端点）', () 
   assert.match(API, /exclude_categories/, '必须传 exclude_categories')
 })
 
-test('R117B-22 工作台是「单页双栏」：左 192px 可收起 + 右独立滚动画布', () => {
-  assert.match(SHELL, /width:\s*192px/, '左栏必须 192px')
-  assert.match(SHELL, /is-collapsed[\s\S]{0,200}width:\s*0/, '必须支持收起')
-  assert.match(SHELL, /data-analytics-nav-toggle|@toggle-nav/, '必须有折叠入口')
-  assert.match(SHELL, /\.ssa__main\s*\{[\s\S]{0,200}flex-direction:\s*column/, '右侧必须是纵向主区')
-  assert.match(NAV, /data-analytics-scope-nav/, '左栏必须有锚点')
+test('R117B-22 工作台是「单列纵向」：无左侧竖栏，控制头吸顶 + 独立滚动画布', () => {
+  // 第 117-B2 轮：192px 竖栏被彻底删除（视角改顶部水平胶囊条）
+  assert.ok(!/192px/.test(SHELL.replace(/<!--[\s\S]*?-->/g, '')), '不得残留 192px 左栏宽度')
+  assert.ok(!/ssa__nav|is-collapsed/.test(SHELL), '不得残留左栏 DOM 与折叠态')
+  assert.match(SHELL, /data-analytics-workspace/, '必须有工作台锚点')
+  assert.match(SHELL, /AnalyticsControlBar/, '顶部必须有双行控制头')
+  assert.match(SHELL, /\.ssa__scroll\s*\{[\s\S]{0,300}overflow-y:\s*auto/, '画布必须独立滚动')
+  assert.match(NAV, /data-analytics-scope-bar/, '视角胶囊条必须有锚点')
 })
 
-test('R117B-23 控制条 44px 且只有「AI 规划」是实心绿底（§10）', () => {
-  assert.match(BAR, /height:\s*44px/, '控制条必须 44px')
+test('R117B-23 控制头双行各 32px（总高 ≤76px），且只有「AI 规划」是实心绿底（§10）', () => {
+  // 第 117-B2 轮：单行 44px → 双行各 32px（第 1 行视角胶囊，第 2 行筛选输出）
+  const rows = (BAR.match(/height:\s*32px/g) || []).length
+  assert.ok(rows >= 2, `控制头必须有两行 32px，实际匹配 ${rows} 处`)
   const solid = (BAR.match(/theme="primary"\s+variant="base"/g) || []).length
   assert.equal(solid, 1, `实心主色按钮必须只有 1 个，实际 ${solid}`)
   const outline = (BAR.match(/variant="outline"/g) || []).length
   assert.equal(outline, 3, `其余 3 个动作必须是描边按钮，实际 ${outline}`)
-  for (const label of ['AI 规划', '导出对比表', '打印', '生成图文报告']) {
-    assert.ok(BAR.includes(label), `控制条必须有「${label}」`)
+  // 极简文案词典：导出 / 打印 / 生成报告（不再是「导出对比表」「生成图文报告」）
+  for (const label of ['AI 规划', '导出', '打印', '生成报告']) {
+    assert.ok(BAR.includes(label), `控制头必须有「${label}」`)
   }
+  assert.ok(!BAR.includes('导出对比表'), '不得再用「导出对比表」')
+  assert.ok(!BAR.includes('生成图文报告'), '不得再用「生成图文报告」')
 })
 
 test('R117B-25 蓝图会话缓存 + 聚合与布局同源（widgets_override）', () => {

@@ -23,6 +23,8 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 const PANEL = read('./InvoiceAnalyticsPanel.vue')
 const MGMT = read('./InvoiceManagement.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
+const CARD = read('../../components/business/analytics/AnalyticsCard.vue')
+const STD_INDEX = read('../../components/business/standard/index.ts')
 const RANK = read('../../components/business/analytics/widgets/DimensionRankWidget.vue')
 const SERIES = read('../../components/business/analytics/widgets/MultiSeriesTrendWidget.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
@@ -57,17 +59,22 @@ function collectSources(dir: string, out: string[] = []): string[] {
 // ① 排行 + CR5
 // ---------------------------------------------------------------------------
 
-test('R116B-1 维度排行展示 CR5 集中度', () => {
-  assert.match(RANK, /cr5_ratio/, '排行必须消费后端 cr5_ratio')
-  assert.match(RANK, /集中度/, '必须展示「集中度」文案')
-  assert.match(RANK, /data-dimension-rank-cr5/, '必须有 CR5 锚点（供 E2E 断言）')
+test('R116B-1 集中度写「前5占 x%」（第 117-B2 轮：卡片头统一，不再出现 CR5 术语）', () => {
+  // 集中度数字本身没变，只是从卡片内的第二行说明移到卡片头的单行 meta，
+  // 且文案统一为「前5占 91.8%」—— 主画布不得出现 CR5 这种开发/统计术语。
+  assert.match(RENDERER, /cr5_ratio/, '渲染器必须消费后端 cr5_ratio')
+  assert.match(RENDERER, /前5占/, '必须展示「前5占」文案')
+  // 注释里出现「不出现 CR5」是解释性文字，只查代码体
+  assert.ok(!/CR5/.test(stripComments(RENDERER)), '主画布不得出现 CR5 术语')
 })
 
-test('R116B-2 排行行含排名/名称/金额/进度条/占比/张数', () => {
-  for (const cls of ['dr-rank', 'dr-name', 'dr-amount', 'dr-track', 'dr-fill', 'dr-meta']) {
+test('R116B-2 排行行为单行 28px：序号/名称/金额/占比 + 行底进度条', () => {
+  for (const cls of ['dr-rank', 'dr-name', 'dr-amount', 'dr-ratio', 'dr-track', 'dr-fill']) {
     assert.ok(RANK.includes(cls), `排行行必须有 ${cls}`)
   }
-  assert.match(RANK, /张/, '必须显示张数')
+  // 第 117-B2 轮：三行压成一行，5 行必须能装进 190px 内画布（28*5=140）
+  assert.match(RANK, /height:\s*28px/, '排行行必须是 28px 单行')
+  assert.match(RANK, /position:\s*absolute[\s\S]{0,200}bottom:\s*1px/, '进度条必须压在行底（不占额外高度）')
   assert.match(RANK, /@click/, '排行行必须可点击下钻')
 })
 
@@ -173,14 +180,22 @@ test('R116B-15 分析中台零硬编码色值', () => {
   }
 })
 
-test('R116B-16 积木统一走 StandardChartCard 外壳', () => {
-  const cards = (RENDERER.match(/<StandardChartCard/g) || []).length
-  assert.ok(cards >= 4, `渲染器应至少渲染 4 个图表卡（主图/表/左右辅助），实际 ${cards}`)
+test('R116B-16 积木统一走密度专用卡片壳 AnalyticsCard（第 117-B2 轮）', () => {
+  // 旧版用 StandardChartCard（16/20px 内边距 + 两行头）。分析页同屏 6 图 + 1 表，
+  // 那套呼吸感会把首屏吃掉；本轮改用密度专用的 AnalyticsCard（12px 16px + 28px 单行头）。
+  const cards = (RENDERER.match(/<AnalyticsCard/g) || []).length
+  assert.ok(cards >= 3, `渲染器应至少渲染 3 个分析卡（主图/表/辅助），实际 ${cards}`)
+  assert.match(CARD, /padding:\s*12px 16px/, '卡片内边距必须是 12px 16px')
+  assert.match(CARD, /height:\s*28px/, '卡片头必须是 28px 单行')
+  assert.match(CARD, /data-chart-card/, '必须保留 data-chart-card 锚点（既有 E2E 依赖）')
 })
 
 test('R116B-17 中台组件仍从标准入口导入', () => {
-  assert.match(RENDERER, /from '@\/components\/business\/standard'/, '渲染器必须从标准入口导入')
   assert.match(PANEL, /from '@\/components\/business\/standard'/, '适配层必须从标准入口导入')
+  // 渲染器改用本模块的 AnalyticsCard（与积木同目录），
+  // 但新增的公共组件必须仍从标准入口导出，供其它业务模块复用。
+  assert.match(STD_INDEX, /AnalyticsCard/, 'AnalyticsCard 必须从标准入口导出')
+  assert.match(STD_INDEX, /AnalyticsDrillDrawer/, '明细抽屉必须从标准入口导出')
 })
 
 test('R116B-18 工作台以 scope_key 视角驱动，不再走旧版 card_id / 时间区间', () => {

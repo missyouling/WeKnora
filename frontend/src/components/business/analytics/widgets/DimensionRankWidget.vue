@@ -1,19 +1,20 @@
 <!--
-  标准积木 ④：维度横向细进度排行（第 117-B 轮）。
+  标准积木 ④：维度排行（第 117-B 轮建立，第 117-B2 轮压成单行）。
 
-  形态定版：**序号 + 名称 + 金额 + 细进度条 + 占比 + 同比**，行可点击下钻。
+  形态定版：**序号 + 名称 + 金额 + 占比 同一行（28px），2px 进度条压在行底**。
 
   为什么用 DOM 而不是再画一张条形图：
-    这张表和右侧的联动表在同一个视觉层级，如果也是一张 ECharts，
-    屏幕会出现两张同等大小的图互相争夺注意力。排行用 DOM 画细进度条
-    （2px 高、品牌色、底槽中性），既省高度又能直接写「占比 / 同比」文本，
-    信息密度高于任何条形图。
+    这张表和联动表在同一视觉层级，如果也是一张 ECharts，屏幕会出现两张
+    同等大小的图互相争夺注意力。排行用 DOM 画细进度条（2px、品牌色、
+    中性底槽），既省高度又能直接写「占比」文本，信息密度高于任何条形图。
+
+  本轮为什么把三行压成一行：
+    上一版每行是「名称+金额 / 进度条 / 占比+张数+同比」三行 ≈ 52px，
+    5 行就吃掉 260px，而辅助卡内画布只有 190px —— 必然出现内部滚动条。
+    现在单行 28px + 行底进度条：5 行 = 140px，刚好装下且留白均匀。
 -->
 <template>
   <div class="dr-widget" data-dimension-rank>
-    <div v-if="cr5 !== null" class="dr-caption" data-dimension-rank-cr5>
-      前 5 名集中度 <b>{{ cr5.toFixed(1) }}%</b>
-    </div>
     <div class="dr-list" data-dimension-rank-list>
       <button
         v-for="(item, i) in items" :key="`${item.name}-${i}`" type="button"
@@ -22,21 +23,12 @@
         @click="emit('select', i)"
       >
         <span class="dr-rank">{{ i + 1 }}</span>
-        <span class="dr-main">
-          <span class="dr-head">
-            <span class="dr-name">{{ item.label || item.name }}</span>
-            <span class="dr-amount">{{ fmtMoney(item.amount) }}</span>
-          </span>
-          <span class="dr-track">
-            <span class="dr-fill" :style="{ width: barWidth(item.ratio) }" />
-          </span>
-          <span class="dr-meta">
-            <span>占比 {{ fmtPct(item.ratio) }}</span>
-            <span>{{ item.count }} 张</span>
-            <span v-if="item.yoy_pct !== null && item.yoy_pct !== undefined" class="dr-yoy">
-              同比 {{ fmtGrowth(item.yoy_pct) }}
-            </span>
-          </span>
+        <span class="dr-name">{{ item.label || item.name }}</span>
+        <span class="dr-amount">{{ fmtMoney(item.amount) }}</span>
+        <span class="dr-ratio">{{ fmtPct(item.ratio) }}</span>
+        <!-- 进度条压在行底：不占额外高度，但仍能一眼看出份额差 -->
+        <span class="dr-track">
+          <span class="dr-fill" :style="{ width: barWidth(item.ratio) }" />
         </span>
       </button>
       <div v-if="!items.length" class="dr-empty">当前视角没有可排行的维度数据</div>
@@ -49,16 +41,12 @@ import { computed } from 'vue'
 import type { AnalyticsRankItem } from '@/api/invoice-analytics'
 
 const props = defineProps<{
-  data: { rank_items?: AnalyticsRankItem[]; cr5_ratio?: number | null }
+  data: { rank_items?: AnalyticsRankItem[] }
 }>()
 
 const emit = defineEmits<{ (e: 'select', index: number): void }>()
 
 const items = computed<AnalyticsRankItem[]>(() => props.data.rank_items || [])
-const cr5 = computed<number | null>(() => {
-  const v = props.data.cr5_ratio
-  return v === null || v === undefined ? null : Number(v)
-})
 
 /** 进度条宽度按占比截断到 100%（后端 ratio 已是 0~100）。 */
 function barWidth(ratio: number): string {
@@ -76,57 +64,48 @@ function fmtMoney(v: number): string {
   if (!Number.isFinite(n)) return '--'
   return n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
-
-function fmtGrowth(v: number): string {
-  const n = Number(v)
-  if (!Number.isFinite(n)) return '--'
-  return `${n > 0 ? '+' : ''}${n.toFixed(1)}%`
-}
 </script>
 
 <style scoped>
 .dr-widget { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.dr-caption {
-  flex-shrink: 0;
-  padding-bottom: 8px;
-  font-size: 11px;
-  color: var(--td-text-color-placeholder);
-}
-.dr-caption b { font-weight: 500; color: var(--td-text-color-secondary); }
 .dr-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   margin: 0 -4px;
 }
+
+/* 单行 28px：序号 / 名称 / 金额 / 占比；进度条绝对定位在行底 */
 .dr-row {
+  position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 4px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 4px;
   background: none;
   border: 0;
   border-radius: 4px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: background-color 0.15s;
 }
 .dr-row:hover { background: var(--td-bg-color-secondarycontainer); }
+
 .dr-rank {
   flex-shrink: 0;
-  width: 16px;
-  padding-top: 1px;
+  width: 14px;
   font-size: 11px;
   color: var(--td-text-color-placeholder);
   font-variant-numeric: tabular-nums;
 }
-.dr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.dr-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .dr-name {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
   color: var(--td-text-color-primary);
   overflow: hidden;
@@ -139,22 +118,32 @@ function fmtGrowth(v: number): string {
   color: var(--td-text-color-primary);
   font-variant-numeric: tabular-nums;
 }
+.dr-ratio {
+  flex-shrink: 0;
+  width: 44px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
 .dr-track {
-  display: block;
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 1px;
   height: 2px;
   border-radius: 1px;
   background: var(--td-component-stroke);
   overflow: hidden;
 }
-.dr-fill { display: block; height: 100%; background: var(--td-brand-color); border-radius: 1px; }
-.dr-meta {
-  display: flex;
-  gap: 12px;
-  font-size: 11px;
-  color: var(--td-text-color-placeholder);
-  font-variant-numeric: tabular-nums;
+.dr-fill {
+  display: block;
+  height: 100%;
+  background: var(--td-brand-color);
+  border-radius: 1px;
 }
-.dr-yoy { color: var(--td-text-color-placeholder); }
+
 .dr-empty {
   padding: 24px 0;
   text-align: center;

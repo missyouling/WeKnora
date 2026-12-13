@@ -153,7 +153,10 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
   /** 视角标题。 */
   const scopeTitle = computed(() => activeScope.value?.label || '全局总览')
 
-  /** 扁平化的可点击节点（左树用；含层级用于缩进）。 */
+  /** 视角树根节点（顶部水平胶囊条用；根即「全部」，其 children 是一级卡片）。 */
+  const scopeRoot = computed<AnalyticsScopeNode | null>(() => scopeTree.value?.scopes?.[0] || null)
+
+  /** 扁平化的可点击节点（保留：报告/导出等需要扁平清单的地方仍在用）。 */
   const scopeNodes = computed(() => {
     const root = scopeTree.value?.scopes?.[0]
     if (!root) return [] as { node: AnalyticsScopeNode; depth: number }[]
@@ -515,7 +518,7 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     }
   }
 
-  /** 当前展开的行（无展开时 null）。 */
+  /** 当前正在看明细的行（明细抽屉用；无则 null）。 */
   const expandedRow = computed<AnalyticsTableRow | null>(
     () => tableRows.value.find((r) => drillKeyOf(r) === expandedRowKey.value) || null,
   )
@@ -685,6 +688,7 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     activeScopeKey,
     activeScope,
     scopeTitle,
+    scopeRoot,
     scopeNodes,
     granularity,
     year,

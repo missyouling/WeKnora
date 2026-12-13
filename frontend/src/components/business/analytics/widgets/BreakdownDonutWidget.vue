@@ -78,7 +78,7 @@ function buildOption(): EChartsCoreOption {
     series: [
       {
         type: 'pie',
-        radius: ['58%', '82%'],
+        radius: ['56%', '86%'],
         center: ['50%', '50%'],
         avoidLabelOverlap: true,
         label: { show: false },
@@ -129,19 +129,18 @@ function fmtPct(v: number): string {
 <style scoped>
 .bd-widget {
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
+  gap: 12px;
   height: 100%;
   min-height: 0;
 }
-.bd-chart { width: 100%; height: 100%; min-height: 180px; }
+.bd-chart { width: 100%; height: 100%; min-height: 150px; }
 .bd-legend {
   min-height: 0;
   height: 100%;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 .bd-row {
   display: grid;
@@ -149,13 +148,15 @@ function fmtPct(v: number): string {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 4px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 4px;
   background: none;
   border: 0;
   border-radius: 4px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: background-color 0.15s;
 }
 .bd-row:hover { background: var(--td-bg-color-secondarycontainer); }
 .bd-dot { width: 8px; height: 8px; border-radius: 2px; }
