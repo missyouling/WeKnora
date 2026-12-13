@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -60,31 +61,81 @@ func (s *InvoiceAnalyticsService) QueryAnalytics(
 		WidgetsData: make([]AnalyticsWidgetData, 0, len(widgets)),
 	}
 
-	// ---- 指标条 + 异常（一次基础聚合覆盖两者）----
-	strip, exceptions, counts, err := s.buildMetricStripAndExceptions(
-		ctx, kbID, tenantID, scope, cardCats, req)
-	if err != nil {
-		return nil, err
+	// ---- 并发取数（第 117-C 轮性能修正）----
+	//
+	// 报告接口要求在 1.5s 内返回（真机链路单次 SQL 往返 250~500ms）。
+	// 原先这里是 **5 条串行 SQL**：指标条 → 异常 → 分期 → 维度A → 维度B，
+	// 叠加起来 2.6~5.2s。这些查询彼此**没有任何数据依赖**（都只读同一层 CTE），
+	// 因此并发执行，墙钟时间收敛到「最慢的那一条」。
+	//
+	// 依赖关系只有一处必须保留：`linked_compare_table` 的 period 模式要复用
+	// `period_compare` 的结果（省掉一条最贵的 SQL），所以分两个阶段：
+	//   Phase A（并发）：指标条 / 异常 / 除分期表外的全部积木
+	//   Phase B（串行）：分期表（直接吃 Phase A 的缓存，通常零 SQL）
+	//
+	// 输出顺序必须稳定：结果写进**按原下标预分配**的切片，最后按序回收，
+	// 否则同一视角两次请求的积木顺序会变，前端 key 抖动、联动下标错位。
+	type widgetOut struct {
+		data AnalyticsWidgetData
+		ok   bool
+	}
+	outs := make([]widgetOut, len(widgets))
+	var periodCacheMu sync.Mutex
+	periodCache := map[string]AnalyticsWidgetData{}
+
+	var (
+		strip *AnalyticsMetricStrip
+		exc   []InvoiceExceptionItem
+		counts InvoiceExceptionCounts
+		metricErr error
+	)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s2, err := s.buildMetricStrip(ctx, kbID, tenantID, scope, cardCats, req)
+		if err != nil {
+			metricErr = err
+			return
+		}
+		strip = s2
+	}()
+	go func() {
+		defer wg.Done()
+		e2, c2 := s.buildExceptionsForScope(ctx, kbID, tenantID, scope, cardCats, req)
+		exc, counts = e2, c2
+	}()
+
+	for i, w := range widgets {
+		if w.Type == types.WidgetTypeLinkedTable && (w.TableMode == "" || w.TableMode == "period") {
+			continue // Phase B 用缓存算，避免重复跑最贵的那条 SQL
+		}
+		wg.Add(1)
+		go func(i int, w types.BlueprintWidget) {
+			defer wg.Done()
+			if w.Type == types.WidgetTypePeriodCompare {
+				if data, ok := s.buildPeriodCompare(ctx, kbID, tenantID, scope, cardCats, req, w); ok {
+					periodCacheMu.Lock()
+					periodCache[w.ID] = data
+					periodCacheMu.Unlock()
+					outs[i] = widgetOut{data: data, ok: true}
+				}
+				return
+			}
+			data, ok := s.buildWidgetData(ctx, kbID, tenantID, scope, cardCats, req, w)
+			outs[i] = widgetOut{data: data, ok: ok}
+		}(i, w)
+	}
+	wg.Wait()
+
+	if metricErr != nil {
+		return nil, metricErr
 	}
 	res.MetricStrip = *strip
-	res.Exceptions = exceptions
+	res.MetricStrip.ExceptionCount = counts.Total
+	res.Exceptions = exc
 	res.ExceptionCounts = counts
 
-	// ---- 每个 widget 的聚合 ----
-	//
-	// 第 117-A 轮优化：`linked_compare_table` 的 period 模式与 `period_compare`
-	// **完全同源**（同一份分期聚合）。旧实现各跑一次 SQL，等于把最贵的那条
-	// 查询做两遍 —— 真机实测 query 因此从 1.5s 涨到 3.1s。
-	// 现在先算 period_compare 并缓存结果，表格直接复用它。
-	periodCache := map[string]AnalyticsWidgetData{}
-	for _, w := range widgets {
-		if w.Type == types.WidgetTypePeriodCompare {
-			if data, ok := s.buildPeriodCompare(ctx, kbID, tenantID, scope, cardCats, req, w); ok {
-				periodCache[w.ID] = data
-				res.WidgetsData = append(res.WidgetsData, data)
-			}
-		}
-	}
 	// 用 period 结果回填指标条的环比（省掉一次独立 SQL）。
 	if res.MetricStrip.MoMPct == nil {
 		for _, v := range periodCache {
@@ -99,22 +150,26 @@ func (s *InvoiceAnalyticsService) QueryAnalytics(
 			break
 		}
 	}
-	for _, w := range widgets {
-		if w.Type == types.WidgetTypePeriodCompare {
-			continue // 已在上一步处理
-		}
-		// 表格 period 模式：优先复用同粒度的 period_compare 结果。
-		if w.Type == types.WidgetTypeLinkedTable && (w.TableMode == "" || w.TableMode == "period") {
-			if data, ok := s.buildLinkedTableFromCache(ctx, req, w, periodCache); ok {
-				res.WidgetsData = append(res.WidgetsData, data)
-				continue
-			}
-		}
-		data, ok := s.buildWidgetData(ctx, kbID, tenantID, scope, cardCats, req, w)
-		if !ok {
+
+	// Phase B：分期表（缓存命中则零 SQL）。
+	for i, w := range widgets {
+		if !(w.Type == types.WidgetTypeLinkedTable && (w.TableMode == "" || w.TableMode == "period")) {
 			continue
 		}
-		res.WidgetsData = append(res.WidgetsData, data)
+		if data, ok := s.buildLinkedTableFromCache(ctx, req, w, periodCache); ok {
+			outs[i] = widgetOut{data: data, ok: true}
+			continue
+		}
+		if data, ok := s.buildWidgetData(ctx, kbID, tenantID, scope, cardCats, req, w); ok {
+			outs[i] = widgetOut{data: data, ok: true}
+		}
+	}
+
+	// 按原顺序回收（跳过失败/空结果的积木）。
+	for i := range widgets {
+		if outs[i].ok {
+			res.WidgetsData = append(res.WidgetsData, outs[i].data)
+		}
 	}
 	return res, nil
 }
@@ -352,15 +407,15 @@ SELECT
   (SELECT count(*) FROM prev) AS prev_cnt
 FROM scoped`
 
-// buildMetricStripAndExceptions 构造指标条 + 异常列表（第 117-A 轮：库内聚合）。
+// buildMetricStrip 构造指标条（单条库内聚合 SQL）。
 //
 // 旧实现直接调 `Analytics()`（116.6 的重接口：拉 1836 行 + fillTitles 二次查询），
 // 实测让 query 接口飙到 15s。现在指标条用一条库内聚合 SQL（< 200ms），
 // 异常列表复用既有的 `buildExceptions` 但**只在小范围数据上跑**。
-func (s *InvoiceAnalyticsService) buildMetricStripAndExceptions(
+func (s *InvoiceAnalyticsService) buildMetricStrip(
 	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, cardCats []string,
 	req AnalyticsQueryRequest,
-) (*AnalyticsMetricStrip, []InvoiceExceptionItem, InvoiceExceptionCounts, error) {
+) (*AnalyticsMetricStrip, error) {
 	from := fmt.Sprintf("%d-01-01", req.Year)
 	to := fmt.Sprintf("%d-12-31", req.Year)
 	prevFrom := fmt.Sprintf("%d-01-01", req.Year-1)
@@ -381,7 +436,7 @@ func (s *InvoiceAnalyticsService) buildMetricStripAndExceptions(
 		PrevCnt     int     `gorm:"column:prev_cnt"`
 	}
 	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&row).Error; err != nil {
-		return nil, nil, InvoiceExceptionCounts{}, fmt.Errorf("analytics metric strip: %w", err)
+		return nil, fmt.Errorf("analytics metric strip: %w", err)
 	}
 
 	strip := &AnalyticsMetricStrip{
@@ -403,15 +458,11 @@ func (s *InvoiceAnalyticsService) buildMetricStripAndExceptions(
 	}
 	strip.YoYPct = growthPercent(row.TotalAmount, row.PrevTotal)
 
-	// 异常：复用 buildExceptions（严格 count>=2），但只在该视角范围内取行。
-	exc, counts := s.buildExceptionsForScope(ctx, kbID, tenantID, scope, cardCats, req)
-	strip.ExceptionCount = counts.Total
-	// 环比：**从分期结果推导**，不再单独跑一次 SQL。
-	//
-	// 旧实现为 MoM 单独查一次「最近两个月」（跨洋 500~800ms），
-	// 而 period_compare 已经算出了同样的月度序列 —— 属于纯浪费。
-	// 这里改为在 QueryAnalytics 里用 period 结果回填（见 attachMoM）。
-	return strip, exc, counts, nil
+	// 异常与环比都不在这里算：
+	//   · 异常由 QueryAnalytics 并发跑（与本条 SQL 无依赖）；
+	//   · 环比从 period_compare 的结果推导（旧实现单独查「最近两个月」，
+	//     跨洋 500~800ms 纯浪费）。
+	return strip, nil
 }
 
 // buildExceptionsForScope 只在该视角 + 该年度范围内取异常（避免全量扫描）。

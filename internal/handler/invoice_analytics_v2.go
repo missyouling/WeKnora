@@ -125,6 +125,8 @@ func (h *BusinessExtractHandler) InvoiceAnalyticsBlueprintRegenerate(c *gin.Cont
 	var body struct {
 		ScopeKey string `json:"scope_key"`
 		Year     int    `json:"year"`
+		// Hint 可选的一句话偏好（第 117-C 轮）：不填则与既有「无参重规划」完全一致。
+		Hint string `json:"hint"`
 	}
 	_ = c.ShouldBindJSON(&body)
 	year := body.Year
@@ -139,6 +141,12 @@ func (h *BusinessExtractHandler) InvoiceAnalyticsBlueprintRegenerate(c *gin.Cont
 		scopeKey = "module:all"
 	}
 	bp, err := svc.GetBlueprint(effCtx, kbID, tenantID, scopeKey, year, true)
+	if err == nil && strings.TrimSpace(body.Hint) != "" {
+		// 偏好写库失败不影响本次重规划结果（用户仍能拿到新蓝图）。
+		if hinted, herr := svc.SetBlueprintHint(effCtx, kbID, tenantID, scopeKey, body.Hint, year); herr == nil {
+			bp = hinted
+		}
+	}
 	if err != nil {
 		logger.Error(c.Request.Context(), "Failed to regenerate analytics blueprint", err)
 		c.Error(apperrors.NewInternalServerError("analytics blueprint regenerate failed: " + err.Error()))
@@ -159,7 +167,9 @@ func (h *BusinessExtractHandler) InvoiceAnalyticsBlueprintUpdate(c *gin.Context)
 		ScopeKey   string                    `json:"scope_key"`
 		Year       int                       `json:"year"`
 		Blueprint  types.AnalyticsBlueprint  `json:"blueprint"`
-		PinnedWidgets []string               `json:"pinned_widgets"`
+		// PinnedWidgets 固定到当前视角的分析卡（第 117-C 轮：由 id 列表升级为 spec 列表，
+		// 因为前端渲染固定卡片需要类型/维度/粒度，只有 id 无法重建图表）。
+		PinnedWidgets []types.BlueprintWidget `json:"pinned_widgets"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.Error(apperrors.NewBadRequestError("invalid blueprint payload: " + err.Error()))
@@ -212,6 +222,32 @@ func (h *BusinessExtractHandler) InvoiceAnalyticsQuery(c *gin.Context) {
 		c.Error(apperrors.NewInternalServerError("analytics query failed: " + err.Error()))
 		return
 	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
+}
+
+// InvoiceAnalyticsAsk POST /invoices/analytics/ask
+//
+// AI 问数：自然语言 → 一个受约束积木 → 100% 库内聚合 → 中文结论。
+// 铁律是「AI 定方案、SQL 算真账」：本接口不会把明细喂给模型，也不让模型算钱。
+func (h *BusinessExtractHandler) InvoiceAnalyticsAsk(c *gin.Context) {
+	effCtx, kbID, tenantID, svc, ok := h.analyticsV2Context(c)
+	if !ok {
+		return
+	}
+	var req service.AnalyticsAskRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(apperrors.NewBadRequestError("invalid analytics ask payload: " + err.Error()))
+		return
+	}
+	if strings.TrimSpace(req.ScopeKey) == "" {
+		req.ScopeKey = "module:all"
+	}
+	if req.Year <= 0 {
+		if y, _ := analyticsYearBasis(c); y > 0 {
+			req.Year = y
+		}
+	}
+	res := svc.AskAnalytics(effCtx, kbID, tenantID, req)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
 }
 

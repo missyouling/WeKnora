@@ -21,7 +21,7 @@
  * 反查画布，既脆弱又拿不到实例配置。
  */
 import * as echarts from 'echarts'
-import { onBeforeUnmount, type Ref } from 'vue'
+import { onBeforeUnmount, watch, type Ref } from 'vue'
 import { chartPalette } from '@/views/dailyAffairs/chartTheme'
 
 /** 全局实例登记表（key = 积木 id）。 */
@@ -106,7 +106,18 @@ export function useChartHost(id: string, el: Ref<HTMLElement | null>) {
   /** 三条判据任一成立即销毁重建；尺寸为 0 时返回 null 并安排重试。 */
   function ensure(): echarts.ECharts | null {
     const node = el.value
-    if (disposed || !node) return null
+    if (disposed) return null
+    if (!node) {
+      // 节点还没挂载：同样要安排重试，否则「数据先到、组件后挂」会永久空白。
+      if (lastOption && retry < 20) {
+        retry += 1
+        rafId = requestAnimationFrame(() => {
+          rafId = 0
+          if (lastOption) render(lastOption)
+        })
+      }
+      return null
+    }
     if (inst) {
       if (inst.isDisposed() || inst.getDom() !== node) {
         drop()
@@ -147,6 +158,24 @@ export function useChartHost(id: string, el: Ref<HTMLElement | null>) {
     })
     ro.observe(node)
   }
+
+  /**
+   * 容器节点迟到时必须重试。
+   *
+   * 真实事故（第 117-C 轮）：AI 问数的临时卡片是「数据先到、组件后挂」——
+   * 组件 setup 期的 immediate 渲染拿到的是 `el === null`（还没 mount），
+   * 而此后 props.data 不再变化，于是**永远没有第二次渲染**，
+   * 卡片里图表区域一片空白（容器有 1338×260，就是没有 canvas）。
+   *
+   * 修法：监听 el 本身。节点一出现且已有 option，就立刻补一次渲染。
+   * 这比「靠数据变化再触发」可靠：组件挂载顺序不归积木管。
+   */
+  watch(el, (node) => {
+    if (node && lastOption) {
+      retry = 0
+      render(lastOption)
+    }
+  }, { flush: 'post' })
 
   /** 渲染（`notMerge=true` 保证换视角后不残留上一视角的 series）。 */
   function render(option: echarts.EChartsCoreOption): boolean {

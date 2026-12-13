@@ -142,6 +142,17 @@
       </StandardChartCard>
     </section>
 
+    <!-- 区块 D：用户固定的分析卡（0 条时整块不渲染） -->
+    <AnalyticsPinnedSection
+      v-if="pinnedViews.length" class="bp__pinned" :views="pinnedViews"
+      :loading="loading" :show-prev-year="showPrevYear" :hover-index="hoverIndex"
+      :expanded-row-key="expandedRowKey" :drill-records="drillRecords"
+      :drill-loading="drillLoading"
+      @hover="onHover" @leave="emit('leave')"
+      @move="onMovePin" @remove="onRemovePin"
+      @toggle-row="onToggleRow" @select-category="onSelectCategory" @open-detail="onOpenDetailRow"
+    />
+
     <!-- 蓝图为空（接口抖动且无聚合结果）：给一句可执行的说明，而不是空白 -->
     <div v-if="!primary && !table && !auxLeft && !auxRight" class="bp__empty" data-blueprint-empty>
       <t-icon name="chart" size="20px" />
@@ -162,12 +173,14 @@ import type {
   ExcludeTopOption,
 } from '@/api/invoice-analytics'
 import type { AnalyticsWidgetView } from './useAnalyticsWorkspace'
+import { isDeadRing, isWidgetEmpty } from './widgetGuards'
 import PeriodCompareWidget from './widgets/PeriodCompareWidget.vue'
 import MultiSeriesTrendWidget from './widgets/MultiSeriesTrendWidget.vue'
 import DualAxisMetricWidget from './widgets/DualAxisMetricWidget.vue'
 import DimensionRankWidget from './widgets/DimensionRankWidget.vue'
 import BreakdownDonutWidget from './widgets/BreakdownDonutWidget.vue'
 import LinkedCompareTableWidget from './widgets/LinkedCompareTableWidget.vue'
+import AnalyticsPinnedSection from './AnalyticsPinnedSection.vue'
 
 const props = withDefaults(defineProps<{
   views: AnalyticsWidgetView[]
@@ -180,6 +193,8 @@ const props = withDefaults(defineProps<{
   excludeOption?: ExcludeTopOption | null
   excludeActive?: boolean
   blueprint?: AnalyticsBlueprint | null
+  /** 已固定分析卡（与蓝图积木共用同一份聚合数据）。 */
+  pinnedViews?: AnalyticsWidgetView[]
 }>(), {
   loading: false,
   showPrevYear: true,
@@ -190,6 +205,7 @@ const props = withDefaults(defineProps<{
   excludeOption: null,
   excludeActive: false,
   blueprint: null,
+  pinnedViews: () => [],
 })
 
 const emit = defineEmits<{
@@ -200,26 +216,22 @@ const emit = defineEmits<{
   (e: 'drill-seller', name: string): void
   (e: 'toggle-exclude'): void
   (e: 'open-detail', record: AnalyticsDrillRecord): void
+  (e: 'move-pin', id: string, dir: -1 | 1): void
+  (e: 'remove-pin', id: string): void
 }>()
 
 /** 空结构常量：数据缺失时也保持组件挂载（ECharts 实例不能因 v-if 被销毁）。 */
 const EMPTY_DATA: AnalyticsWidgetData = { id: '', type: 'period_compare' }
 
 /**
- * 有效积木：剔除「单色死环」。
+ * 有效积木：剔除「单色死环」（判据见 widgetGuards.ts，三处区块共用一份）。
  *
- * 后端规则层已有一条硬约束（基数 = 1 不画环形图），但画像统计的是**全库**
- * 分类基数，不是当前视角的 —— 于是「通行费」这种单分类卡片仍会拿到一张
- * 只有一个扇区的环形图，视觉上就是一个 100% 单色圆环，没有任何信息量。
- * 这里按**实际数据**兜底：构成项 < 2 的 donut 不进入布局，
- * 省出的槽位让另一张辅助图铺满 12 列（不留空洞占位）。
+ * 后端画像统计的是全库分类基数，单分类卡片仍可能拿到 1 个扇区的环形图；
+ * 这里按实际数据兜底，不进入布局，省出的槽位让另一张辅助图铺满 12 列。
  */
-const usableViews = computed(() => props.views.filter((v) => !isDeadRing(v)))
-
-function isDeadRing(view: AnalyticsWidgetView): boolean {
-  if (view.widget.type !== 'breakdown_donut') return false
-  return (view.data?.breakdown || []).length < 2
-}
+const usableViews = computed(() =>
+  props.views.filter((v) => !isDeadRing(v.widget, v.data)),
+)
 
 const primary = computed(
   () => usableViews.value.find((v) => v.widget.slot === 'primary_12') || null,
@@ -282,27 +294,30 @@ function rightMetricOf(view: AnalyticsWidgetView): 'quantity' | 'avg_unit_price'
   return 'quantity'
 }
 
-/** 空态判定：按积木类型看它真正需要的字段。 */
+/** 空态判定：与固定卡片、问数卡片共用同一份判据。 */
 function isEmpty(view: AnalyticsWidgetView): boolean {
-  const d = view.data
-  if (!d) return true
-  const has = (arr?: unknown[]) => Array.isArray(arr) && arr.some((v) => Number(v) > 0)
-  switch (view.widget.type) {
-    case 'period_compare':
-      return !has(d.current)
-    case 'dual_axis_metric':
-      return !has(d.current)
-    case 'multi_series_trend':
-      return !(d.series || []).length
-    case 'dimension_rank':
-      return !(d.rank_items || []).length
-    case 'breakdown_donut':
-      return !(d.breakdown || []).length
-    case 'linked_compare_table':
-      return !(d.table_rows || []).length
-    default:
-      return true
-  }
+  return isWidgetEmpty(view.widget, view.data)
+}
+
+/** 固定卡片的顺序调整与移除（向上抛给工作台持久化）。 */
+function onMovePin(id: string, dir: -1 | 1) {
+  emit('move-pin', id, dir)
+}
+
+function onRemovePin(id: string) {
+  emit('remove-pin', id)
+}
+
+function onToggleRow(row: AnalyticsTableRow) {
+  emit('toggle-row', row)
+}
+
+function onSelectCategory(name: string) {
+  emit('select-category', name)
+}
+
+function onOpenDetailRow(rec: AnalyticsDrillRecord) {
+  emit('open-detail', rec)
 }
 
 function onHover(index: number) {
@@ -336,6 +351,7 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
 .bp__cell { min-width: 0; display: flex; }
 .bp__cell > :deep(.sa-chart-card) { flex: 1; min-width: 0; }
 .bp__cell--12 { grid-column: span 12; }
+.bp__pinned { grid-column: span 12; }
 .bp__cell--6 { grid-column: span 6; }
 
 .bp__exclude {

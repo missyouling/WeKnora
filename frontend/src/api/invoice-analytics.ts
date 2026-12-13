@@ -24,7 +24,7 @@
  *   
  *   · `cat:{name}`   —— 单个分类（含用户新建的自定义分类）
  */
-import { get, post } from '@/utils/request'
+import { get, post, put } from '@/utils/request'
 
 // ---------------------------------------------------------------------------
 // 枚举与基础类型
@@ -109,6 +109,14 @@ export interface AnalyticsBlueprint {
   insight_prompt_hint: string
   recommended_questions: string[]
   widgets: BlueprintWidget[]
+  /**
+   * 用户「固定到当前视角」的分析卡（第 117-C 轮）。
+   *
+   * 与 `widgets` 的区别：widgets 是蓝图布局（4 个受控槽位），
+   * pinned 是用户自己钉住的临时分析（任意条数、2 列网格），
+   * 两者共用同一套积木与同一个库内聚合引擎。
+   */
+  pinned_widgets?: BlueprintWidget[]
 }
 
 /** 64px 紧凑指标条。 */
@@ -261,6 +269,18 @@ export interface AnalyticsReportSummary {
   series_values: number[]
 }
 
+/** `POST /invoices/analytics/ask` 响应体（AI 问数）。 */
+export interface AnalyticsAskResult {
+  question: string
+  suggested_title: string
+  /** 1–2 句基于精确数值的中文结论（可能来自 LLM 组织，数字一定来自库内聚合）。 */
+  answer_summary: string
+  /** ai=模型规划了积木，rule=关键词规则兜底。 */
+  source: 'ai' | 'rule'
+  widget_spec: BlueprintWidget
+  widget_data: AnalyticsWidgetData
+}
+
 /** `POST /invoices/analytics/report-summary` 响应体。 */
 export interface AnalyticsReportResult {
   summary: AnalyticsReportSummary
@@ -318,7 +338,7 @@ export async function getAnalyticsBlueprint(
 /** 强制重算蓝图（AI 重新规划）。 */
 export async function regenerateAnalyticsBlueprint(
   kbId: string,
-  body: { scope_key: string; year?: number },
+  body: { scope_key: string; year?: number; hint?: string },
 ): Promise<AnalyticsBlueprint> {
   return unwrap<AnalyticsBlueprint>(
     await post(`/api/v1/knowledge-bases/${kbId}/invoices/analytics/blueprint/regenerate`, body),
@@ -364,6 +384,43 @@ export async function getAnalyticsDrillRecords(
     await get(`/api/v1/knowledge-bases/${kbId}/invoices/analytics/drill-records?${qs.toString()}`),
   )
   return Array.isArray(res) ? res : []
+}
+
+/** AI 问数：自然语言 → 受约束积木 → 库内聚合 → 中文结论。 */
+export async function askAnalytics(
+  kbId: string,
+  body: {
+    scope_key: string
+    question: string
+    granularity: AnalyticsGranularity
+    year: number
+    basis: AnalyticsBasis
+    exclude_categories?: string[]
+  },
+): Promise<AnalyticsAskResult> {
+  return unwrap<AnalyticsAskResult>(
+    await post(`/api/v1/knowledge-bases/${kbId}/invoices/analytics/ask`, body),
+  )
+}
+
+/**
+ * 保存蓝图 / 固定卡片（PUT /analytics/blueprint）。
+ *
+ * `pinned_widgets` 传**完整 spec**（不是 id）：前端渲染固定卡片需要
+ * 类型/维度/标题，只有 id 无法重建图表。
+ */
+export async function updateAnalyticsBlueprint(
+  kbId: string,
+  body: {
+    scope_key: string
+    year: number
+    blueprint: AnalyticsBlueprint
+    pinned_widgets: BlueprintWidget[]
+  },
+): Promise<AnalyticsBlueprint> {
+  return unwrap<AnalyticsBlueprint>(
+    await put(`/api/v1/knowledge-bases/${kbId}/invoices/analytics/blueprint`, body),
+  )
 }
 
 /** 图文报告中文结论（LLM 优先，规则兜底）。 */

@@ -215,6 +215,9 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 				kbDirect.PUT("/invoices/analytics/blueprint", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), business.InvoiceAnalyticsBlueprintUpdate)
 				kbDirect.POST("/invoices/analytics/query", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsQuery)
 				kbDirect.POST("/invoices/analytics/report-summary", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsReportSummary)
+				// 第 117-C 轮：AI 问数（自然语言 → 受约束积木 → 库内聚合）。
+				// 只读：不落业务数据，也不改动蓝图。
+				kbDirect.POST("/invoices/analytics/ask", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAnalyticsAsk)
 				// 源文件 ↔ 发票列表 100% 对齐巡检（只读，返回孤儿清单与原因）
 				kbDirectRead.GET("/invoice-alignment-summary", g.Viewer(), g.KBAccessRead("id"), business.InvoiceAlignmentSummaryHandler)
 				kbDirectRead.GET("/invoice-pending-delete-sweep", g.Viewer(), g.KBAccessRead("id"), business.InvoicePendingDeleteSweepHandler)

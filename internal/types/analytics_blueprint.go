@@ -34,6 +34,14 @@ type AnalyticsBlueprint struct {
 	// RecommendedQuestions 3 条贴合当前视角的中文推荐分析问句（供 AI 问数入口）。
 	RecommendedQuestions []string `json:"recommended_questions"`
 	Widgets              []BlueprintWidget `json:"widgets"`
+	// PinnedWidgets 用户「固定到当前视角」的分析卡（第 117-C 轮）。
+	//
+	// 与 `widgets` 的区别：widgets 是**蓝图生成的布局**（4 个受控槽位），
+	// pinned 是**用户自己钉住的临时分析**（可任意条数，按 2 列网格排布）。
+	// 两者共用同一套 6 种积木与同一个确定性聚合引擎，区别只在「谁决定它存在」。
+	//
+	// 持久化位置：`da_analytics_blueprints.pinned_widgets_json`（存WidgetSpec 数组）。
+	PinnedWidgets []BlueprintWidget `json:"pinned_widgets,omitempty"`
 }
 
 // 蓝图 widget 的受控类型（6 种中台分析积木）。

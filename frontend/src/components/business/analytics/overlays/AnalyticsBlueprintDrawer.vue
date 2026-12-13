@@ -67,14 +67,36 @@
         </ul>
       </section>
 
+      <!-- 已固定分析卡（第 117-C 轮）：支持一键移除 -->
+      <section v-if="pinned.length" class="bp-sec" data-blueprint-pinned>
+        <h4 class="bp-sec__title">已固定分析（{{ pinned.length }}）</h4>
+        <div class="bp-list">
+          <div v-for="(w, i) in pinned" :key="w.id" class="bp-item" :data-blueprint-pinned-item="i">
+            <span class="bp-item__slot">{{ typeLabel(w.type).slice(0, 4) }}</span>
+            <div class="bp-item__main">
+              <span class="bp-item__title">{{ w.title || typeLabel(w.type) }}</span>
+              <span class="bp-item__meta">{{ typeLabel(w.type) }}<template v-if="w.dimension"> · 维度 {{ w.dimension }}</template></span>
+            </div>
+            <t-button
+              size="small" variant="text" :loading="pinning" :data-blueprint-unpin="w.id"
+              @click="emit('remove-pin', w.id)"
+            >移除</t-button>
+          </div>
+        </div>
+      </section>
+
       <!-- 版本与重算 -->
       <section class="bp-sec bp-sec--foot">
         <p class="bp-version">
           蓝图版本 <code>{{ versionShort }}</code> · 字段配置变化后自动失效重算
         </p>
+        <t-input
+          v-model="hint" size="small" data-blueprint-hint
+          placeholder="可选：一句话偏好，如「多关注车牌与通行费」"
+        />
         <t-button
           block theme="primary" variant="base" :loading="regenerating"
-          data-blueprint-regenerate @click="emit('regenerate')"
+          data-blueprint-regenerate @click="emit('regenerate', hint.trim())"
         >
           AI 重新规划
         </t-button>
@@ -84,7 +106,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { AnalyticsBlueprint, BlueprintWidget } from '@/api/invoice-analytics'
 import { blueprintSourceLabel, widgetTypeLabel } from '@/api/invoice-analytics'
 
@@ -97,15 +119,24 @@ const props = withDefaults(defineProps<{
   scopeRatio: number
   loading?: boolean
   regenerating?: boolean
+  /** 已固定的分析卡（第 117-C 轮）。 */
+  pinned?: BlueprintWidget[]
+  pinning?: boolean
 }>(), {
   loading: false,
   regenerating: false,
+  pinned: () => [],
+  pinning: false,
 })
 
 const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
-  (e: 'regenerate'): void
+  (e: 'regenerate', hint: string): void
+  (e: 'remove-pin', id: string): void
 }>()
+
+/** 一句话偏好（可选）：不填时与既有「无参重规划」完全一致。 */
+const hint = ref('')
 
 const widgets = computed<BlueprintWidget[]>(() => props.blueprint?.widgets || [])
 const questions = computed<string[]>(() => props.blueprint?.recommended_questions || [])

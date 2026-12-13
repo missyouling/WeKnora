@@ -127,9 +127,12 @@ test('R116_5-9 每个积木都有真实图表/DOM 锚点（供 E2E 断言）', (
 test('R116_5-10 页面不得为单一分类写死特判（通行费/单供应商均已由蓝图决策）', () => {
   assert.ok(!/TOLL_CATEGORY/.test(PANEL), '不得在页面写死通行费分类常量')
   assert.ok(!/TOLL_CATEGORY/.test(RENDERER), '不得在渲染器写死通行费分类常量')
-  // 死环防护在数据层：无构成数据时不画（而不是在页面里 `if 分类===x`）
-  assert.match(RENDERER, /case 'breakdown_donut':\s*\n\s*return !\(d\.breakdown \|\| \[\]\)\.length/,
+  // 死环防护在数据层：无构成数据时不画（而不是在页面里 `if 分类===x`）。
+  // 第 117-C 轮把空态判据抽到 widgetGuards，三处区块共用同一份。
+  const GUARDS = read('../../components/business/analytics/widgetGuards.ts')
+  assert.match(GUARDS, /case 'breakdown_donut':[\s\S]{0,120}breakdown/,
     '构成图必须按数据是否为空判空态')
+  assert.match(GUARDS, /export function isDeadRing/, '必须有单扇区死环判据')
 })
 
 test('R116_5-11 左侧视角树动态渲染子分类（替代写死的分组下拉）', () => {

@@ -221,6 +221,11 @@ type InvoiceAnalyticsService struct {
 	// reportSummarizer 是可选的 LLM 报告摘要器（第 117-A 轮）。
 	// nil 时 GenerateReport 走确定性中文模板，保证「生成图文报告」始终可用。
 	reportSummarizer reportSummarizer
+	// questionPlanner 是可选的「自然语言 → 积木」规划器（第 117-C 轮）。
+	//
+	// 同样是接口注入：LLM 未配置时保持 nil，问数接口直接走关键词规则路由，
+	// 因此「问数」在没有任何模型的环境里也能用（这是可用性底线）。
+	questionPlanner AnalyticsQuestionPlanner
 }
 
 // AnalyticsBlueprintPlanner 是 AI 蓝图规划能力的最小接口。

@@ -16,9 +16,12 @@ import { computed, reactive, ref } from 'vue'
 import {
   getAnalyticsBlueprint,
   getAnalyticsDrillRecords,
+  askAnalytics,
   getAnalyticsScopes,
   queryAnalytics,
   regenerateAnalyticsBlueprint,
+  updateAnalyticsBlueprint,
+  type AnalyticsAskResult,
   type AnalyticsBasis,
   type AnalyticsBlueprint,
   type AnalyticsDrillRecord,
@@ -107,6 +110,13 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
   /** 行内明细缓存（row_key → 记录）。 */
   const drillCache = reactive(new Map<string, AnalyticsDrillRecord[]>())
   const drillLoading = reactive(new Set<string>())
+
+  // ---- AI 问数（第 117-C 轮）----
+  const askResult = ref<AnalyticsAskResult | null>(null)
+  const asking = ref(false)
+  const askError = ref('')
+  /** 固定卡片写入中（防止连点重复 PUT）。 */
+  const pinning = ref(false)
 
   let seq = 0
   let scopeSeq = 0
@@ -255,7 +265,10 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
   function widgetsOverride(): BlueprintWidget[] | undefined {
     const bp = blueprint.value
     if (!bp || bp.scope_key !== activeScopeKey.value) return undefined
-    return bp.widgets?.length ? bp.widgets : undefined
+    // 固定卡片必须一起进 override：否则后端只聚合蓝图那 4 个积木，
+    // 固定卡片会「画得出来但没有数据」（117-B 踩过的同款错位）。
+    const list = [...(bp.widgets || []), ...(bp.pinned_widgets || [])]
+    return list.length ? list : undefined
   }
 
   /**
@@ -285,22 +298,6 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
         })
     if (bp) blueprintCache.set(key, bp)
     return bp
-  }
-
-  async function loadBlueprint(force = false) {
-    const kbId = opts.kbId()
-    if (!kbId) return
-    const mySeq = ++seq
-    blueprintLoading.value = true
-    try {
-      const bp = await fetchBlueprint(force)
-      if (mySeq !== seq) return
-      if (bp && Array.isArray(bp.widgets)) blueprint.value = bp
-    } catch {
-      // 蓝图失败：保留旧蓝图（或走 widgetViews 的兜底分支），页面不空白。
-    } finally {
-      if (mySeq === seq) blueprintLoading.value = false
-    }
   }
 
   async function loadQuery() {
@@ -393,6 +390,8 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     excludeCategories.value = []
     expandedRowKey.value = ''
     hoverIndex.value = -1
+    // 临时分析卡属于上一视角的问答，切视角后必须清掉（否则结论与图表对不上）。
+    clearAsk()
     await reloadAll()
   }
 
@@ -400,18 +399,21 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     if (g === granularity.value) return
     granularity.value = g
     expandedRowKey.value = ''
+    clearAsk()
     await loadQuery()
   }
 
   async function setYear(y: number) {
     if (!y || y === year.value) return
     year.value = y
+    clearAsk()
     await Promise.all([loadScopes(), reloadAll()])
   }
 
   async function setBasis(b: AnalyticsBasis) {
     if (b === basis.value) return
     basis.value = b
+    clearAsk()
     await loadQuery()
   }
 
@@ -429,9 +431,32 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     await loadQuery()
   }
 
-  /** AI 重新规划：强制重算蓝图，随后按新蓝图重拉聚合。 */
-  async function regenerateBlueprint() {
-    await loadBlueprint(true)
+  /**
+   * AI 重新规划：强制重算蓝图，随后按新蓝图重拉聚合。
+   *
+   * `hint` 是可选的一句话偏好（第 117-C 轮）：不填则与既有「无参重规划」完全一致，
+   * 填了则由后端写进 `insight_prompt_hint`，用户下次打开蓝图抽屉还能看到。
+   */
+  async function regenerateBlueprint(hint = '') {
+    const kbId = opts.kbId()
+    if (!kbId) return
+    const mySeq = ++seq
+    blueprintLoading.value = true
+    try {
+      const bp = await regenerateAnalyticsBlueprint(kbId, {
+        scope_key: activeScopeKey.value,
+        year: year.value,
+        hint: hint.trim() || undefined,
+      })
+      if (mySeq !== seq) return
+      if (bp && Array.isArray(bp.widgets)) {
+        blueprint.value = bp
+        blueprintCache.set(`${activeScopeKey.value}|${year.value}`, bp)
+      }
+    } finally {
+      if (mySeq === seq) blueprintLoading.value = false
+    }
+    clearAsk()
     await loadQuery()
   }
 
@@ -522,6 +547,137 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     return out
   }
 
+  // -------------------------------------------------------------------------
+  // 固定卡片（第 117-C 轮）
+  // -------------------------------------------------------------------------
+
+  /** 当前视角已固定的卡片（服务端权威；PUT 后用响应覆盖）。 */
+  const pinnedWidgets = computed<BlueprintWidget[]>(() => blueprint.value?.pinned_widgets || [])
+
+  /** 固定卡片 + 对应数据（与蓝图积木共用同一份 widgets_data）。 */
+  const pinnedViews = computed<AnalyticsWidgetView[]>(() => {
+    const byId = new Map<string, AnalyticsWidgetData>()
+    for (const d of result.value?.widgets_data || []) byId.set(d.id, d)
+    return pinnedWidgets.value.map((widget) => ({ widget, data: byId.get(widget.id) || null }))
+  })
+
+  /** 固定卡片指纹：同类型 + 同维度视为同一张卡（防止重复钉同一张）。 */
+  function pinKeyOf(spec: BlueprintWidget): string {
+    return [spec.type, spec.dimension || '', spec.table_mode || ''].join('|')
+  }
+
+  /** 稳定 id：跨刷新不变，便于去重与顺序持久化。 */
+  function pinIdOf(spec: BlueprintWidget): string {
+    let h = 5381
+    const key = pinKeyOf(spec)
+    for (let i = 0; i < key.length; i++) h = ((h << 5) + h + key.charCodeAt(i)) >>> 0
+    return `pin_${h.toString(16)}`
+  }
+
+  /** 某个积木是否已固定（按钮据此显示「已固定」）。 */
+  function isPinned(spec: BlueprintWidget | null): boolean {
+    if (!spec) return false
+    const key = pinKeyOf(spec)
+    return pinnedWidgets.value.some((w) => pinKeyOf(w) === key)
+  }
+
+  /**
+   * 保存固定卡片列表（PUT 蓝图）。
+   *
+   * 用**服务端响应**覆盖本地蓝图：PUT 会重新过校验并可能刷新 schema_hash，
+   * 若只用本地对象，下次 GET 会因 hash 不一致又重算一次蓝图（多一次画像 SQL）。
+   */
+  async function savePins(next: BlueprintWidget[]): Promise<boolean> {
+    const kbId = opts.kbId()
+    const bp = blueprint.value
+    if (!kbId || !bp) return false
+    pinning.value = true
+    try {
+      const saved = await updateAnalyticsBlueprint(kbId, {
+        scope_key: activeScopeKey.value,
+        year: year.value,
+        // 布局原样回传：这次只想改「固定卡片」，不该顺带改动蓝图本体。
+        blueprint: { ...bp, pinned_widgets: next },
+        pinned_widgets: next,
+      })
+      blueprint.value = saved && Array.isArray(saved.widgets)
+        ? saved
+        : { ...bp, pinned_widgets: next }
+      blueprintCache.set(`${activeScopeKey.value}|${year.value}`, blueprint.value)
+      await loadQuery()
+      return true
+    } catch (e: any) {
+      errorMessage.value = e?.message || '固定卡片保存失败'
+      return false
+    } finally {
+      pinning.value = false
+    }
+  }
+
+  /** 把当前问数结果固定到本视角。 */
+  async function pinAskResult(): Promise<boolean> {
+    const ask = askResult.value
+    if (!ask) return false
+    const spec = ask.widget_spec
+    if (isPinned(spec)) return true
+    const pinned: BlueprintWidget = {
+      ...spec,
+      id: pinIdOf(spec),
+      title: ask.suggested_title || ask.question,
+      // 固定卡片不绑粒度：它必须跟随顶部粒度切换一起变化（否则「按季」被钉死）。
+      granularity: undefined,
+    }
+    return savePins([...pinnedWidgets.value, pinned])
+  }
+
+  /** 取消固定。 */
+  async function unpinWidget(id: string): Promise<boolean> {
+    return savePins(pinnedWidgets.value.filter((w) => w.id !== id))
+  }
+
+  /** 调整固定卡片顺序（dir=-1 上移 / 1 下移）。 */
+  async function movePinned(id: string, dir: -1 | 1): Promise<boolean> {
+    const list = [...pinnedWidgets.value]
+    const idx = list.findIndex((w) => w.id === id)
+    const to = idx + dir
+    if (idx < 0 || to < 0 || to >= list.length) return false
+    const [item] = list.splice(idx, 1)
+    list.splice(to, 0, item)
+    return savePins(list)
+  }
+
+  // ---- 问数 ----
+
+  /** 提交问题：后端规划积木 + 库内聚合 + 中文结论。 */
+  async function ask(question: string): Promise<void> {
+    const kbId = opts.kbId()
+    const q = question.trim()
+    if (!kbId || !q) return
+    asking.value = true
+    askError.value = ''
+    try {
+      askResult.value = await askAnalytics(kbId, {
+        scope_key: activeScopeKey.value,
+        question: q,
+        granularity: granularity.value,
+        year: year.value,
+        basis: basis.value,
+        exclude_categories: excludeCategories.value,
+      })
+    } catch (e: any) {
+      askError.value = e?.message || '问数失败，请稍后重试'
+      askResult.value = null
+    } finally {
+      asking.value = false
+    }
+  }
+
+  /** 关闭临时分析卡片。 */
+  function clearAsk() {
+    askResult.value = null
+    askError.value = ''
+  }
+
   return {
     // 状态
     scopeTree,
@@ -564,6 +720,21 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     expandedLoading,
     drillCache,
     drillLoading,
+    // 问数与固定卡片（第 117-C 轮）
+    askResult,
+    asking,
+    askError,
+    ask,
+    clearAsk,
+    pinnedWidgets,
+    pinnedViews,
+    pinning,
+    isPinned,
+    pinIdOf,
+    pinKeyOf,
+    pinAskResult,
+    unpinWidget,
+    movePinned,
     // 动作
     init,
     refresh,

@@ -1,0 +1,258 @@
+<!--
+  AI 问数探索条 + 临时分析卡片（第 117-C 轮）。
+
+  形态定版：**44px 单行白底问数条 + 可展开的临时分析卡**。
+
+  三条设计决定：
+    ① 问数条只有 44px，压在指标条正下方：它不是页面主角，而是「一条问题入口」。
+       旧设想做成大搜索框会再吃掉 80px，主图又要滚出首屏。
+    ② 推荐胶囊直接取后端 `recommended_questions`，随视角实时切换 ——
+       这样「能问什么」由数据本身决定，不靠运营预置话术。
+    ③ 临时卡片**不打断下方蓝图画布**：它在问数条下方就地展开，
+       关掉即消失；觉得有用再「固定到当前视角」沉淀进看板。
+
+  铁律：本组件不画图、不算钱。图表由 `AnalyticsWidgetHost` 渲染，
+  数字与结论全部来自后端（AI 定方案、SQL 算真账）。
+-->
+<template>
+  <div class="aib">
+    <!-- 问数条 -->
+    <div class="aib__bar" data-analytics-ai-bar>
+      <t-icon name="chat" size="16px" class="aib__icon" />
+      <input
+        v-model="draft" class="aib__input" type="text" data-ai-input
+        placeholder="输入问题分析数据，如：对比今年各季度费用走势"
+        aria-label="输入问题分析数据" @keydown.enter.prevent="submit"
+      />
+      <t-button
+        size="small" variant="text" :loading="asking" data-ai-submit
+        :disabled="!draft.trim()" @click="submit"
+      >分析</t-button>
+      <span class="aib__divider" aria-hidden="true" />
+      <button
+        v-for="(q, i) in visibleQuestions" :key="q" type="button"
+        class="aib__chip" :data-ai-chip="i" :title="q" @click="askQuestion(q)"
+      >{{ chipText(q) }}</button>
+    </div>
+
+    <!-- 临时分析卡片 -->
+    <section v-if="result" class="aib__card" data-ask-card>
+      <header class="aib__card-head">
+        <div class="aib__card-titles">
+          <h4 class="aib__card-title" data-ask-title>{{ result.suggested_title }}</h4>
+          <span class="aib__badge" :class="{ 'is-ai': result.source === 'ai' }" data-ask-source>
+            {{ result.source === 'ai' ? 'AI 生成' : '规则生成' }}
+          </span>
+          <span class="aib__card-question" :title="result.question">{{ result.question }}</span>
+        </div>
+        <div class="aib__card-actions">
+          <t-button
+            size="small" variant="text" :loading="pinning" :disabled="pinned"
+            data-ask-pin @click="emit('pin')"
+          >{{ pinned ? '已固定' : '固定到当前视角' }}</t-button>
+          <t-button size="small" variant="text" data-ask-export @click="emit('export')">导出</t-button>
+          <t-button size="small" variant="text" data-ask-close @click="emit('close')">关闭</t-button>
+        </div>
+      </header>
+
+      <p class="aib__summary" data-ask-summary>{{ result.answer_summary }}</p>
+
+      <div class="aib__chart" data-ask-chart>
+        <AnalyticsWidgetHost
+          :widget="result.widget_spec" :data="result.widget_data"
+          :show-prev-year="showPrevYear" :hover-index="hoverIndex"
+          :right-metric="rightMetric"
+          @hover="(i) => emit('hover', i)" @leave="emit('leave')"
+        />
+      </div>
+    </section>
+
+    <!-- 问数失败：一句可执行的说明，不弹 toast 打断阅读 -->
+    <p v-else-if="error" class="aib__error" data-ask-error>{{ error }}</p>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import type { AnalyticsAskResult } from '@/api/invoice-analytics'
+import AnalyticsWidgetHost from './AnalyticsWidgetHost.vue'
+
+const props = withDefaults(defineProps<{
+  /** 当前视角的推荐问句（后端 recommended_questions）。 */
+  questions: string[]
+  result: AnalyticsAskResult | null
+  asking?: boolean
+  error?: string
+  pinned?: boolean
+  pinning?: boolean
+  showPrevYear?: boolean
+  hoverIndex?: number
+}>(), {
+  asking: false,
+  error: '',
+  pinned: false,
+  pinning: false,
+  showPrevYear: true,
+  hoverIndex: -1,
+})
+
+const emit = defineEmits<{
+  (e: 'ask', question: string): void
+  (e: 'close'): void
+  (e: 'pin'): void
+  (e: 'export'): void
+  (e: 'hover', index: number): void
+  (e: 'leave'): void
+}>()
+
+const draft = ref('')
+
+/** 胶囊最多 3 条：多于此会把输入框挤到只剩一半宽。 */
+const visibleQuestions = computed(() => (props.questions || []).slice(0, 3))
+
+/** 右轴指标（双轴积木用）：有量价按用量，只有单价按均价。 */
+const rightMetric = computed<'quantity' | 'avg_unit_price'>(() => {
+  const spec = props.result?.widget_spec
+  if (!spec?.dual_axis) return 'quantity'
+  return spec.dual_axis.right_metric === 'avg_unit_price' ? 'avg_unit_price' : 'quantity'
+})
+
+/** 胶囊文本：去掉句末问号并截断，完整问句放 title。 */
+function chipText(q: string): string {
+  const clean = String(q || '').replace(/[？?。]+$/, '').trim()
+  if (clean.length <= 14) return clean
+  return `${clean.slice(0, 14)}…`
+}
+
+function submit() {
+  const q = draft.value.trim()
+  if (!q) return
+  emit('ask', q)
+}
+
+function askQuestion(q: string) {
+  emit('ask', q)
+}
+</script>
+
+<style scoped>
+.aib { display: flex; flex-direction: column; gap: 12px; }
+
+/* 44px 单行：图标 / 输入 / 提交 / 分隔 / 胶囊 */
+.aib__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px;
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--td-radius-medium, 10px);
+}
+.aib__icon { flex-shrink: 0; color: var(--td-text-color-placeholder); }
+.aib__input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px;
+  font-size: 13px;
+  color: var(--td-text-color-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+.aib__input::placeholder { color: var(--td-text-color-placeholder); }
+.aib__input:focus-visible {
+  outline: 2px solid var(--td-brand-color-3);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.aib__divider {
+  width: 1px;
+  height: 16px;
+  flex-shrink: 0;
+  background: var(--td-component-stroke);
+}
+.aib__chip {
+  flex-shrink: 0;
+  max-width: 180px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 20px;
+  color: var(--td-text-color-secondary);
+  background: var(--td-bg-color-secondarycontainer);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+}
+.aib__chip:hover { color: var(--td-brand-color); border-color: var(--td-brand-color-3); }
+
+/* 临时卡片：淡绿细描边，与主蓝图卡片区分「临时的」这层语义 */
+.aib__card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 16px;
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-brand-color-3);
+  border-radius: var(--td-radius-medium, 10px);
+}
+.aib__card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.aib__card-titles {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.aib__card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+.aib__badge {
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  color: var(--td-text-color-secondary);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.aib__badge.is-ai { color: var(--td-brand-color); background: var(--td-brand-color-light); }
+.aib__card-question {
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aib__card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.aib__summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--td-text-color-secondary);
+}
+.aib__chart { height: 260px; min-height: 260px; }
+.aib__error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--td-error-color);
+}
+
+@media (max-width: 1320px) {
+  .aib__chip:nth-of-type(n + 3) { display: none; }
+}
+</style>

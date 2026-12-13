@@ -166,3 +166,24 @@ export { default as LinkedCompareTableWidget } from '../analytics/widgets/Linked
 export { default as AnalyticsExceptionDrawer } from '../analytics/overlays/AnalyticsExceptionDrawer.vue'
 export { default as AnalyticsBlueprintDrawer } from '../analytics/overlays/AnalyticsBlueprintDrawer.vue'
 export { default as AnalyticsReportDialog } from '../analytics/overlays/AnalyticsReportDialog.vue'
+
+// ---------------------------------------------------------------------------
+// AI 问数与固定看板（第 117-C 轮新增）
+// ---------------------------------------------------------------------------
+
+/**
+ * AI 问数探索条（44px 单行）+ 就地展开的临时分析卡。
+ *
+ * 铁律：本组件只负责「问」与「展示」，不画图、不算钱 ——
+ * 图表交给 `AnalyticsWidgetHost`，数字与结论全部来自后端库内聚合。
+ */
+export { default as AnalyticsAiBar } from '../analytics/AnalyticsAiBar.vue'
+
+/** `AnalyticsAiBar` 的标准别名（新页面按 Standard* 命名接入，避免命名债）。 */
+export { default as StandardAiAskBar } from '../analytics/AnalyticsAiBar.vue'
+
+/** 积木分发器：`widget.type` → 6 个标准积木之一（三处区块共用同一份映射）。 */
+export { default as AnalyticsWidgetHost } from '../analytics/AnalyticsWidgetHost.vue'
+
+/** 已固定分析卡区块（2 列对称网格 + 悬浮上移/下移/取消固定）。 */
+export { default as AnalyticsPinnedSection } from '../analytics/AnalyticsPinnedSection.vue'

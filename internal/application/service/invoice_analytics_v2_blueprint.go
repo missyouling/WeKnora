@@ -84,6 +84,9 @@ func (s *InvoiceAnalyticsService) GetBlueprint(
 						Category: scope.Category, CardID: scope.CardID,
 						Fields: s.scopeFieldNames(ctx, scope),
 					}
+					if pinned := pinnedFromRecord(rec); pinned != nil {
+						bp.PinnedWidgets = pinned
+					}
 					return sanitizeBlueprintStructural(&bp, minimal), nil
 				}
 			}
@@ -101,6 +104,10 @@ func (s *InvoiceAnalyticsService) GetBlueprint(
 	// blueprint 接口曾因此从 0.2s 拖到 3.45s）。
 	bp := s.generateBlueprint(ctx, profile)
 	bp.SchemaHash = wantHash
+	// 重规划不得丢掉用户钉住的卡片：固定卡片是用户意图，蓝图是布局建议。
+	if pinned := s.loadPinnedSpecs(ctx, kbID, tenantID, scope.Key); pinned != nil {
+		bp.PinnedWidgets = pinned
+	}
 	s.saveBlueprintRecord(ctx, kbID, tenantID, bp)
 	return sanitizeBlueprint(&bp, profile), nil
 }
@@ -392,7 +399,7 @@ func blueprintRecordID(tenantID uint64, kbID, scopeKey string) string {
 // UpdateBlueprint 供 PUT 接口：用户微调蓝图或更新固定卡片。
 func (s *InvoiceAnalyticsService) UpdateBlueprint(
 	ctx context.Context, kbID string, tenantID uint64, scopeKey string,
-	incoming types.AnalyticsBlueprint, pinned []string, year int,
+	incoming types.AnalyticsBlueprint, pinned []types.BlueprintWidget, year int,
 ) (*types.AnalyticsBlueprint, error) {
 	scope := s.resolveScope(ctx, scopeKey)
 	profile := s.ProfileScope(ctx, kbID, tenantID, scope, year)
@@ -402,6 +409,8 @@ func (s *InvoiceAnalyticsService) UpdateBlueprint(
 	}
 	incoming.Source = types.BlueprintSourceUser
 	incoming.SchemaHash = profile.SchemaHash()
+	// 固定卡片（第 117-C 轮）：清掉 id 冲突/非法类型后再落库，避免脏 spec 进库。
+	incoming.PinnedWidgets = normalizePinnedWidgets(pinned, profile)
 	// 用户输入同样要过校验器：前端可能传来引用了已删字段的旧蓝图。
 	clean := sanitizeBlueprint(&incoming, profile)
 	if err := s.persistBlueprint(ctx, kbID, tenantID, *clean, pinned); err != nil {
@@ -412,7 +421,8 @@ func (s *InvoiceAnalyticsService) UpdateBlueprint(
 
 // persistBlueprint 落库（含 pinned widgets）。
 func (s *InvoiceAnalyticsService) persistBlueprint(
-	ctx context.Context, kbID string, tenantID uint64, bp types.AnalyticsBlueprint, pinned []string,
+	ctx context.Context, kbID string, tenantID uint64, bp types.AnalyticsBlueprint,
+	pinned []types.BlueprintWidget,
 ) error {
 	if s.db == nil {
 		return fmt.Errorf("blueprint db unavailable")
@@ -443,17 +453,118 @@ func (s *InvoiceAnalyticsService) persistBlueprint(
 	return s.db.WithContext(ctx).Save(&rec).Error
 }
 
-// PinnedWidgets 读取某视角的固定卡片 id 列表（供 117-C）。
-func (s *InvoiceAnalyticsService) PinnedWidgets(
-	ctx context.Context, kbID string, tenantID uint64, scopeKey string,
-) []string {
-	rec := s.loadBlueprintRecord(ctx, kbID, tenantID, scopeKey)
+// pinnedFromRecord 从持久化行解码固定卡片（旧格式返回 nil）。
+func pinnedFromRecord(rec *types.AnalyticsBlueprintRecord) []types.BlueprintWidget {
 	if rec == nil || strings.TrimSpace(rec.PinnedWidgetsJSON) == "" {
 		return nil
 	}
-	var out []string
+	var out []types.BlueprintWidget
 	if err := json.Unmarshal([]byte(rec.PinnedWidgetsJSON), &out); err != nil {
 		return nil
 	}
 	return out
+}
+
+// loadPinnedSpecs 取某视角已固定的分析卡（无记录时返回 nil）。
+func (s *InvoiceAnalyticsService) loadPinnedSpecs(
+	ctx context.Context, kbID string, tenantID uint64, scopeKey string,
+) []types.BlueprintWidget {
+	return pinnedFromRecord(s.loadBlueprintRecord(ctx, kbID, tenantID, scopeKey))
+}
+
+// normalizePinnedWidgets 归一化前端提交的固定卡片：
+//   - 类型/槽位/维度必须过白名单（复用与蓝图同一套校验）；
+//   - id 必须唯一且稳定（重复钉同一张卡只保留第一条）；
+//   - 槽位统一为 aux_left_6（固定区是 2 列网格，与 12 列槽位无关，但结构校验需要合法值）。
+func normalizePinnedWidgets(
+	in []types.BlueprintWidget, profile AnalyticsScopeProfile,
+) []types.BlueprintWidget {
+	if len(in) == 0 {
+		return nil
+	}
+	allowedFields := make(map[string]struct{}, len(profile.Fields))
+	for _, f := range profile.Fields {
+		allowedFields[f] = struct{}{}
+	}
+	for _, f := range []string{"category", "seller_name", "plate_no", "tax_rate"} {
+		allowedFields[f] = struct{}{}
+	}
+	validType := map[string]struct{}{
+		types.WidgetTypePeriodCompare: {}, types.WidgetTypeMultiSeries: {},
+		types.WidgetTypeDualAxis: {}, types.WidgetTypeDimensionRank: {},
+		types.WidgetTypeBreakdownDonut: {}, types.WidgetTypeLinkedTable: {},
+	}
+	seen := map[string]struct{}{}
+	out := make([]types.BlueprintWidget, 0, len(in))
+	for _, w := range in {
+		if _, ok := validType[w.Type]; !ok {
+			continue
+		}
+		if dim := strings.TrimSpace(w.Dimension); dim != "" {
+			if _, ok := allowedFields[dim]; !ok {
+				continue
+			}
+			if _, ok := validateDimension(dim, allowedFields); !ok {
+				continue
+			}
+		}
+		if strings.TrimSpace(w.ID) == "" {
+			continue
+		}
+		if _, dup := seen[w.ID]; dup {
+			continue
+		}
+		seen[w.ID] = struct{}{}
+		w.Slot = types.SlotAuxLeft6
+		if w.TopN <= 0 {
+			w.TopN = 5
+		}
+		if w.TopN > 20 {
+			w.TopN = 20
+		}
+		if w.Type == types.WidgetTypeLinkedTable && w.TableMode == "" {
+			w.TableMode = "period"
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// PinnedWidgets 读取某视角的固定卡片（第 117-C 轮起返回 spec 列表）。
+func (s *InvoiceAnalyticsService) PinnedWidgets(
+	ctx context.Context, kbID string, tenantID uint64, scopeKey string,
+) []types.BlueprintWidget {
+	return s.loadPinnedSpecs(ctx, kbID, tenantID, scopeKey)
+}
+
+// SetBlueprintHint 记录用户的一句话偏好（第 117-C 轮「AI 重新规划」旁的可选输入）。
+//
+// 为什么单独一个方法而不是把它塞进 GetBlueprint：
+//   无参重规划（`force=true` 且无 hint）是既有行为，必须原样保留；
+//   hint 属于「用户的额外偏好」，只在用户真的填了才写库，
+//   写库方式是把偏好放到 `insight_prompt_hint` 的最前面 —— 这样
+//   前端的蓝图抽屉能立刻看到「这条蓝图是按什么偏好生成的」。
+func (s *InvoiceAnalyticsService) SetBlueprintHint(
+	ctx context.Context, kbID string, tenantID uint64, scopeKey, hint string, year int,
+) (*types.AnalyticsBlueprint, error) {
+	bp, err := s.GetBlueprint(ctx, kbID, tenantID, scopeKey, year, false)
+	if err != nil || bp == nil {
+		return nil, err
+	}
+	hint = strings.TrimSpace(hint)
+	if hint == "" {
+		return bp, nil
+	}
+	// 幂等：重复提交同一句偏好不会不断堆叠前缀。
+	if !strings.HasPrefix(bp.InsightPromptHint, hint) {
+		if strings.TrimSpace(bp.InsightPromptHint) == "" {
+			bp.InsightPromptHint = hint
+		} else {
+			bp.InsightPromptHint = hint + "｜" + bp.InsightPromptHint
+		}
+	}
+	if err := s.persistBlueprint(ctx, kbID, tenantID, *bp, bp.PinnedWidgets); err != nil {
+		return nil, err
+	}
+	return bp, nil
 }

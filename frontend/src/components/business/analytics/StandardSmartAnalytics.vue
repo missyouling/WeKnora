@@ -61,6 +61,16 @@
       </div>
 
       <div class="ssa__scroll" data-analytics-canvas>
+        <!-- AI 问数：44px 单行，临时分析卡就地展开在它下方 -->
+        <AnalyticsAiBar
+          :questions="askQuestions" :result="ws.askResult.value" :asking="ws.asking.value"
+          :error="ws.askError.value" :pinned="ws.isPinned(ws.askResult.value?.widget_spec || null)"
+          :pinning="ws.pinning.value" :show-prev-year="ws.comparePrevYear.value"
+          :hover-index="ws.hoverIndex.value"
+          @ask="onAsk" @close="ws.clearAsk" @pin="onPinAsk" @export="onExportAsk"
+          @hover="ws.hoverAt" @leave="ws.clearHover"
+        />
+
         <BlueprintRenderer
           :views="ws.widgetViews.value"
           :blueprint="ws.blueprint.value"
@@ -72,6 +82,7 @@
           :drill-loading="ws.expandedLoading.value"
           :exclude-option="ws.excludeOption.value"
           :exclude-active="ws.excludeActive.value"
+          :pinned-views="ws.pinnedViews.value"
           @hover="ws.hoverAt"
           @leave="ws.clearHover"
           @toggle-row="onToggleRow"
@@ -79,6 +90,8 @@
           @drill-seller="onDrillSeller"
           @toggle-exclude="ws.toggleExclude"
           @open-detail="onOpenDetail"
+          @move-pin="onMovePin"
+          @remove-pin="onRemovePin"
         />
       </div>
     </div>
@@ -98,7 +111,10 @@
       :scope-ratio="ws.activeScope.value?.ratio || 0"
       :loading="ws.blueprintLoading.value"
       :regenerating="regenerating"
+      :pinned="ws.pinnedWidgets.value"
+      :pinning="ws.pinning.value"
       @regenerate="onRegenerate"
+      @remove-pin="onRemovePin"
     />
     <AnalyticsReportDialog
       v-model:visible="reportVisible"
@@ -119,7 +135,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   getAnalyticsDrillRecords,
@@ -132,6 +148,7 @@ import {
 } from '@/api/invoice-analytics'
 import AnalyticsScopeNav from './AnalyticsScopeNav.vue'
 import AnalyticsControlBar from './AnalyticsControlBar.vue'
+import AnalyticsAiBar from './AnalyticsAiBar.vue'
 import AnalyticsMetricStrip from './AnalyticsMetricStrip.vue'
 import BlueprintRenderer from './BlueprintRenderer.vue'
 import AnalyticsExceptionDrawer from './overlays/AnalyticsExceptionDrawer.vue'
@@ -141,7 +158,9 @@ import { useAnalyticsWorkspace } from './useAnalyticsWorkspace'
 import { collectChartSnapshots, type ChartSnapshot } from './useChartHost'
 import {
   buildAnalyticsPrintHtml,
+  buildAskSheet,
   exportAnalyticsWorkbook,
+  exportSheets,
   fileBaseNameOf,
   printHtml,
   type AnalyticsMatrix,
@@ -275,15 +294,61 @@ function onHandleException(item: AnalyticsExceptionItem) {
   })
 }
 
-async function onRegenerate() {
+async function onRegenerate(hint = '') {
   regenerating.value = true
   try {
-    await ws.regenerateBlueprint()
+    await ws.regenerateBlueprint(hint)
     MessagePlugin.success('已重新规划当前视角蓝图')
   } catch {
     MessagePlugin.error('重新规划失败，已保留原蓝图')
   } finally {
     regenerating.value = false
+  }
+}
+
+// ---------------------------------------------------------------------------
+// AI 问数（第 117-C 轮）
+// ---------------------------------------------------------------------------
+
+/** 推荐问句：直接取当前视角蓝图的 recommended_questions（随视角切换）。 */
+const askQuestions = computed<string[]>(() => ws.blueprint.value?.recommended_questions || [])
+
+function onAsk(question: string) {
+  void ws.ask(question)
+}
+
+/** 固定到当前视角：写 pinned_widgets 并重查（服务端返回的蓝图覆盖本地）。 */
+async function onPinAsk() {
+  const ok = await ws.pinAskResult()
+  if (ok) MessagePlugin.success('已固定到当前视角')
+  else MessagePlugin.error('固定失败，请稍后重试')
+}
+
+async function onMovePin(id: string, dir: -1 | 1) {
+  await ws.movePinned(id, dir)
+}
+
+async function onRemovePin(id: string) {
+  const ok = await ws.unpinWidget(id)
+  if (ok) MessagePlugin.success('已取消固定')
+}
+
+/** 导出问数临时卡片：只导出这一张图的数据，不掺页面其它内容。 */
+function onExportAsk() {
+  const ask = ws.askResult.value
+  if (!ask) return
+  try {
+    const sheet = buildAskSheet(
+      { type: ask.widget_spec.type, title: ask.suggested_title, dimension: ask.widget_spec.dimension },
+      ask.widget_data,
+    )
+    exportSheets(
+      `${fileBaseNameOf(ws.scopeTitle.value, ws.year.value, ws.granularity.value)}_问数`,
+      [sheet],
+    )
+    MessagePlugin.success('已导出该分析结果')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '导出失败')
   }
 }
 
@@ -447,5 +512,8 @@ function nowText(): string {
   min-height: 0;
   overflow-y: auto;
   padding: 12px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 </style>

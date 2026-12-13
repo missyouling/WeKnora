@@ -225,6 +225,114 @@ export function exportAnalyticsWorkbook(input: AnalyticsExportInput): number {
   return sheets.length
 }
 
+
+// ---------------------------------------------------------------------------
+// 单积木导出（AI 问数 / 临时分析卡片）
+// ---------------------------------------------------------------------------
+
+/** 通用 Sheet（名称 + 二维数组）。 */
+export interface SimpleSheet {
+  name: string
+  rows: (string | number)[][]
+}
+
+/**
+ * 把一个积木的数据摊平成一张表。
+ *
+ * 为什么按类型分派而不是「有 labels 就按期间」：六种积木的语义完全不同，
+ * 强行套一张通用表会把「排名」写成「期间 1/2/3」。这里每种类型给最贴切的列。
+ */
+export function buildAskSheet(
+  spec: { type: string; title?: string; dimension?: string },
+  data: {
+    labels?: string[]
+    current?: number[]
+    previous?: number[]
+    yoy_pct?: (number | null)[]
+    mom_pct?: (number | null)[]
+    quantity?: number[]
+    avg_unit_price?: number[]
+    series?: { name: string; values: number[] }[]
+    rank_items?: { name: string; label?: string; amount: number; ratio: number; count: number }[]
+    breakdown?: { name: string; amount: number; ratio: number; count: number }[]
+    table_rows?: { label: string; current: number; previous: number; diff: number; yoy_pct: number | null; count: number }[]
+    table_total?: { label: string; current: number; previous: number; diff: number; yoy_pct: number | null; count: number } | null
+  } | null,
+): SimpleSheet {
+  const name = (spec.title || '分析结果').slice(0, 28)
+  const d = data || {}
+  switch (spec.type) {
+    case 'dimension_rank':
+    case 'breakdown_donut': {
+      // 两种积木的条目结构同构（rank 多一个可选 label），统一成一种本地类型再渲染。
+      type AskItem = { name: string; label?: string; amount: number; ratio: number; count: number }
+      const items: AskItem[] = spec.type === 'dimension_rank'
+        ? (d.rank_items || [])
+        : (d.breakdown || [])
+      const rows: (string | number)[][] = [['排名', '名称', '金额（元）', '占比', '票据数（张）']]
+      items.forEach((it, i) => {
+        rows.push([i + 1, str(it.label || it.name), num(it.amount), pct(it.ratio), num(it.count)])
+      })
+      if (!items.length) rows.push(['当前视角没有可导出的构成数据', '', '', '', ''])
+      return { name, rows }
+    }
+    case 'multi_series_trend': {
+      const labels = d.labels || []
+      const rows: (string | number)[][] = [['对象', ...labels]]
+      for (const s of d.series || []) {
+        rows.push([str(s.name), ...labels.map((_, i) => num(s.values?.[i]))])
+      }
+      if (!(d.series || []).length) rows.push(['当前视角没有可导出的对象数据'])
+      return { name, rows }
+    }
+    case 'dual_axis_metric': {
+      const labels = d.labels || []
+      const rows: (string | number)[][] = [['期间', '金额（元）', '用量', '均价（元）']]
+      labels.forEach((lb, i) => {
+        rows.push([str(lb), num(d.current?.[i]), num(d.quantity?.[i]), num(d.avg_unit_price?.[i])])
+      })
+      return { name, rows }
+    }
+    case 'linked_compare_table': {
+      const rows: (string | number)[][] = [['期间', '本期（元）', '同期（元）', '增减（元）', '同比', '票据数（张）']]
+      for (const r of d.table_rows || []) {
+        rows.push([str(r.label), num(r.current), num(r.previous), num(r.diff), growth(r.yoy_pct), num(r.count)])
+      }
+      if (d.table_total) {
+        const t = d.table_total
+        rows.push(['合计', num(t.current), num(t.previous), num(t.diff), growth(t.yoy_pct), num(t.count)])
+      }
+      return { name, rows }
+    }
+    default: {
+      const labels = d.labels || []
+      const rows: (string | number)[][] = [['期间', '本期（元）', '同期（元）', '同比', '环比']]
+      labels.forEach((lb, i) => {
+        rows.push([
+          str(lb), num(d.current?.[i]), num(d.previous?.[i]),
+          growth(d.yoy_pct?.[i]), growth(d.mom_pct?.[i]),
+        ])
+      })
+      if (!labels.length) rows.push(['当前视角没有可导出的分期数据', '', '', '', ''])
+      return { name, rows }
+    }
+  }
+}
+
+/** 导出任意 Sheet 集合（问数临时卡片的「导出」）。 */
+export function exportSheets(fileBaseName: string, sheets: SimpleSheet[]): number {
+  const book = XLSX.utils.book_new()
+  for (const s of sheets) XLSX.utils.book_append_sheet(book, withCols(s.rows), sheetNameSafe(s.name))
+  XLSX.writeFile(book, `${fileBaseName}.xlsx`)
+  return sheets.length
+}
+
+/** Sheet 名合法性：Excel 限制 31 字符且不允许 []:*?/\\。 */
+function sheetNameSafe(name: string): string {
+  const clean = String(name || 'Sheet').replace(/[[\]:*?/\\]+/g, ' ').trim()
+  return (clean || 'Sheet').slice(0, 31)
+}
+
 // ---------------------------------------------------------------------------
 // 打印 / 报告排版
 // ---------------------------------------------------------------------------

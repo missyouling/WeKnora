@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -293,70 +294,112 @@ func (s *InvoiceAnalyticsService) BuildReportSummary(
 		out.ScopeLabel = "当前视角"
 	}
 
-	q := AnalyticsQueryRequest{
-		ScopeKey: req.ScopeKey, Granularity: req.Granularity,
-		Year: req.Year, Basis: req.Basis,
-		// 只要指标条与主图，避免为一个摘要跑全部 widget。
-		WidgetsOverride: []types.BlueprintWidget{{
-			ID: "w_report_period", Type: types.WidgetTypePeriodCompare,
-			Slot: types.SlotPrimary12, Granularity: req.Granularity,
-		}},
+	// ---- 并发取数（第 117-C 轮性能修正）----
+	//
+	// 报告只需要 4 组数字：指标条 / 分期序列 / 分类 Top / 供应商 Top+CR5，
+	// 外加一个「异常项数」。这 5 条查询彼此无依赖，并发跑，墙钟 = 最慢那条。
+	//
+	// 关键取舍：**不再拉 800 行明细去算异常**。
+	// 真机实测（VM→Supabase 跨洋 40~90KB/s）：一次 exceptions 扫描要传 ~100KB，
+	// 单这一项就 1.2~2.6s —— 而报告只用到 4 个计数字段。
+	// 现在改用一条只回传单行的聚合 SQL（`buildExceptionCounts`），
+	// 判据与 `buildExceptions` 逐条对齐（含「票号出现 ≥2 次才算重复」）。
+	qreq := AnalyticsQueryRequest{
+		ScopeKey: scope.Key, Granularity: req.Granularity,
+		Year: req.Year, Basis: req.Basis, ComparePrevYear: true,
 	}
-	res, err := s.QueryAnalytics(ctx, kbID, tenantID, q)
-	if err != nil || res == nil {
-		return out
-	}
-	out.TotalAmount = res.MetricStrip.TotalAmount
-	out.Amount = res.MetricStrip.Amount
-	out.Tax = res.MetricStrip.Tax
-	out.InvoiceCount = res.MetricStrip.InvoiceCount
-	out.YoYPct = res.MetricStrip.YoYPct
-	out.MoMPct = res.MetricStrip.MoMPct
-	out.ExceptionCount = res.MetricStrip.ExceptionCount
+	cardCats := s.scopeCardCategories(ctx, scope)
 
-	// 主图序列 + 峰值月。
-	for _, wd := range res.WidgetsData {
-		if wd.Type != types.WidgetTypePeriodCompare {
-			continue
+	var (
+		strip    *AnalyticsMetricStrip
+		period   AnalyticsWidgetData
+		hasPeriod bool
+		catRank  AnalyticsWidgetData
+		hasCat   bool
+		sellRank AnalyticsWidgetData
+		hasSell  bool
+		counts   InvoiceExceptionCounts
+	)
+	var wg sync.WaitGroup
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		if v, err := s.buildMetricStrip(ctx, kbID, tenantID, scope, cardCats, qreq); err == nil {
+			strip = v
 		}
-		out.SeriesLabels = wd.Labels
-		out.SeriesValues = wd.Current
+	}()
+	go func() {
+		defer wg.Done()
+		period, hasPeriod = s.buildPeriodCompare(ctx, kbID, tenantID, scope, cardCats, qreq, types.BlueprintWidget{
+			ID: "w_report_period", Type: types.WidgetTypePeriodCompare,
+			Slot: types.SlotPrimary12, Granularity: req.Granularity, ShowMeanLine: true,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		catRank, hasCat = s.buildDimensionRank(ctx, kbID, tenantID, scope, cardCats, qreq, types.BlueprintWidget{
+			ID: "w_report_cat", Type: types.WidgetTypeDimensionRank,
+			Slot: types.SlotAuxLeft6, Dimension: "category", TopN: 5,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		sellRank, hasSell = s.buildDimensionRank(ctx, kbID, tenantID, scope, cardCats, qreq, types.BlueprintWidget{
+			ID: "w_report_seller", Type: types.WidgetTypeDimensionRank,
+			Slot: types.SlotAuxRight6, Dimension: "seller_name", TopN: 5,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		counts = s.buildExceptionCounts(ctx, kbID, tenantID, scope, cardCats, qreq)
+	}()
+	wg.Wait()
+
+	if strip != nil {
+		out.TotalAmount = strip.TotalAmount
+		out.Amount = strip.Amount
+		out.Tax = strip.Tax
+		out.InvoiceCount = strip.InvoiceCount
+		out.YoYPct = strip.YoYPct
+	}
+	out.ExceptionCount = counts.Total
+
+	// 主图序列 + 峰值期。
+	if hasPeriod {
+		out.SeriesLabels = period.Labels
+		out.SeriesValues = period.Current
 		var peak float64
-		for i, v := range wd.Current {
+		for i, v := range period.Current {
 			if v > peak {
 				peak = v
-				if i < len(wd.Labels) {
-					out.PeakMonth = wd.Labels[i]
+				if i < len(period.Labels) {
+					out.PeakMonth = period.Labels[i]
 					out.PeakMonthAmount = v
 				}
 			}
 		}
-	}
-	// 最大分类与 CR5（复用既有 Analytics 的聚合，口径一致）。
-	lq := InvoiceAnalyticsQuery{
-		StartDate: fmt.Sprintf("%d-01-01", req.Year),
-		EndDate:   fmt.Sprintf("%d-12-31", req.Year),
-		Basis:     req.Basis,
-	}
-	if scope.Type == "category" {
-		lq.Category = scope.Category
-	} else if scope.Type == "card" {
-		lq.CardID = scope.CardID
-	}
-	if legacy, err := s.Analytics(ctx, kbID, tenantID, lq); err == nil && legacy != nil {
-		if len(legacy.Categories) > 0 {
-			out.TopCategory = legacy.Categories[0].Category
-			if legacy.KPI.TotalAmount > 0 {
-				out.TopCategoryRatio = legacy.Categories[0].TotalAmount / legacy.KPI.TotalAmount
+		// 环比：取最近两个有数据的期（与指标条口径一致，不额外查库）。
+		for i := len(period.Current) - 1; i >= 1; i-- {
+			if period.Current[i] > 0 && period.Current[i-1] > 0 {
+				out.MoMPct = growthPercent(period.Current[i], period.Current[i-1])
+				break
 			}
 		}
-		if len(legacy.SellersTop) > 0 {
-			out.TopSeller = legacy.SellersTop[0].ShortName
-			if out.TopSeller == "" {
-				out.TopSeller = legacy.SellersTop[0].SellerName
-			}
+	}
+	// 最大分类 / Top 供应商 / CR5：全部来自 v2 维度排行，口径与页面表格一致。
+	if hasCat && len(catRank.RankItems) > 0 {
+		top := catRank.RankItems[0]
+		out.TopCategory = top.Name
+		// RankItem.Ratio 是百分比（0~100），summary 里要 0~1 比例。
+		out.TopCategoryRatio = top.Ratio / 100
+	}
+	if hasSell && len(sellRank.RankItems) > 0 {
+		top := sellRank.RankItems[0]
+		out.TopSeller = top.Label
+		if out.TopSeller == "" {
+			out.TopSeller = top.Name
 		}
-		out.CR5Ratio = legacy.CR5Ratio
+		out.CR5Ratio = sellRank.CR5Ratio
 	}
 	return out
 }
@@ -433,5 +476,82 @@ func ruleReportConclusions(s AnalyticsReportSummary) []string {
 	if len(risk) > 0 {
 		out = append(out, "风险提示："+strings.Join(risk, "；")+"。")
 	}
+	return out
+}
+
+// analyticsExceptionCountSQL 只回传 4 个异常计数（单行），不拉明细。
+//
+// 判据与 `buildExceptions` 逐条对齐（第 116.6 轮的「票号出现 ≥2 次才算重复」
+// 也在里面），区别只是把分类工作交给 SQL、回传一行而不是 800 行：
+//   · extract_failed：同一文件（kid）去重后，提取状态 failed 且解析未 failed；
+//   · duplicate：本视角口径内同一票号出现 >= 2 次的**票号个数**；
+//   · missing_fields：缺票号 / 缺日期 / 价税合计 <= 0 的行数；
+//   · monthly_spike：某月金额 >= 年内月均 × 1.8 的月份数（月数 > 1 才判）。
+const analyticsExceptionCountSQL = `
+WITH %s,
+scoped AS (
+  SELECT * FROM dedup
+  WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s
+),
+base AS (
+  SELECT
+    count(DISTINCT kid) FILTER (WHERE est = 'failed' AND COALESCE(pst,'') <> 'failed') AS extract_failed,
+    count(*) FILTER (WHERE COALESCE(no,'') = '' OR COALESCE(d,'') = '' OR total_amount <= 0) AS missing_fields
+  FROM scoped
+),
+dups AS (
+  SELECT count(*) AS n FROM (
+    SELECT no FROM scoped WHERE COALESCE(no,'') <> '' GROUP BY no HAVING count(*) >= 2
+  ) t
+),
+months AS (
+  SELECT substring(d,1,7) AS m, sum(total_amount) AS s
+  FROM scoped WHERE length(d) >= 7 GROUP BY 1
+),
+spike AS (
+  SELECT count(*) AS n FROM months
+  WHERE s >= 1.8 * (SELECT COALESCE(sum(s),0) FROM months) / NULLIF((SELECT count(*) FROM months), 0)
+)
+SELECT
+  base.extract_failed AS extract_failed,
+  dups.n AS duplicate,
+  base.missing_fields AS missing_fields,
+  CASE
+    WHEN (SELECT count(*) FROM months) > 1
+     AND (SELECT COALESCE(sum(s),0) FROM months) > 0
+    THEN (SELECT n FROM spike)
+    ELSE 0
+  END AS monthly_spike
+FROM base, dups`
+
+// buildExceptionCounts 计算异常计数（不返回明细）。
+func (s *InvoiceAnalyticsService) buildExceptionCounts(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, cardCats []string,
+	req AnalyticsQueryRequest,
+) InvoiceExceptionCounts {
+	from := fmt.Sprintf("%d-01-01", req.Year)
+	to := fmt.Sprintf("%d-12-31", req.Year)
+	args := []any{kbID, tenantID, from, to}
+	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))
+	args = append(args, scopeArgs...)
+	sqlText := fmt.Sprintf(analyticsExceptionCountSQL, analyticsBaseCTE(), scopeSQL)
+
+	var row struct {
+		ExtractFailed int `gorm:"column:extract_failed"`
+		Duplicate     int `gorm:"column:duplicate"`
+		MissingFields int `gorm:"column:missing_fields"`
+		MonthlySpike  int `gorm:"column:monthly_spike"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&row).Error; err != nil {
+		// 计数失败不能拖垮报告：返回零值，前端只会少一行「待处理异常」提示。
+		return InvoiceExceptionCounts{}
+	}
+	out := InvoiceExceptionCounts{
+		ExtractFailed: row.ExtractFailed,
+		Duplicate:     row.Duplicate,
+		MissingFields: row.MissingFields,
+		MonthlySpike:  row.MonthlySpike,
+	}
+	out.Total = out.ExtractFailed + out.Duplicate + out.MissingFields + out.MonthlySpike
 	return out
 }
