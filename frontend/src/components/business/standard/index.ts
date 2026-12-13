@@ -128,3 +128,41 @@ export { default as StandardAnalyticsKpiCard } from '../StandardAnalyticsKpiCard
 
 /** 标准图表卡片容器（标题 + 操作插槽 + ECharts 自适应 + 加载/空态）。 */
 export { default as StandardChartCard } from '../StandardChartCard.vue'
+
+// ---------------------------------------------------------------------------
+// 智能分析工作台（第 117-B 轮新增）
+// ---------------------------------------------------------------------------
+
+/**
+ * 单页双栏智能分析工作台（左视角树 + 右控制条 / 指标条 / 12 列蓝图画布）。
+ *
+ * 这一层是**完整工作台**，不是卡片：它自带状态机（`useAnalyticsWorkspace`）、
+ * 蓝图渲染、异常与蓝图抽屉、图文报告。业务页只需要传 `kbId`，并把
+ * `drill` / `open-detail` 两个业务穿透事件接上。
+ */
+export { default as StandardSmartAnalytics } from '../analytics/StandardSmartAnalytics.vue'
+
+/** 左侧视角导航树（192px，可收起，数据来自 scopes 接口）。 */
+export { default as AnalyticsScopeNav } from '../analytics/AnalyticsScopeNav.vue'
+
+/** 44px 吸顶控制条（粒度 / 年份 / 同比 / 口径 + 四个输出动作）。 */
+export { default as AnalyticsControlBar } from '../analytics/AnalyticsControlBar.vue'
+
+/** 64px 紧凑指标条（4 格 + 异常抽屉入口）。 */
+export { default as AnalyticsMetricStrip } from '../analytics/AnalyticsMetricStrip.vue'
+
+/** 蓝图渲染器（12 列对称槽位 + 6 种标准积木）。 */
+export { default as BlueprintRenderer } from '../analytics/BlueprintRenderer.vue'
+
+/** 六个标准分析积木（单一职责，只吃数据、只抛事件）。 */
+export { default as PeriodCompareWidget } from '../analytics/widgets/PeriodCompareWidget.vue'
+export { default as MultiSeriesTrendWidget } from '../analytics/widgets/MultiSeriesTrendWidget.vue'
+export { default as DualAxisMetricWidget } from '../analytics/widgets/DualAxisMetricWidget.vue'
+export { default as DimensionRankWidget } from '../analytics/widgets/DimensionRankWidget.vue'
+export { default as BreakdownDonutWidget } from '../analytics/widgets/BreakdownDonutWidget.vue'
+export { default as LinkedCompareTableWidget } from '../analytics/widgets/LinkedCompareTableWidget.vue'
+
+/** 异常核查抽屉 / AI 蓝图抽屉 / 图文报告弹窗。 */
+export { default as AnalyticsExceptionDrawer } from '../analytics/overlays/AnalyticsExceptionDrawer.vue'
+export { default as AnalyticsBlueprintDrawer } from '../analytics/overlays/AnalyticsBlueprintDrawer.vue'
+export { default as AnalyticsReportDialog } from '../analytics/overlays/AnalyticsReportDialog.vue'

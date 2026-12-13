@@ -127,12 +127,11 @@
       <InvoiceHistoryPanel v-if="activeCard === HISTORY_CARD_KEY" ref="historyPanelRef" :kb-id="kbId || ''"
         :visible="activeCard === HISTORY_CARD_KEY" @changed="onUploadHistoryChanged" />
 
-      <!-- 数据分析（第 116 轮）：系统内置分析面板，首次进入才拉聚合数据 -->
+      <!-- 数据分析（第 117-B 轮）：薄适配层 + 中台工作台；首次进入才拉聚合数据 -->
       <InvoiceAnalyticsPanel v-else-if="activeCard === ANALYTICS_CARD_KEY"
         :kb-id="kbId || ''"
-        :card-groups="analyticsCardGroups"
-        :card-label-of="cardLabelOfKey"
-        @drill="onAnalyticsDrill" />
+        @drill="onAnalyticsDrill"
+        @open-detail="onAnalyticsOpenDetail" />
 
       <template v-else>
       <!-- 筛选工具栏（对齐车队标准中台组件） -->
@@ -520,10 +519,10 @@ import {
   listInvoiceRecords,
   listInvoiceTaxRates,
   getInvoiceOverviewStats,
-  getInvoiceAnalytics,
   previewKnowledgeFile,
   getRecognitionConfig,
 } from '@/api/knowledge-base'
+import { getAnalyticsScopes, type AnalyticsDrillRecord } from '@/api/invoice-analytics'
 import { pdfPageOf } from './pdfPage'
 import BusinessSplitDetailDrawer from './BusinessSplitDetailDrawer.vue'
 import {
@@ -796,20 +795,22 @@ const loadInvoiceOverview = async () => {
   void loadAnalyticsTotal()
 }
 
-/** 取本年累计价税合计，填充「数据分析」卡主数值。 */
+/**
+ * 取本年累计价税合计，填充「数据分析」卡主数值。
+ *
+ * 第 117-B 轮改造：原来为了一个数字去调旧版全量聚合接口（`/invoices/analytics`，
+ * 要跑 8 类聚合、拉上千行明细），只为读 `kpi.total_amount`。
+ * 现在改调 v2 视角树接口 —— 它本身就是一条库内 GROUP BY，
+ * 顺带把「全局总览」的金额一起算好，接口更轻、口径与工作台完全一致。
+ */
 async function loadAnalyticsTotal() {
   if (!kbId.value) return
   try {
-    const y = new Date().getFullYear()
-    const pad = (n: number) => String(n).padStart(2, '0')
-    const now = new Date()
-    const r: any = await getInvoiceAnalytics(kbId.value, {
-      start_date: `${y}-01-01`,
-      end_date: `${y}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    const tree = await getAnalyticsScopes(kbId.value, {
+      year: new Date().getFullYear(),
       basis: 'total',
     })
-    const kpi = (r?.data ?? r)?.kpi
-    const total = Number(kpi?.total_amount)
+    const total = Number(tree?.scopes?.[0]?.total_amount)
     analyticsTotalText.value = Number.isFinite(total) && total > 0
       ? `¥${total >= 10000 ? `${(total / 10000).toFixed(1)}万` : total.toFixed(2)}`
       : '--'
@@ -969,22 +970,8 @@ function switchCard(key: string) {
 }
 
 /**
- * 分析面板的分类结构（第 116.5 轮）：按一级卡片分组，含全部子分类
- * （动态包含「电话费」等自定义分类），供下拉分组展示与视图模式判定。
+ * 分析面板穿透：跳回业务列表并套上分类/月份筛选。
  */
-const analyticsCardGroups = computed(() =>
-  invoiceCards.value
-    .filter((c) => !c.system)
-    .map((c) => ({ key: c.key, label: c.label, tabs: [...(c.tabs || [])] })))
-
-/** 卡片 id / key → 显示名（分析图表图例用）。 */
-function cardLabelOfKey(key: string): string {
-  if (!key) return '其它'
-  const hit = invoiceCards.value.find((c) => c.key === key || c.id === key)
-  return hit?.label || key
-}
-
-/** 分析面板穿透：跳回业务列表并套上分类/月份筛选。 */
 function onAnalyticsDrill(payload: {
   category?: string
   month?: number
@@ -1024,6 +1011,45 @@ function onAnalyticsDrill(payload: {
   const kw = payload.seller || payload.keyword || ''
   if (kw) keyword.value = kw
   MessagePlugin.success(kw ? `已跳转并按「${kw}」筛选` : '已跳转至对应发票列表')
+}
+
+/**
+ * 分析工作台「查看详情」→ 复用发票详情抽屉（第 117-B 轮）。
+ *
+ * 为什么合成一条 `InvoiceRow` 而不是另写一个只读弹窗：
+ *   详情抽屉承载字段配置（按分类的 subs）、编辑保存、PDF 源文件预览等
+ *   一整套业务能力。再造一个「分析专用详情」必然与它口径分叉（字段少几个、
+ *   金额格式化不一致），用户会看到同一张票两个样子。
+ *
+ * 关键字段只传定位用的：`knowledgeId` / `invoiceNo` / `invoiceDate` /
+ * `invoiceType`（决定字段组）。剩下的金额、购销方由 `getKnowledgeDetails`
+ * 按票号精确回填，因此这里不需要也不应该猜。
+ */
+function onAnalyticsOpenDetail(record: AnalyticsDrillRecord) {
+  if (!record?.knowledge_id) {
+    MessagePlugin.warning('该记录缺少源文件标识，无法打开详情')
+    return
+  }
+  const row: InvoiceRow = {
+    rowKey: `analytics-${record.knowledge_id}-${record.invoice_no || ''}`,
+    knowledgeId: record.knowledge_id,
+    fileName: record.title || '',
+    fileType: '',
+    parseStatus: 'completed',
+    summaryStatus: '',
+    extractStatus: '',
+    kind: 'invoice',
+    invoiceNo: record.invoice_no || '',
+    invoiceDate: record.invoice_date || '',
+    // 分类决定抽屉里的字段组（六同步口径），必须带上
+    invoiceType: record.category || '',
+    category: record.category || '',
+    totalAmount: Number(record.total_amount) || 0,
+    tax: Number(record.tax) || 0,
+    sellerName: record.seller_name || '',
+    fields: record.plate_no ? { plate_no: record.plate_no } : {},
+  }
+  void openDetail(row)
 }
 
 const onOverviewCardClick = (card: any) => {

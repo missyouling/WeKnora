@@ -76,14 +76,15 @@ func (s *InvoiceAnalyticsService) GetBlueprint(
 			if rec.SchemaHash == lightHash && time.Since(rec.UpdatedAt) < analyticsBlueprintTTL {
 				var bp types.AnalyticsBlueprint
 				if err := json.Unmarshal([]byte(rec.BlueprintJSON), &bp); err == nil {
-					// 命中缓存也过一遍「死环/未知维度」校验：字段可能在两次部署
-					// 之间被删，而 hash 只覆盖字段名集合。
+					// 命中缓存也过一遍校验：字段可能在两次部署之间被删，而 hash
+					// 只覆盖字段名集合。这里用**结构校验**（不按画像裁剪）——
+					// 最小画像的基数/量价恒为 0，按它裁会把辅助位全部误删。
 					minimal := AnalyticsScopeProfile{
 						ScopeKey: scope.Key, ScopeType: scope.Type, Title: scope.Label,
 						Category: scope.Category, CardID: scope.CardID,
 						Fields: s.scopeFieldNames(ctx, scope),
 					}
-					return sanitizeBlueprint(&bp, minimal), nil
+					return sanitizeBlueprintStructural(&bp, minimal), nil
 				}
 			}
 		}
@@ -144,7 +145,7 @@ func (s *InvoiceAnalyticsService) generateBlueprint(
 	return BuildRuleBlueprint(profile)
 }
 
-// sanitizeBlueprint 是**白名单校验器**：保证任何来源的蓝图都满足渲染契约。
+// sanitizeBlueprint 是**白名单校验器**（严格模式）：保证任何来源的蓝图都满足渲染契约。
 //
 // 清洗规则（每条都防一类真实故障）：
 //  1. type / slot 不在受控枚举内 → 丢弃该 widget（前端无法渲染未知类型）；
@@ -154,6 +155,31 @@ func (s *InvoiceAnalyticsService) generateBlueprint(
 //  5. 槽位对称：同一 slot 最多一个 widget（12 列栅格只有 4 个位置）；
 //  6. 至少保留主图（primary_12）；若被清空则补一个 period_compare。
 func sanitizeBlueprint(bp *types.AnalyticsBlueprint, profile AnalyticsScopeProfile) *types.AnalyticsBlueprint {
+	return sanitizeBlueprintWith(bp, profile, true)
+}
+
+// sanitizeBlueprintStructural 只做**结构**校验（规则 1 / 4 / 5 / 6），
+// 不按画像裁剪积木（跳过规则 2 / 3）。
+//
+// 为什么必须有这个模式（第 117-B 轮修复）：
+//   117-A 为把 blueprint 接口压到缓存命中 < 0.5s，命中缓存时不再跑画像 SQL，
+//   改用一个「只有字段名」的最小画像去过校验器。可规则 2/3 恰恰依赖画像里的
+//   基数与量价标记 —— 最小画像里它们全是 0/false，于是：
+//     · 分类构成环形图被判成「死环」→ 删；
+//     · 量价双轴被判成「右轴全 0」→ 删；
+//     · 多序列 / 供应商排行被判成「基数不足」→ 删。
+//   结果同一份蓝图首刷 4 个积木、二刷只剩 2 个，`/query` 也跟着只聚合 2 个：
+//   电费看不到量价双轴、通行费看不到车牌走势（真机必现）。
+//   缓存里存的蓝图**本来就经过严格校验**（写库前走过一次），
+//   所以命中缓存时再按画像裁一遍不但多余，而且有害。
+func sanitizeBlueprintStructural(bp *types.AnalyticsBlueprint, profile AnalyticsScopeProfile) *types.AnalyticsBlueprint {
+	return sanitizeBlueprintWith(bp, profile, false)
+}
+
+// sanitizeBlueprintWith 是校验器的唯一实现（strict=false 时跳过画像裁剪）。
+func sanitizeBlueprintWith(
+	bp *types.AnalyticsBlueprint, profile AnalyticsScopeProfile, strict bool,
+) *types.AnalyticsBlueprint {
 	if bp == nil {
 		out := BuildRuleBlueprint(profile)
 		return &out
@@ -198,18 +224,20 @@ func sanitizeBlueprint(bp *types.AnalyticsBlueprint, profile AnalyticsScopeProfi
 		}
 		switch w.Type {
 		case types.WidgetTypeBreakdownDonut:
-			// 死环防护：基数必须 >= 2。
-			card := cardinalityOf(w.Dimension, profile)
-			if card < 2 {
-				continue
-			}
-			// 上限 12：再多就不是「构成」而是一团乱麻。
-			if card > 12 {
-				continue
+			// 死环防护：基数必须 >= 2；上限 12（再多就不是「构成」而是一团乱麻）。
+			// 仅严格模式按画像裁 —— 缓存命中时画像是最小画像，基数恒为 0。
+			if strict {
+				card := cardinalityOf(w.Dimension, profile)
+				if card < 2 {
+					continue
+				}
+				if card > 12 {
+					continue
+				}
 			}
 		case types.WidgetTypeDualAxis:
-			// 无量价数据时不画双轴（右轴会是一条全 0 的线）。
-			if !profile.HasItemsQuantity && !profile.HasItemsPrice {
+			// 无量价数据时不画双轴（右轴会是一条全 0 的线）—— 同样只在严格模式判。
+			if strict && !profile.HasItemsQuantity && !profile.HasItemsPrice {
 				continue
 			}
 			if w.DualAxis == nil {
@@ -223,7 +251,7 @@ func sanitizeBlueprint(bp *types.AnalyticsBlueprint, profile AnalyticsScopeProfi
 			}
 		case types.WidgetTypeMultiSeries:
 			// 多序列至少要有 2 个对象才有对比意义。
-			if cardinalityOf(w.Dimension, profile) < 2 {
+			if strict && cardinalityOf(w.Dimension, profile) < 2 {
 				continue
 			}
 		case types.WidgetTypeLinkedTable:

@@ -1,23 +1,54 @@
-// 第 116 轮前端契约单测。
+// 第 116 轮前端契约单测（第 117-B 轮已随分析页重构同步迁移）。
 //
 // 覆盖：
 //   ① 文案回调锁定（转移分类，无转移分组）
 //   ② standard/index.ts 导出完整性（标准入口必须覆盖已定型中台组件）
 //   ③ StandardAnalyticsKpiCard 的 YoY/MoM 格式化与零基数 `--` 兜底
-//   ④ InvoiceAnalyticsPanel 的筛选/Tab 结构契约（默认本年、口径切换、图表区块）
+//   ④ 图表卡 ResizeObserver（侧栏拖拽不靠 window.resize）
 //   ⑤ 数据分析内置卡片的系统卡属性（static / builtin，不可编辑删除）
+//   ⑥ 旧版固定分析页结构已被中台工作台取代（负向断言，防止回退）
+//
+// 第 117-B 轮迁移说明：
+//   117-B 把 `InvoiceAnalyticsPanel.vue` 从 1,851 行的固定页面改写为薄适配层，
+//   「默认本年 / 4 张 KPI 卡 / 分类环形 / 大类切换」等结构**已不存在**。
+//   这些契约没有丢，而是搬到了对应组件：
+//     · 粒度 / 年份 / 口径 → `AnalyticsControlBar.vue` + `useAnalyticsWorkspace.ts`
+//     · 4 格指标           → `AnalyticsMetricStrip.vue`
+//     · 分类环形 / 排行     → `widgets/BreakdownDonutWidget.vue` / `DimensionRankWidget.vue`
+//   所以本文件把断言指向新组件，并对旧结构加负向断言。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 const MGMT = read('./InvoiceManagement.vue')
 const PANEL = read('./InvoiceAnalyticsPanel.vue')
+const CONTROL_BAR = read('../../components/business/analytics/AnalyticsControlBar.vue')
+const METRIC_STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
+const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
 const KPI_CARD = read('../../components/business/StandardAnalyticsKpiCard.vue')
 const CHART_CARD = read('../../components/business/StandardChartCard.vue')
 const STD_INDEX = read('../../components/business/standard/index.ts')
 const API = read('../../api/knowledge-base/index.ts')
+
+/** 递归收集某个目录下所有 .vue / .ts 源码（用于「整目录零硬编码色值」断言）。 */
+function collectSources(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name)
+    const st = statSync(full)
+    if (st.isDirectory()) collectSources(full, out)
+    else if (/\.(vue|ts)$/.test(name)) out.push(readFileSync(full, 'utf8'))
+  }
+  return out
+}
+
+const ANALYTICS_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../components/business/analytics',
+)
 
 // ---------------------------------------------------------------------------
 // ① 文案回调
@@ -26,7 +57,10 @@ const API = read('../../api/knowledge-base/index.ts')
 test('R116-1 浮动栏文案已回调为「转移分类」，全项目无「转移分组」', () => {
   assert.match(MGMT, /转移分类/, '业务页浮动栏必须显示「转移分类」')
   assert.ok(!/转移分组/.test(MGMT), '业务页不得残留「转移分组」')
-  assert.ok(!/转移分组/.test(PANEL), '分析面板不得出现「转移分组」')
+  const sources = collectSources(ANALYTICS_DIR)
+  for (const src of sources) {
+    assert.ok(!/转移分组/.test(src), '分析中台不得出现「转移分组」')
+  }
 })
 
 // ---------------------------------------------------------------------------
@@ -43,6 +77,12 @@ test('R116-2 standard/index.ts 覆盖全部已定型中台组件', () => {
     'StandardPrintPreviewDialog', 'StandardUploadDialog', 'StandardUploadHistoryDrawer',
     'StandardTransferDialog', 'StandardEmptyState', 'StandardKbWizard',
     'StandardSourceFieldPicker', 'StandardAnalyticsKpiCard', 'StandardChartCard',
+    // 第 117-B 轮新增的分析中台组件
+    'StandardSmartAnalytics', 'AnalyticsScopeNav', 'AnalyticsControlBar',
+    'AnalyticsMetricStrip', 'BlueprintRenderer',
+    'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'DualAxisMetricWidget',
+    'DimensionRankWidget', 'BreakdownDonutWidget', 'LinkedCompareTableWidget',
+    'AnalyticsExceptionDrawer', 'AnalyticsBlueprintDrawer', 'AnalyticsReportDialog',
   ]
   for (const name of required) {
     assert.ok(
@@ -89,7 +129,7 @@ test('R116-7 KPI 卡同时支持同比与环比徽标', () => {
 })
 
 // ---------------------------------------------------------------------------
-// ④ 图表容器与面板结构
+// ④ 图表容器
 // ---------------------------------------------------------------------------
 
 test('R116-8 图表卡内置 ResizeObserver（侧栏拖拽不靠 window.resize）', () => {
@@ -98,41 +138,55 @@ test('R116-8 图表卡内置 ResizeObserver（侧栏拖拽不靠 window.resize�
   assert.ok(!/window\.addEventListener\('resize'/.test(CHART_CARD), '不得退回 window.resize')
 })
 
-test('R116-9 面板默认选中「本年」且提供 5 个快捷分段', () => {
-  assert.match(PANEL, /rangeKey = ref<[^>]*>\('year'\)/, '默认必须是本年')
-  for (const label of ['本月', '近3个月', '本年', '去年', '近12个月']) {
-    assert.ok(PANEL.includes(label), `必须有「${label}」快捷分段`)
+// ---------------------------------------------------------------------------
+// ⑤ 参数契约迁移到控制条 / 工作台
+// ---------------------------------------------------------------------------
+
+test('R116-9 默认粒度为「按月」且提供 4 档粒度', () => {
+  assert.match(WORKSPACE, /granularity = ref<AnalyticsGranularity>\('month'\)/, '默认必须是按月')
+  for (const label of ['按月', '按季', '按半年', '按年']) {
+    assert.ok(CONTROL_BAR.includes(label), `控制条必须有「${label}」`)
   }
 })
 
-test('R116-10 面板提供金额口径切换与动态分类筛选', () => {
-  assert.match(PANEL, /basis = ref<[^>]*>\('total'\)/, '默认口径必须是价税合计')
-  assert.match(PANEL, /不含税金额/, '必须有不含税金额选项')
-  // 第 116.5 轮：分类选项由扁平数组升级为按卡片分组（cardGroups），
-  // 以支持「选整卡 vs 选子分类」驱动不同视图。
-  assert.match(PANEL, /cardGroups/, '分类选项必须动态来自 props（按卡片分组）')
+test('R116-10 提供金额口径切换（默认价税合计）+ 年份选择', () => {
+  assert.match(WORKSPACE, /basis = ref<AnalyticsBasis>\('total'\)/, '默认口径必须是价税合计')
+  assert.ok(CONTROL_BAR.includes('不含税'), '必须有不含税选项')
+  assert.match(CONTROL_BAR, /clearable|:clearable="false"/, '年份下拉必须禁清空（clearable:false）')
 })
 
-test('R116-11 面板含 4 张 KPI + 月度走势 + 分类环形两大图表', () => {
-  const kpiCount = (PANEL.match(/<StandardAnalyticsKpiCard/g) || []).length
-  assert.equal(kpiCount, 4, `必须有 4 张 KPI 卡，实际 ${kpiCount}`)
-  assert.match(PANEL, /chart-key="monthly"/, '必须有月度走势图')
-  assert.match(PANEL, /chart-key="category"/, '必须有分类环形图')
-  assert.match(PANEL, /叠加去年同期/, '必须有去年同期开关')
-  assert.match(PANEL, /按大类/, '必须有按大类切换')
-  assert.match(PANEL, /按子分类/, '必须有按子分类切换')
+test('R116-11 指标条为 4 格紧凑条，不再用 4 张巨型 KPI 卡', () => {
+  const cells = (METRIC_STRIP.match(/data-metric-cell="/g) || []).length
+  assert.equal(cells, 4, `指标条必须是 4 格，实际 ${cells}`)
+  assert.equal(
+    (PANEL.match(/<StandardAnalyticsKpiCard/g) || []).length, 0,
+    '适配层不得再渲染 KPI 卡（已由指标条承接）',
+  )
+  assert.match(METRIC_STRIP, /height:\s*64px/, '指标条高度必须是 64px')
 })
 
-test('R116-12 面板零硬编码色值（配色必须来自 chartTheme）', () => {
-  assert.match(PANEL, /chartPalette/, '必须从 chartTheme 取色')
-  // 排除 CSS 变量与注释后不应残留 #rrggbb
-  const code = PANEL.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-  const hex = code.match(/#[0-9a-fA-F]{6}\b/g) || []
-  assert.equal(hex.length, 0, `不得硬编码色值，发现 ${hex.join(',')}`)
+test('R116-12 分析中台零硬编码色值（配色必须来自 chartTheme / --td-* 令牌）', () => {
+  const sources = collectSources(ANALYTICS_DIR)
+  assert.ok(sources.length >= 10, '分析中台目录必须有足够多的源文件')
+  for (const src of sources) {
+    // 注释里提到色值不算违规（例如解释为什么不用旧品牌蓝）；
+    // 打印文档的纸张墨色（PRINT_INK）是唯一例外：iframe / 下载件拿不到
+    // 主题变量，必须固化字面值，且 117-B 单测已断言其只能是纯灰度。
+    const code = src
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '')
+      .replace(/const PRINT_INK = \{[\s\S]*?\} as const/, 'const PRINT_INK = {} as const')
+    const hex = code.match(/#[0-9a-fA-F]{6}\b/g) || []
+    assert.deepEqual(hex, [], `分析中台不得硬编码色值，发现 ${hex.join(',')}`)
+  }
+  // 取色必须统一经过 chartPalette（唯一色板入口）
+  const chartUsers = sources.filter((s) => /chartPalette\(/.test(s))
+  assert.ok(chartUsers.length >= 4, '至少 4 个图表积木必须从 chartTheme 取色')
 })
 
 // ---------------------------------------------------------------------------
-// ⑤ 内置卡片落位
+// ⑥ 内置卡片落位
 // ---------------------------------------------------------------------------
 
 test('R116-13 数据分析为系统内置卡：static + builtin，位于历史记录之后', () => {
@@ -152,12 +206,18 @@ test('R116-14 分析卡主数值取本年累计价税合计，未就绪占位 --
 })
 
 // ---------------------------------------------------------------------------
-// ⑥ API 契约
+// ⑦ API 契约
 // ---------------------------------------------------------------------------
 
-test('R116-15 分析接口路径与参数正确', () => {
+test('R116-15 旧版分析接口保留（历史面板仍依赖），新页面不再调用它', () => {
   assert.match(API, /invoices\/analytics/, '接口路径必须为 /invoices/analytics')
   assert.match(API, /start_date/, '必须支持 start_date')
   assert.match(API, /basis/, '必须支持 basis')
   assert.match(API, /card_id/, '必须支持 card_id')
+  // 第 117-B：分析卡主数值改走 scopes（一条库内聚合），不再为拿一个数字调全量接口
+  assert.ok(
+    !/getInvoiceAnalytics\(/.test(MGMT),
+    '业务页不得再为卡片主数值调用旧版全量分析接口',
+  )
+  assert.match(MGMT, /getAnalyticsScopes/, '必须改调 v2 视角树接口取全局总额')
 })

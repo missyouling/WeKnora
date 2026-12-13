@@ -1,20 +1,39 @@
-// 第 116-B 轮前端契约单测（分析面板下半段）。
+// 第 116-B 轮前端契约单测（第 117-B 轮已随分析页重构同步迁移）。
 //
 // 覆盖：
-//   ① 供应商 Top 10 + CR5 渲染与穿透
-//   ② 专项对比 3 Tab（税率结构 / 车牌通行费 / 分类月度走势）与胶囊切换
-//   ③ 异常待办 4 分类 Tab 过滤 + KPI 锚点滚动 + 查看处理穿透
-//   ④ Excel 多 Sheet 导出构造与零 NaN 兜底
-//   ⑤ 零硬编码色值（延续 116-A 锁）
+//   ① 排行 + CR5（原「供应商 Top10」→ 通用 `DimensionRankWidget`）
+//   ② 多对象走势 + 勾选胶囊（原「车牌月度对比」→ `MultiSeriesTrendWidget`）
+//   ③ 异常抽屉 5 分类筛选 + 查看处理穿透（原「主屏异常长表」→ `AnalyticsExceptionDrawer`）
+//   ④ Excel 2 Sheet 导出与零 NaN 兜底（原 6 Sheet → 跟随页面的 2 Sheet）
+//   ⑤ 零硬编码色值 / 标准入口导入（延续 116-A 锁）
+//
+// 迁移说明：117-B 把固定版式的分析页换成「蓝图驱动」的工作台，
+// 旧断言里的 `sellers_top10` / `plates.monthly` / `tax_rates` 等
+// **旧版聚合接口字段已不存在**（数据改由 v2 的 `widgets_data` 提供）。
+// 因此这里改为对「新积木是否承接了同一职责」做断言，并保留负向断言
+// 防止旧结构回流。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 const PANEL = read('./InvoiceAnalyticsPanel.vue')
 const MGMT = read('./InvoiceManagement.vue')
-const EXPORT = read('./invoiceAnalyticsExport.ts')
+const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
+const RANK = read('../../components/business/analytics/widgets/DimensionRankWidget.vue')
+const SERIES = read('../../components/business/analytics/widgets/MultiSeriesTrendWidget.vue')
+const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
+const EX_DRAWER = read('../../components/business/analytics/overlays/AnalyticsExceptionDrawer.vue')
+const EXPORT = read('../../components/business/analytics/analyticsExport.ts')
+const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
+
+const ANALYTICS_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../components/business/analytics',
+)
 
 /** 剥离三种注释（HTML / 块 / 行）后返回代码体。 */
 function stripComments(src: string): string {
@@ -24,141 +43,148 @@ function stripComments(src: string): string {
     .replace(/\/\/.*$/gm, '')
 }
 
+function collectSources(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name)
+    const st = statSync(full)
+    if (st.isDirectory()) collectSources(full, out)
+    else if (/\.(vue|ts)$/.test(name)) out.push(readFileSync(full, 'utf8'))
+  }
+  return out
+}
+
 // ---------------------------------------------------------------------------
-// ① 供应商 Top 10 + CR5
+// ① 排行 + CR5
 // ---------------------------------------------------------------------------
 
-test('R116B-1 供应商排行渲染 Top10 + CR5 徽标', () => {
-  assert.match(PANEL, /sellers_top10|sellersTop/, '必须使用 sellers_top10 数据')
-  assert.match(PANEL, /cr5/i, '必须展示 CR5')
-  assert.match(PANEL, /CR5/, '文案必须含 CR5')
+test('R116B-1 维度排行展示 CR5 集中度', () => {
+  assert.match(RANK, /cr5_ratio/, '排行必须消费后端 cr5_ratio')
+  assert.match(RANK, /集中度/, '必须展示「集中度」文案')
+  assert.match(RANK, /data-dimension-rank-cr5/, '必须有 CR5 锚点（供 E2E 断言）')
 })
 
-test('R116B-2 供应商行含排名/简称/进度条/金额/占比/张数', () => {
-  assert.match(PANEL, /sa-seller-row|seller-row/, '必须有供应商行容器')
-  assert.match(PANEL, /sa-seller-bar|seller-bar/, '必须有水平进度条')
-  // 金额与占比、张数都要出现
-  assert.match(PANEL, /张/, '必须显示张数')
-  assert.match(PANEL, /tabindex|@click/, '供应商行必须可点击')
+test('R116B-2 排行行含排名/名称/金额/进度条/占比/张数', () => {
+  for (const cls of ['dr-rank', 'dr-name', 'dr-amount', 'dr-track', 'dr-fill', 'dr-meta']) {
+    assert.ok(RANK.includes(cls), `排行行必须有 ${cls}`)
+  }
+  assert.match(RANK, /张/, '必须显示张数')
+  assert.match(RANK, /@click/, '排行行必须可点击下钻')
 })
 
-test('R116B-3 点击供应商穿透带出搜索关键词', () => {
-  assert.match(PANEL, /emit\('drill'/, '必须 emit drill')
-  assert.match(PANEL, /seller/, 'drill payload 必须含 seller 维度')
+test('R116B-3 排行点击按维度分流：分类切视角，其余穿透业务列表', () => {
+  assert.match(RENDERER, /onRankSelect/, '渲染器必须按维度分流点击')
+  assert.match(RENDERER, /select-category/, '分类维度必须切左侧视角')
+  assert.match(RENDERER, /drill-seller/, '非分类维度必须穿透业务列表')
   assert.match(MGMT, /seller/, '页面必须处理 seller 穿透')
 })
 
 // ---------------------------------------------------------------------------
-// ② 专项对比 3 Tab
+// ② 多对象走势（原车牌专项）
 // ---------------------------------------------------------------------------
 
-test('R116B-4 专项区块已改为分类驱动动态视图（第 116.5 轮）', () => {
-  // 旧断言要求固定 3 个 Tab；本轮按指令移除「专项对比分析」，
-  // 改为由顶部分类下拉驱动的 4 种视图，同样覆盖税率/车牌/分类月度三类图表。
-  assert.ok(!PANEL.includes('专项对比分析'), '不得再有「专项对比分析」标题')
-  assert.match(PANEL, /viewMode/, '必须有视图模式判定')
-  assert.match(PANEL, /全局税率结构分布/, '必须有税率视图')
-  assert.match(PANEL, /各车牌月度通行费走势对比/, '必须有车牌月度视图')
-  assert.match(PANEL, /各子分类月度走势对比/, '必须有子分类月度视图')
+test('R116B-4 旧版固定专项视图已移除，改为蓝图驱动', () => {
+  assert.ok(!PANEL.includes('专项对比分析'), '不得再有「专项对比分析」')
+  assert.ok(!/viewMode/.test(PANEL), '适配层不得再有自算的视图模式判定')
+  assert.ok(!/const viewMode = computed/.test(PANEL), '视图模式已由蓝图槽位取代')
+  assert.match(RENDERER, /primary_12[\s\S]*table_12[\s\S]*aux_left_6[\s\S]*aux_right_6/,
+    '渲染器必须实现 4 个受控槽位')
 })
 
-test('R116B-5 税率结构 Tab 用 tax_rates 且 Tooltip 含价税合计', () => {
-  assert.match(PANEL, /tax_rates|taxRates/, '必须用 tax_rates 数据')
-  assert.match(PANEL, /价税合计/, 'Tooltip 必须展示价税合计')
+test('R116B-5 构成环形禁用 ECharts 内部 legend，排行独立限高滚动', () => {
+  assert.match(DONUT, /legend:\s*\{\s*show:\s*false\s*\}/, '环形图必须关闭内置 legend（否则压住扇区）')
+  assert.match(DONUT, /overflow-y:\s*auto/, '右侧排行必须限高滚动')
+  assert.match(DONUT, /radius:/, '必须是环形（内外半径）')
 })
 
-test('R116B-6 车牌 Tab 含年度排行 / 月度走势对比二级切换', () => {
-  assert.match(PANEL, /年度排行/, '必须有年度排行')
-  assert.match(PANEL, /月度走势对比/, '必须有月度走势对比')
-  assert.match(PANEL, /plates\.monthly|plateMonthly/, '月度对比必须用 plates.monthly')
+test('R116B-6 多对象走势提供勾选胶囊', () => {
+  assert.match(SERIES, /data-multi-series-chips/, '必须有勾选胶囊容器')
+  assert.match(SERIES, /toggle\(/, '胶囊必须可切换序列')
+  assert.match(SERIES, /hidden/, '必须维护被隐藏序列集合')
 })
 
-test('R116B-7 车牌月度对比支持勾选胶囊且默认 Top5', () => {
-  assert.match(PANEL, /selectedPlates|plateSelected/, '必须有车牌勾选状态')
-  assert.match(PANEL, /slice\(0, 5\)|slice\(0,5\)/, '默认勾选 Top 5')
-})
-
-test('R116B-8 分类月度走势改由卡片子分类胶囊驱动', () => {
-  // 第 116.5 轮：固定预设（能耗四类 / 油费 vs 通行费）随 3 Tab 一并移除，
-  // 改为「选中某卡片后，其下全部子分类自动成为胶囊」——更动态、无死预设。
-  assert.match(PANEL, /category_monthly|categoryMonthly/, '必须用 category_monthly 数据')
-  assert.match(PANEL, /data-ia-subcat-chip/, '必须有子分类勾选胶囊')
-  assert.match(PANEL, /activeCardGroup/, '胶囊集合必须来自当前卡片的子分类')
+test('R116B-7 多对象走势默认跟随后端裁剪（top_n），不在前端写死对象', () => {
+  assert.ok(!/slice\(0, 5\)/.test(SERIES), '不得在前端再写死 Top5（后端已按 top_n 裁剪）')
+  assert.match(SERIES, /series \|\| \[\]/, '序列必须完全来自后端数据')
 })
 
 // ---------------------------------------------------------------------------
-// ③ 异常待办
+// ③ 异常抽屉
 // ---------------------------------------------------------------------------
 
-test('R116B-9 异常清单含 4 分类 Tab + 数量角标', () => {
-  assert.match(PANEL, /全部异常/, '必须有全部异常')
-  assert.match(PANEL, /提取异常/, '必须有提取异常')
-  assert.match(PANEL, /疑似重复/, '必须有疑似重复')
-  assert.match(PANEL, /字段缺失/, '必须有字段缺失')
-  assert.match(PANEL, /月度突增/, '必须有月度突增')
-})
-
-test('R116B-10 异常表列完整（文件名/票号/分类/类型/说明/日期/操作）', () => {
-  for (const col of ['文件名', '发票号码', '归属分类', '异常类型', '异常说明', '日期', '操作']) {
-    assert.ok(PANEL.includes(col), `异常表必须有「${col}」列`)
+test('R116B-8 异常抽屉含 5 个筛选胶囊与计数角标', () => {
+  for (const label of ['全部', '提取异常', '疑似重复', '字段缺失', '月度突增']) {
+    assert.ok(EX_DRAWER.includes(label), `异常抽屉必须有「${label}」`)
   }
-  assert.match(PANEL, /查看处理/, '必须有「查看处理」按钮')
+  assert.match(EX_DRAWER, /ex__tab-count/, '必须有数量角标')
 })
 
-test('R116B-11 异常 0 条时显示克制冷淡空态', () => {
-  assert.match(PANEL, /数据完整/, '必须有「数据完整」空态文案')
+test('R116B-9 异常 0 条显示克制冷淡空态', () => {
+  assert.match(EX_DRAWER, /数据完整/, '必须有「数据完整」空态文案')
 })
 
-test('R116B-12 顶部异常 KPI 点击平滑滚动到异常区', () => {
-  assert.match(PANEL, /scrollIntoView/, '必须用 scrollIntoView')
-  assert.match(PANEL, /behavior:\s*'smooth'/, '必须 smooth 滚动')
-  assert.match(PANEL, /exceptionsSectionRef|exceptionRef|data-ia-exceptions/, '必须有异常区锚点')
+test('R116B-10 查看处理穿透：提取异常走历史记录，其余打开详情', () => {
+  assert.match(EX_DRAWER, /extract_failed/, '必须区分 extract_failed')
+  assert.match(EX_DRAWER, /查看处理/, '必须有「查看处理」按钮')
+  const shell = read('../../components/business/analytics/StandardSmartAnalytics.vue')
+  assert.match(shell, /history:\s*true/, '提取异常必须跳历史记录')
+  assert.match(shell, /open-detail/, '其余异常必须能打开详情')
 })
 
-test('R116B-13 查看处理穿透：提取异常走历史记录，其余走分类列表', () => {
-  assert.match(PANEL, /extract_failed/, '必须区分 extract_failed')
-  assert.match(PANEL, /history/, '提取异常必须能跳历史记录')
-  assert.match(MGMT, /history|HISTORY_CARD_KEY/, '页面必须支持跳历史记录')
+test('R116B-11 主屏不再有霸屏异常表（异常只允许出现在抽屉）', () => {
+  assert.ok(!/data-ia-exceptions/.test(PANEL), '适配层不得再渲染异常长表')
+  assert.ok(!/exceptionsSectionRef/.test(PANEL), '不得保留异常区锚点')
+  assert.match(EX_DRAWER, /t-drawer/, '异常必须走右侧抽屉')
 })
 
 // ---------------------------------------------------------------------------
 // ④ Excel 导出
 // ---------------------------------------------------------------------------
 
-test('R116B-14 导出使用既有 XLSX 库，不新增重型依赖', () => {
-  // 导出逻辑在独立文件 invoiceAnalyticsExport.ts，面板只调用它
+test('R116B-12 导出复用既有 xlsx 库，不新增重型依赖', () => {
   assert.match(EXPORT, /from 'xlsx'/, '必须复用既有 xlsx 库')
-  assert.match(PANEL, /exportAnalyticsExcel/, '面板必须调用导出工具')
-  assert.ok(!/exceljs|sheetjs-style/.test(EXPORT + PANEL), '不得引入新重型依赖')
+  assert.ok(!/exceljs|sheetjs-style/.test(EXPORT), '不得引入新重型依赖')
 })
 
-test('R116B-15 导出含 6 个 Sheet', () => {
-  for (const sheet of ['概览KPI', '月度支出趋势', '分类费用汇总', '供应商Top10', '车牌通行费汇总', '异常待办清单']) {
-    assert.ok(EXPORT.includes(sheet), `导出必须有「${sheet}」Sheet`)
+test('R116B-13 导出为 2 个 Sheet：当前视角对比汇总表 + 明细清单', () => {
+  assert.match(EXPORT, /当前视角对比汇总表/, '必须有汇总表 Sheet')
+  assert.match(EXPORT, /明细清单/, '必须有明细清单 Sheet')
+  assert.match(EXPORT, /buildWorkbookSheets/, '必须有可单测的纯函数构造器')
+})
+
+test('R116B-14 导出数值零 NaN/undefined 兜底', () => {
+  const code = stripComments(EXPORT)
+  assert.match(code, /Number\.isFinite/, '必须有数值兜底')
+  assert.match(code, /export function num\(/, '必须有 num() 兜底')
+  assert.match(code, /return ''/, '缺失的比率/涨跌必须留空而不是 0')
+})
+
+// ---------------------------------------------------------------------------
+// ⑤ 配色与结构约束
+// ---------------------------------------------------------------------------
+
+test('R116B-15 分析中台零硬编码色值', () => {
+  for (const src of collectSources(ANALYTICS_DIR)) {
+    // 打印文档的纸张墨色单列（iframe / 下载件拿不到主题变量），
+    // 117-B 单测已额外断言它只能是纯灰度。
+    const code = stripComments(src)
+      .replace(/const PRINT_INK = \{[\s\S]*?\} as const/, 'const PRINT_INK = {} as const')
+    const hex = code.match(/#[0-9a-fA-F]{6}\b/g) || []
+    assert.deepEqual(hex, [], `不得硬编码色值，发现 ${hex.join(',')}`)
   }
 })
 
-test('R116B-16 导出数值零 NaN/undefined 兜底', () => {
-  const code = stripComments(EXPORT)
-  assert.match(code, /Number\.isFinite/, '必须有数值兜底函数')
-  assert.match(code, /function num\(/, '必须有 num() 兜底')
+test('R116B-16 积木统一走 StandardChartCard 外壳', () => {
+  const cards = (RENDERER.match(/<StandardChartCard/g) || []).length
+  assert.ok(cards >= 4, `渲染器应至少渲染 4 个图表卡（主图/表/左右辅助），实际 ${cards}`)
 })
 
-// ---------------------------------------------------------------------------
-// ⑤ 配色与结构约束（延续 116-A）
-// ---------------------------------------------------------------------------
-
-test('R116B-17 面板仍零硬编码色值', () => {
-  const code = stripComments(PANEL)
-  const hex = code.match(/#[0-9a-fA-F]{6}\b/g) || []
-  assert.equal(hex.length, 0, `不得硬编码色值，发现 ${hex.join(',')}`)
+test('R116B-17 中台组件仍从标准入口导入', () => {
+  assert.match(RENDERER, /from '@\/components\/business\/standard'/, '渲染器必须从标准入口导入')
+  assert.match(PANEL, /from '@\/components\/business\/standard'/, '适配层必须从标准入口导入')
 })
 
-test('R116B-18 新图表全部走 StandardChartCard', () => {
-  const cards = (PANEL.match(/<StandardChartCard/g) || []).length
-  assert.ok(cards >= 4, `应有 ≥4 个图表卡（月度+环形+供应商+专项），实际 ${cards}`)
-})
-
-test('R116B-19 中台组件仍从标准入口导入', () => {
-  assert.match(PANEL, /from '@\/components\/business\/standard'/, '必须从标准入口导入')
+test('R116B-18 工作台以 scope_key 视角驱动，不再走旧版 card_id / 时间区间', () => {
+  assert.match(WORKSPACE, /scope_key/, '查询必须按 scope_key 进行')
+  assert.match(WORKSPACE, /exclude_categories/, '必须支持剔除分类')
+  assert.ok(!/start_date/.test(WORKSPACE), '不得回退到旧版时间区间参数')
 })

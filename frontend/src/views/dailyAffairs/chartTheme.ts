@@ -28,6 +28,18 @@ export interface ChartPalette {
   axis: string
   /** 网格线 */
   grid: string
+  /**
+   * 次序列中性填充（第 117-B 轮新增）。
+   *
+   * 用于「去年同期」并列柱：它必须是**中性灰**而不是另一个彩色 ——
+   * 一屏里出现两种饱和色会被读成「两个同等重要的系列」，
+   * 而去年同期只是参照物。取 TDesign 灰阶令牌，随主题联动。
+   */
+  neutral: string
+  /** 更浅一档的中性填充（排行条底槽、环形图静默扇区）。 */
+  neutralSoft: string
+  /** 图表画布底色（导出 PNG 快照时用，保证打印不发黑）。 */
+  canvas: string
 }
 
 const FALLBACK: ChartPalette = {
@@ -37,6 +49,9 @@ const FALLBACK: ChartPalette = {
   text: '#666666',
   axis: '#dcdcdc',
   grid: '#eeeeee',
+  neutral: '#c9c9c9',
+  neutralSoft: '#ebebeb',
+  canvas: '#ffffff',
 }
 
 /** 读一个 CSS 变量（去空白）；取不到返回空串。 */
@@ -62,5 +77,8 @@ export function chartPalette(): ChartPalette {
     text: cssVar('--td-text-color-secondary') || FALLBACK.text,
     axis: cssVar('--td-component-border') || FALLBACK.axis,
     grid: cssVar('--td-component-stroke') || FALLBACK.grid,
+    neutral: cssVar('--td-gray-color-5') || FALLBACK.neutral,
+    neutralSoft: cssVar('--td-gray-color-3') || FALLBACK.neutralSoft,
+    canvas: cssVar('--td-bg-color-container') || FALLBACK.canvas,
   }
 }

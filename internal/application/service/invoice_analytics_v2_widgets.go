@@ -263,7 +263,13 @@ func (s *InvoiceAnalyticsService) buildDualAxis(
 
 // analyticsMultiSeriesSQL 多对象分期走势。
 //
-// 参数：kbID, tenantID, from, to [+ 视角/排除条件]
+// 参数：kbID, tenantID, from, to [+ 视角/排除条件...] + topN（**动态占位符**）
+//
+// 第 117-B 轮修复：LIMIT 的占位符原先写死 `$7`，但视角过滤会按分类个数追加
+// `$5..$N`，于是 topN 的实际位置随视角变化 —— 卡片视角（1 个子分类）时 topN 是
+// `$6`，SQL 却引用 `$7`，PostgreSQL 直接报
+// `could not determine data type of parameter $6`，
+// 多序列积木因此整天返回空（通行费看不到车牌走势）。现在由调用方算好位置再拼。
 const analyticsMultiSeriesSQL = `
 WITH %s,
 scoped AS (
@@ -272,7 +278,7 @@ scoped AS (
 ),
 top AS (
   SELECT COALESCE(NULLIF(%s,''),'未分类') AS v, sum(total_amount) AS amt
-  FROM scoped GROUP BY 1 ORDER BY 2 DESC LIMIT $7
+  FROM scoped GROUP BY 1 ORDER BY 2 DESC LIMIT %s
 )
 SELECT
   COALESCE(NULLIF(%s,''),'未分类') AS dim_value,
@@ -307,10 +313,11 @@ func (s *InvoiceAnalyticsService) buildMultiSeries(
 	args := []any{kbID, tenantID, from, to}
 	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))
 	args = append(args, scopeArgs...)
-	args = append(args, topN) // $7
+	args = append(args, topN) // 位置由视角过滤条件个数决定，不能写死
+	limitPh := fmt.Sprintf("$%d", len(args))
 
 	sqlText := fmt.Sprintf(analyticsMultiSeriesSQL,
-		analyticsBaseCTE(), scopeSQL, expr, expr, periodExprFor(gran), expr)
+		analyticsBaseCTE(), scopeSQL, expr, limitPh, expr, periodExprFor(gran), expr)
 	var rows []struct {
 		DimValue  string  `gorm:"column:dim_value"`
 		PeriodKey string  `gorm:"column:period_key"`

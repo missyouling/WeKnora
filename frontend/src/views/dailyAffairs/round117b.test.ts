@@ -1,0 +1,447 @@
+// 第 117-B 轮前端契约单测：单页双栏智能分析工作台。
+//
+// 覆盖（对应交付指令 §三.1 要求锁定的 7 项）：
+//   ① `StandardSmartAnalytics` 及 13 个子组件在标准入口全部导出
+//   ② `AnalyticsMetricStrip` 紧凑指标条（64px / 4 格 / 异常抽屉入口）
+//   ③ `BlueprintRenderer` 4 槽位对称渲染（6/6 等高，单辅助位通栏）
+//   ④ `PeriodCompareWidget` 「剔除电费看日常」开关与中性灰同期柱
+//   ⑤ `LinkedCompareTableWidget` 双向联动 + 行内懒加载展开
+//   ⑥ `AnalyticsReportDialog` 报告渲染（可编辑结论 / 2x 快照 / 零 NaN）
+//   ⑦ 全分析目录零硬编码色值
+//
+// 另外补两组**真实执行**的断言（不是字符串匹配）：
+//   · Excel 两个 Sheet 的构造结果里不得出现 NaN / undefined / null；
+//   · A4 打印文档必须转义用户可编辑文本（防注入）、且含关键排版参数。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import {
+  buildComparisonSheet,
+  buildDrillSheet,
+  buildWorkbookSheets,
+  buildAnalyticsPrintHtml,
+  escapeHtml,
+  fileBaseNameOf,
+  PRINT_INK_VALUES,
+  type AnalyticsExportInput,
+} from '../../components/business/analytics/analyticsExport'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
+
+const DIR = path.resolve(HERE, '../../components/business/analytics')
+const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
+const NAV = read('../../components/business/analytics/AnalyticsScopeNav.vue')
+const BAR = read('../../components/business/analytics/AnalyticsControlBar.vue')
+const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
+const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
+const PERIOD = read('../../components/business/analytics/widgets/PeriodCompareWidget.vue')
+const TABLE = read('../../components/business/analytics/widgets/LinkedCompareTableWidget.vue')
+const REPORT = read('../../components/business/analytics/overlays/AnalyticsReportDialog.vue')
+const BLUEPRINT_DRAWER = read('../../components/business/analytics/overlays/AnalyticsBlueprintDrawer.vue')
+const EX_DRAWER = read('../../components/business/analytics/overlays/AnalyticsExceptionDrawer.vue')
+const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
+const CHART_HOST = read('../../components/business/analytics/useChartHost.ts')
+const API = read('../../api/invoice-analytics.ts')
+const STD_INDEX = read('../../components/business/standard/index.ts')
+const PANEL = read('./InvoiceAnalyticsPanel.vue')
+const MGMT = read('./InvoiceManagement.vue')
+
+const HEX = /#[0-9a-fA-F]{6}\b/g
+
+/** 剥离三种注释（HTML / 块 / 行）。 */
+function stripComments(src: string): string {
+  return src
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '')
+}
+
+function collectSources(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name)
+    const st = statSync(full)
+    if (st.isDirectory()) collectSources(full, out)
+    else if (/\.(vue|ts)$/.test(name)) out.push(readFileSync(full, 'utf8'))
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// ① 导出完整性
+// ---------------------------------------------------------------------------
+
+test('R117B-1 标准入口导出工作台与全部子组件', () => {
+  const required = [
+    'StandardSmartAnalytics', 'AnalyticsScopeNav', 'AnalyticsControlBar',
+    'AnalyticsMetricStrip', 'BlueprintRenderer',
+    'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'DualAxisMetricWidget',
+    'DimensionRankWidget', 'BreakdownDonutWidget', 'LinkedCompareTableWidget',
+    'AnalyticsExceptionDrawer', 'AnalyticsBlueprintDrawer', 'AnalyticsReportDialog',
+  ]
+  for (const name of required) {
+    assert.match(
+      STD_INDEX,
+      new RegExp(`export\\s*\\{[^}]*\\b${name}\\b`),
+      `standard/index.ts 必须导出 ${name}`,
+    )
+  }
+  // 兼容性：旧的两个导出不得被删（历史页面仍在用）
+  assert.match(STD_INDEX, /StandardAnalyticsKpiCard/, '旧 KPI 卡导出必须保留')
+  assert.match(STD_INDEX, /StandardChartCard/, '旧图表卡导出必须保留')
+})
+
+test('R117B-2 适配层只做转发（不含任何取数/图表逻辑）', () => {
+  assert.match(PANEL, /<StandardSmartAnalytics/, '适配层必须渲染中台工作台')
+  assert.ok(!/echarts/.test(PANEL), '适配层不得自己操作 ECharts')
+  assert.ok(!/getInvoiceAnalytics|getAnalyticsScopes/.test(PANEL), '适配层不得自己取数')
+  assert.match(PANEL, /@open-detail=/, '适配层必须把「查看详情」抛给页面')
+  assert.match(MGMT, /onAnalyticsOpenDetail/, '页面必须实现详情穿透')
+  assert.match(MGMT, /openDetail\(row\)/, '详情穿透必须复用既有抽屉')
+})
+
+// ---------------------------------------------------------------------------
+// ② 紧凑指标条
+// ---------------------------------------------------------------------------
+
+test('R117B-3 指标条为 64px 单行 4 格，带竖直分隔', () => {
+  assert.equal((STRIP.match(/data-metric-cell="/g) || []).length, 4, '必须 4 格')
+  assert.match(STRIP, /height:\s*64px/, '高度必须 64px（告别 140px 巨型卡）')
+  assert.match(STRIP, /grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/, '必须 4 等分栅格')
+  assert.match(STRIP, /border-left:\s*1px solid var\(--td-component-stroke\)/, '必须有细竖线分隔')
+})
+
+test('R117B-4 异常格：0 项显示绿色「正常」且不可点，>0 显示告警数字与箭头', () => {
+  assert.match(STRIP, /metric__value--ok[\s\S]{0,200}正常/, '0 项必须显示「正常」')
+  assert.match(STRIP, /:disabled="count === 0"/, '0 项时入口必须禁用（无可查看内容）')
+  assert.match(STRIP, /metric__value--warn[\s\S]{0,120}项/, '>0 必须显示「N 项」')
+  assert.match(STRIP, /chevron-right/, '>0 必须有 › 箭头暗示可进入')
+  assert.match(STRIP, /emit\('open-exceptions'\)/, '点击必须抛出开抽屉事件')
+  assert.match(SHELL, /exceptionVisible = true/, '工作台必须打开异常抽屉')
+})
+
+// ---------------------------------------------------------------------------
+// ③ 蓝图画布对称性
+// ---------------------------------------------------------------------------
+
+test('R117B-5 画布为 12 列栅格，槽位严格对称', () => {
+  assert.match(RENDERER, /grid-template-columns:\s*repeat\(12, minmax\(0, 1fr\)\)/, '必须 12 列栅格')
+  assert.match(RENDERER, /\.bp__cell--12\s*\{\s*grid-column:\s*span 12/, '通栏槽位必须 span 12')
+  assert.match(RENDERER, /\.bp__cell--6\s*\{\s*grid-column:\s*span 6/, '辅助槽位必须 span 6')
+  // 单辅助位 → 通栏（不留空洞）
+  assert.match(RENDERER, /auxRight \? 'bp__cell--6' : 'bp__cell--12'/, '左辅助：有右辅助才 6，否则通栏')
+  assert.match(RENDERER, /auxLeft \? 'bp__cell--6' : 'bp__cell--12'/, '右辅助：有左辅助才 6，否则通栏')
+  // 槽位渲染顺序：主图 → 联动表 → 左右辅助
+  const iPrimary = RENDERER.indexOf('data-blueprint-slot="primary_12"')
+  const iTable = RENDERER.indexOf('data-blueprint-slot="table_12"')
+  const iLeft = RENDERER.indexOf('data-blueprint-slot="aux_left_6"')
+  assert.ok(iPrimary > 0 && iPrimary < iTable && iTable < iLeft, '渲染顺序必须是 主图 → 表 → 辅助')
+})
+
+test('R117B-6 数据缺失时组件不被卸载（ECharts 实例存活）', () => {
+  assert.match(RENDERER, /const EMPTY_DATA: AnalyticsWidgetData/, '必须有空结构常量')
+  assert.match(RENDERER, /view\.data \|\| \{ \.\.\.EMPTY_DATA/, '缺失数据必须传空结构而不是 v-if 掉组件')
+  // 组件标签上不得出现 v-if="view.data"
+  assert.ok(!/v-if="[^"]*view\.data"/.test(RENDERER), '不得用 v-if 卸载积木')
+})
+
+// ---------------------------------------------------------------------------
+// ④ 分期同比积木 + 剔除开关
+// ---------------------------------------------------------------------------
+
+test('R117B-7 今年实心品牌柱 + 去年中性灰柱 + 同比虚折线 + 均值虚线', () => {
+  assert.match(PERIOD, /itemStyle:\s*\{\s*color:\s*p\.brand/, '今年柱必须是品牌色')
+  assert.match(PERIOD, /itemStyle:\s*\{\s*color:\s*p\.neutral/, '去年同期柱必须是中性灰（不是第二个彩色）')
+  assert.match(PERIOD, /type:\s*'line'[\s\S]{0,400}type:\s*'dashed'/, '同比必须是虚折线')
+  assert.match(PERIOD, /markLine/, '必须叠加均值参考线')
+  assert.match(PERIOD, /animationDuration:\s*400/, '必须有 400ms 过渡动效')
+  assert.match(PERIOD, /axisPointer:\s*\{\s*type:\s*'cross'/, '悬浮必须是十字准星')
+})
+
+test('R117B-8 「剔除占比最高分类」开关由蓝图下发并触发重查', () => {
+  assert.match(RENDERER, /excludeOption/, '渲染器必须消费蓝图里的 exclude_top_option')
+  assert.match(RENDERER, /exclude-active|excludeActive/, '必须有开关状态')
+  assert.match(RENDERER, /emit\('toggle-exclude'\)/, '开关必须上抛事件')
+  assert.match(WORKSPACE, /excludeCategories\.value = excludeActive\.value \? \[\] : \[opt\.category\]/,
+    '剔除开关必须在「清空/加入该分类」之间切换')
+  assert.match(WORKSPACE, /exclude_categories:\s*excludeCategories\.value/, '必须把排除集合带给后端')
+})
+
+// ---------------------------------------------------------------------------
+// ⑤ 双向联动与行内展开
+// ---------------------------------------------------------------------------
+
+test('R117B-9 双向联动：图表高亮 ↔ 表格行高亮', () => {
+  assert.match(TABLE, /:on-row-mouseenter="onRowEnter"/, '表格行进入必须抛出 hover')
+  assert.match(TABLE, /lt-hover-row/, '必须有联动高亮样式')
+  assert.match(TABLE, /idx === props\.hoverIndex/, '高亮行必须由 hoverIndex 决定（与主图同源）')
+  assert.match(PERIOD, /host\.highlight\(0, idx\)/, '主图必须能接受外部高亮（表格 → 图表）')
+  assert.match(SHELL, /@hover="ws\.hoverAt"/, '工作台必须把 hover 写进统一状态')
+})
+
+test('R117B-10 行内展开：受控展开键 + 懒加载 + 明细表 + 查看详情', () => {
+  assert.match(TABLE, /:expanded-row-keys="expandedKeys"/, '展开态必须受控（与图表点击同源）')
+  assert.match(TABLE, /:expand-icon="false"/, '关闭默认展开图标（避免两套展开逻辑）')
+  assert.match(TABLE, /<template #expandedRow=/, '必须有展开行插槽')
+  assert.match(TABLE, /emit\('open-detail', drow\.raw\)/, '明细行必须能打开详情')
+  assert.match(TABLE, /drillLoading/, '必须显示明细加载态')
+  assert.match(WORKSPACE, /async function ensureDrill/, '必须懒加载明细')
+  assert.match(WORKSPACE, /drillCache\.has\(key\)/, '同一行明细必须缓存（避免重复请求）')
+  assert.match(WORKSPACE, /getAnalyticsDrillRecords/, '必须调用下钻接口')
+  assert.match(RENDERER, /onSelectPeriod/, '点击主图柱体必须自动展开对应行')
+})
+
+// ---------------------------------------------------------------------------
+// ⑥ 图文报告
+// ---------------------------------------------------------------------------
+
+test('R117B-11 报告弹窗：抬头 / 可编辑结论 / 2x 快照 / 对比表 / 双出口', () => {
+  assert.match(REPORT, /data-report-head/, '必须有报告抬头')
+  assert.match(REPORT, /t-textarea[\s\S]{0,200}data-report-conclusions/, '结论必须可编辑')
+  assert.match(REPORT, /data-report-figures/, '必须渲染图表快照')
+  assert.match(REPORT, /:src="s\.dataUrl"/, '快照必须用 data:image/png')
+  assert.match(REPORT, /data-report-table/, '必须渲染分期对比表')
+  assert.match(REPORT, /打印 \/ 另存为 PDF/, '必须有打印出口')
+  assert.match(REPORT, /导出 HTML 报告/, '必须有 HTML 导出出口')
+  assert.match(SHELL, /collectChartSnapshots\(2\)/, '快照必须是 2x 高清')
+})
+
+// ---------------------------------------------------------------------------
+// ⑦ 零硬编码色值
+// ---------------------------------------------------------------------------
+
+test('R117B-12 全分析目录零硬编码色值（打印墨色单列且必须是纯灰度）', () => {
+  const sources = collectSources(DIR)
+  assert.ok(sources.length >= 15, `分析目录文件数异常：${sources.length}`)
+  for (const src of sources) {
+    // 打印文档必须固化纸张色（iframe / 下载件拿不到主题变量），
+    // 因此只放行 `PRINT_INK` 这一段声明，其余文件一律零字面色值。
+    const code = stripComments(src).replace(
+      /const PRINT_INK = \{[\s\S]*?\} as const/,
+      'const PRINT_INK = {} as const',
+    )
+    const hex = code.match(HEX) || []
+    assert.deepEqual(hex, [], `发现硬编码色值 ${hex.join(',')}`)
+  }
+  // 打印墨色只允许中性灰（R=G=B），杜绝「彩色打印稿」
+  for (const v of PRINT_INK_VALUES) {
+    assert.match(v, /^#[0-9a-fA-F]{6}$/, `打印墨色必须是 6 位色值：${v}`)
+    const r = v.slice(1, 3)
+    const g = v.slice(3, 5)
+    const b = v.slice(5, 7)
+    assert.ok(r === g && g === b, `打印墨色必须是灰度（R=G=B），发现 ${v}`)
+  }
+})
+
+test('R117B-13 图表配色统一来自 chartTheme（禁止第二套色板）', () => {
+  const users = collectSources(DIR).filter((s) => /chartPalette\(/.test(s))
+  assert.ok(users.length >= 5, `至少 5 个文件必须用 chartPalette 取色，实际 ${users.length}`)
+  assert.match(CHART_HOST, /from '@\/views\/dailyAffairs\/chartTheme'/, '快照底色也必须走 chartTheme')
+  assert.match(CHART_HOST, /withAlpha/, '单色阶必须由 withAlpha 生成（不引入彩虹色）')
+})
+
+// ---------------------------------------------------------------------------
+// ⑧ Excel 导出（真实执行）
+// ---------------------------------------------------------------------------
+
+const SAMPLE_INPUT: AnalyticsExportInput = {
+  fileBaseName: 'test',
+  scopeLabel: '全局总览',
+  year: 2026,
+  granularity: 'month',
+  basisLabel: '价税合计',
+  metric: {
+    total_amount: 412345.67, amount: 380000, tax: 32345.67,
+    effective_tax_rate: 8.51, taxable_ratio: 96.2, invoice_count: 183,
+    file_count: 42, avg_amount: 2253.26, yoy_pct: 12.4, mom_pct: -3.1,
+    exception_count: 2,
+  },
+  tableRows: [
+    {
+      row_key: 'p:2026-01', period_key: '2026-01', label: '1月',
+      current: 120000.5, previous: 100000, diff: 20000.5,
+      yoy_pct: 20.0, mom_pct: null, count: 55, quantity: 1200, avg_unit_price: 100.0,
+    },
+    {
+      row_key: 'p:2026-02', period_key: '2026-02', label: '2月',
+      current: null as unknown as number, previous: 0, diff: 0,
+      yoy_pct: null, mom_pct: null, count: 0,
+    },
+  ],
+  tableTotal: {
+    row_key: 'p:__total__', label: '合计', current: 120000.5, previous: 100000,
+    diff: 20000.5, yoy_pct: 20, mom_pct: null, count: 55,
+  },
+  drillRecords: [
+    {
+      knowledge_id: 'k1', title: '电费.pdf', invoice_no: 'INV-001', invoice_date: '2026-01-05',
+      category: '电费发票', seller_name: '某某供电有限公司', seller_short: '供电',
+      tax: 1234.5, total_amount: 20000.5, plate_no: '',
+    },
+  ],
+  matrix: {
+    title: '各车牌支出矩阵（元）',
+    headers: ['对象', '1月', '2月'],
+    rows: [['渝A12345', 800, 900]],
+  },
+}
+
+test('R117B-14 导出恰好 2 个 Sheet，且表头与页面联动表一致', () => {
+  const sheets = buildWorkbookSheets(SAMPLE_INPUT)
+  assert.equal(sheets.length, 2, '必须只有 2 个 Sheet')
+  assert.equal(sheets[0].name, '当前视角对比汇总表')
+  assert.equal(sheets[1].name, '明细清单')
+  const header = sheets[0].rows[1].join('|')
+  for (const col of ['期间', '本期（元）', '同期（元）', '增减（元）', '同比', '环比', '票据数（张）']) {
+    assert.ok(header.includes(col), `汇总表必须有「${col}」列`)
+  }
+  // 电费场景带用量/均价列
+  assert.ok(header.includes('用量'), '有 quantity 时必须追加「用量」列')
+  assert.ok(header.includes('均价（元）'), '有 avg_unit_price 时必须追加「均价」列')
+})
+
+test('R117B-15 导出零 NaN / undefined / null（含缺失值行与合计行）', () => {
+  const sheets = buildWorkbookSheets(SAMPLE_INPUT)
+  const text = JSON.stringify(sheets)
+  assert.ok(!/NaN/.test(text), '不得出现 NaN')
+  assert.ok(!/undefined/.test(text), '不得出现 undefined')
+  assert.ok(!/null/.test(text), '不得出现 null')
+  // 合计行必须在最后
+  const rows = sheets[0].rows
+  const totalRow = rows.find((r) => r[0] === '合计')
+  assert.ok(totalRow, '必须有合计行')
+  assert.equal(totalRow![1], 120000.5, '合计本期金额必须正确')
+})
+
+test('R117B-16 明细清单为空时给一句可执行说明（不输出空表）', () => {
+  const rows = buildDrillSheet([])
+  assert.equal(rows.length, 2, '空明细必须只有表头 + 说明行')
+  assert.match(String(rows[1][0]), /暂无已展开的明细/, '必须说明为什么是空的')
+})
+
+test('R117B-17 文件名主体去掉非法字符', () => {
+  assert.equal(fileBaseNameOf('全局/总览 ', 2026, 'month'), '发票分析_全局总览_2026按月')
+})
+
+// ---------------------------------------------------------------------------
+// ⑨ 打印文档（真实执行）
+// ---------------------------------------------------------------------------
+
+test('R117B-18 A4 打印文档含关键参数与数据表', () => {
+  const html = buildAnalyticsPrintHtml({
+    companyName: '示例科技有限公司',
+    title: '全局总览发票支出分析',
+    scopeLabel: '全局总览',
+    year: 2026,
+    granularity: 'month',
+    basisLabel: '价税合计',
+    generatedAt: '2026-12-13 14:00',
+    conclusions: ['2026 年共 183 张有效发票。'],
+    snapshots: [{ id: 'w_primary', dataUrl: 'data:image/png;base64,AAA', width: 800, height: 320 }],
+    tableRows: SAMPLE_INPUT.tableRows,
+    tableTotal: SAMPLE_INPUT.tableTotal,
+    sourceLabel: '规则生成结论',
+  })
+  assert.match(html, /@page \{ size: A4 portrait/, '必须声明 A4 纵向')
+  assert.match(html, /width: 210mm/, '必须固定 A4 宽度')
+  assert.match(html, /示例科技有限公司/, '必须含公司抬头')
+  assert.match(html, /data:image\/png;base64,AAA/, '必须内嵌图表快照')
+  assert.match(html, /2026 年共 183 张有效发票/, '必须含结论正文')
+  assert.match(html, /合计/, '必须含合计行')
+  assert.ok(!/NaN/.test(html), '打印文档不得出现 NaN')
+})
+
+test('R117B-19 用户可编辑文本必须转义（防注入）', () => {
+  const html = buildAnalyticsPrintHtml({
+    companyName: '<script>alert(1)</script>',
+    title: 't',
+    scopeLabel: 's',
+    year: 2026,
+    granularity: 'month',
+    basisLabel: '价税合计',
+    generatedAt: 'now',
+    conclusions: ['<img src=x onerror=alert(1)>'],
+    snapshots: [],
+    tableRows: [],
+    tableTotal: null,
+    sourceLabel: '规则',
+  })
+  assert.ok(!/<script>alert/.test(html), '公司名必须被转义')
+  assert.ok(!/<img src=x onerror/.test(html), '结论必须被转义')
+  assert.equal(escapeHtml('<a href="x">&'), '&lt;a href=&quot;x&quot;&gt;&amp;')
+})
+
+// ---------------------------------------------------------------------------
+// ⑩ 状态机与接口契约
+// ---------------------------------------------------------------------------
+
+test('R117B-20 请求乱序保护：过期响应不得覆盖新状态', () => {
+  assert.match(WORKSPACE, /const mySeq = \+\+seq/, '必须为每次请求取序号')
+  assert.match(WORKSPACE, /if \(mySeq !== seq\) return/, '回调必须比对序号后丢弃过期响应')
+  // 失败时保留旧数据（不清空 → 不闪白屏）
+  const idx = WORKSPACE.indexOf('async function loadQuery')
+  const body = WORKSPACE.slice(idx, idx + 1200)
+  assert.ok(!/result\.value = null/.test(body), '失败时不得清空结果（避免整页闪白）')
+  assert.match(body, /errorMessage\.value =/, '失败必须写入可诊断的错误信息')
+})
+
+test('R117B-21 接口路径与后端 handler 完全一致（7 个端点）', () => {
+  const paths = [
+    'invoices/analytics/scopes',
+    'invoices/analytics/blueprint',
+    'invoices/analytics/blueprint/regenerate',
+    'invoices/analytics/query',
+    'invoices/analytics/drill-records',
+    'invoices/analytics/report-summary',
+  ]
+  for (const p of paths) {
+    assert.ok(API.includes(p), `接口层必须实现 /${p}`)
+  }
+  assert.match(API, /scope_key/, '必须传 scope_key')
+  assert.match(API, /granularity/, '必须传 granularity')
+  assert.match(API, /exclude_categories/, '必须传 exclude_categories')
+})
+
+test('R117B-22 工作台是「单页双栏」：左 192px 可收起 + 右独立滚动画布', () => {
+  assert.match(SHELL, /width:\s*192px/, '左栏必须 192px')
+  assert.match(SHELL, /is-collapsed[\s\S]{0,200}width:\s*0/, '必须支持收起')
+  assert.match(SHELL, /data-analytics-nav-toggle|@toggle-nav/, '必须有折叠入口')
+  assert.match(SHELL, /\.ssa__main\s*\{[\s\S]{0,200}flex-direction:\s*column/, '右侧必须是纵向主区')
+  assert.match(NAV, /data-analytics-scope-nav/, '左栏必须有锚点')
+})
+
+test('R117B-23 控制条 44px 且只有「AI 规划」是实心绿底（§10）', () => {
+  assert.match(BAR, /height:\s*44px/, '控制条必须 44px')
+  const solid = (BAR.match(/theme="primary"\s+variant="base"/g) || []).length
+  assert.equal(solid, 1, `实心主色按钮必须只有 1 个，实际 ${solid}`)
+  const outline = (BAR.match(/variant="outline"/g) || []).length
+  assert.equal(outline, 3, `其余 3 个动作必须是描边按钮，实际 ${outline}`)
+  for (const label of ['AI 规划', '导出对比表', '打印', '生成图文报告']) {
+    assert.ok(BAR.includes(label), `控制条必须有「${label}」`)
+  }
+})
+
+test('R117B-25 蓝图会话缓存 + 聚合与布局同源（widgets_override）', () => {
+  // 后端 117-B 已修「缓存命中把辅助位裁掉」的缺陷（sanitizeBlueprintStructural），
+  // 前端不再做补偿；但仍保留两条一致性保障：
+  assert.match(WORKSPACE, /const blueprintCache = reactive\(new Map/, '必须有蓝图会话缓存')
+  assert.match(WORKSPACE, /blueprintCache\.get\(key\)/, '二次进入同一视角不得重复请求蓝图')
+  assert.match(WORKSPACE, /blueprintCache\.set\(key, bp\)/, '拿到蓝图必须回填缓存')
+  assert.match(WORKSPACE, /widgets_override: widgetsOverride\(\)/, '聚合必须带上页面正在渲染的积木清单')
+  assert.match(WORKSPACE, /bp\.scope_key !== activeScopeKey\.value/, '跨视角的蓝图不得作为 override 传下去')
+  // 布局先定、聚合后取
+  const reloadIdx = WORKSPACE.indexOf('async function reloadAll')
+  const reloadBody = WORKSPACE.slice(reloadIdx, reloadIdx + 2200)
+  const idxBp = reloadBody.indexOf('await fetchBlueprint()')
+  const idxQuery = reloadBody.indexOf('await queryAnalytics(kbId')
+  assert.ok(idxBp > 0 && idxBp < idxQuery, '必须先取蓝图再聚合')
+})
+
+test('R117B-26 蓝图抽屉与异常抽屉尺寸：420px / 480px', () => {
+  assert.match(BLUEPRINT_DRAWER, /size="420px"/, '蓝图抽屉必须 420px')
+  assert.match(EX_DRAWER, /size="480px"/, '异常抽屉必须 480px')
+  assert.match(SHELL, /ws\.regenerateBlueprint/, '重规划必须走工作台动作')
+})

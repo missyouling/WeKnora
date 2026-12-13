@@ -1,12 +1,12 @@
-// 第 116.5 轮前端契约单测（深度修复 + 分类驱动动态视图）。
+// 第 116.5 轮前端契约单测（第 117-B 轮已随分析页重构同步迁移）。
 //
 // 覆盖：
 //   ① 历史卡三态语义色（红 > 黄 > 绿 优先级）
 //   ② 历史来源下拉动态含自定义分类（不再只看当前列表）
 //   ③ StandardChartCard 覆盖式 Loading 不卸载插槽（P0 白屏根因）
-//   ④ 4 种分类驱动视图 + 全文无「专项对比分析」
-//   ⑤ 异常 KPI 卡文案不重复
-//   ⑥ 零硬编码色值（延续锁定）
+//   ④ 蓝图 4 槽位 / 6 积木齐备（原「4 种分类驱动视图」的取代方案）
+//   ⑤ 分类下拉分组 → 左侧视角树（动态子分类）
+//   ⑥ 独立滚动容器 + 图表实例自愈（延续 P0 修复）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -19,6 +19,12 @@ const HIST = read('./InvoiceHistoryPanel.vue')
 const CHART_CARD = read('../../components/business/StandardChartCard.vue')
 const KPI_CARD = read('../../components/business/StandardAnalyticsKpiCard.vue')
 const KPI_GROUP = read('../../components/business/DashboardKpiGroup.vue')
+const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
+const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
+const SCOPE_NAV = read('../../components/business/analytics/AnalyticsScopeNav.vue')
+const CHART_HOST = read('../../components/business/analytics/useChartHost.ts')
+const API_TYPES = read('../../api/invoice-analytics.ts')
+const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
 
 function stripComments(src: string): string {
   return src
@@ -56,12 +62,8 @@ test('R116_5-2 三态色样式只用 --td-* 语义令牌', () => {
 // ---------------------------------------------------------------------------
 
 test('R116_5-3 来源下拉取分类字典而非仅当前列表', () => {
-  // 第 116.5 轮实现：复用既有的 `invoiceCategoryOptions`（与详情抽屉
-  // 「归属分类」下拉同源，由 loadInvoiceCategoryOptions 从
-  // listFleetCategories({scope:'invoice'}) 加载），而不是另起一份字典。
   assert.match(HIST, /invoiceCategoryOptions/, '必须复用分类字典')
   assert.match(HIST, /listFleetCategories\(\{\s*scope:\s*'invoice'/, '必须拉 invoice 全部分类')
-  // 并集：字典 ∪ 当前列表实际出现的 docType
   assert.match(HIST, /new Set<string>\(\[\.\.\.invoiceCategoryOptions\.value/, '必须是并集而非仅列表统计')
 })
 
@@ -80,10 +82,8 @@ test('R116_5-5 来源下拉保持 clearable:false 规范', () => {
 
 test('R116_5-6 ChartCard 插槽恒常驻，Loading 为覆盖遮罩', () => {
   const code = stripComments(CHART_CARD)
-  // 插槽必须在 loading 之外（不能包在 v-if 分支里）
   const slotIdx = code.indexOf('<slot />')
   assert.ok(slotIdx > 0, '必须有默认插槽')
-  // 检查插槽所在的 chart 容器没有 v-if
   const before = code.slice(Math.max(0, slotIdx - 260), slotIdx)
   assert.ok(!/v-if|v-else/.test(before), '插槽容器不得带 v-if/v-else（否则会被卸载）')
   assert.match(code, /sa-chart-card__overlay/, '必须有覆盖式遮罩类')
@@ -91,81 +91,94 @@ test('R116_5-6 ChartCard 插槽恒常驻，Loading 为覆盖遮罩', () => {
 })
 
 // ---------------------------------------------------------------------------
-// ④ 分类驱动视图
+// ④ 蓝图槽位与积木
 // ---------------------------------------------------------------------------
 
-test('R116_5-7 全文不存在「专项对比分析」', () => {
-  assert.ok(!PANEL.includes('专项对比分析'), '必须已移除「专项对比分析」标题')
+test('R116_5-7 全文不存在「专项对比分析」（不得回退到固定区块）', () => {
+  assert.ok(!PANEL.includes('专项对比分析'), '适配层不得出现「专项对比分析」')
+  assert.ok(!RENDERER.includes('专项对比分析'), '渲染器不得出现「专项对比分析」')
 })
 
-test('R116_5-8 四种视图模式齐备', () => {
-  assert.match(PANEL, /type ViewMode = 'all' \| 'multi' \| 'toll' \| 'single'/, '必须定义 4 种模式')
-  assert.match(PANEL, /const viewMode = computed/, '必须有 viewMode 计算')
+test('R116_5-8 6 种积木类型在类型层与渲染层一一对应', () => {
+  for (const t of [
+    'period_compare', 'multi_series_trend', 'dual_axis_metric',
+    'dimension_rank', 'breakdown_donut', 'linked_compare_table',
+  ]) {
+    assert.ok(API_TYPES.includes(t), `类型定义必须包含 ${t}`)
+    assert.ok(RENDERER.includes(t), `渲染器必须能渲染 ${t}`)
+  }
 })
 
-test('R116_5-9 各模式对应图表区块存在', () => {
-  assert.match(PANEL, /data-ia-tax-chart/, 'all 场景需税率图')
-  assert.match(PANEL, /data-ia-subcat-chart/, 'multi 场景需子分类月度图')
-  assert.match(PANEL, /data-ia-plate-chart/, 'toll 场景需车牌月度图')
-  assert.match(PANEL, /data-ia-quarter-chart/, 'single 场景需季度对比图')
+test('R116_5-9 每个积木都有真实图表/DOM 锚点（供 E2E 断言）', () => {
+  const anchors = [
+    ['widgets/PeriodCompareWidget.vue', 'data-period-compare-chart'],
+    ['widgets/MultiSeriesTrendWidget.vue', 'data-multi-series-chart'],
+    ['widgets/DualAxisMetricWidget.vue', 'data-dual-axis-chart'],
+    ['widgets/DimensionRankWidget.vue', 'data-dimension-rank'],
+    ['widgets/BreakdownDonutWidget.vue', 'data-breakdown-donut-chart'],
+    ['widgets/LinkedCompareTableWidget.vue', 'data-linked-compare-table'],
+  ] as const
+  for (const [file, anchor] of anchors) {
+    const src = read(`../../components/business/analytics/${file}`)
+    assert.ok(src.includes(anchor), `${file} 必须有锚点 ${anchor}`)
+  }
 })
 
-test('R116_5-10 通行费场景优先于多子分类判定', () => {
-  assert.match(PANEL, /TOLL_CATEGORY/, '必须有通行费分类常量')
-  const tollIdx = PANEL.indexOf("if (asCard.cardLabel === TOLL_CATEGORY) return 'toll'")
-  const multiIdx = PANEL.indexOf("return 'multi'")
-  assert.ok(tollIdx > 0 && multiIdx > tollIdx, 'toll 判定必须在 multi 之前')
+test('R116_5-10 页面不得为单一分类写死特判（通行费/单供应商均已由蓝图决策）', () => {
+  assert.ok(!/TOLL_CATEGORY/.test(PANEL), '不得在页面写死通行费分类常量')
+  assert.ok(!/TOLL_CATEGORY/.test(RENDERER), '不得在渲染器写死通行费分类常量')
+  // 死环防护在数据层：无构成数据时不画（而不是在页面里 `if 分类===x`）
+  assert.match(RENDERER, /case 'breakdown_donut':\s*\n\s*return !\(d\.breakdown \|\| \[\]\)\.length/,
+    '构成图必须按数据是否为空判空态')
 })
 
-test('R116_5-11 分类下拉按卡片分组', () => {
-  assert.match(PANEL, /categoryGroups/, '必须有分组数据')
-  assert.match(PANEL, /t-option-group/, '必须用分组下拉')
+test('R116_5-11 左侧视角树动态渲染子分类（替代写死的分组下拉）', () => {
+  assert.match(SCOPE_NAV, /entry\.node\.children/, '子分类必须来自接口返回的 children')
+  assert.match(SCOPE_NAV, /v-for="child in entry\.node\.children/, '必须遍历动态 children')
+  // 注释里出现分类名（解释为什么不写死）不算违规，只查代码体
+  assert.ok(!/电话费/.test(stripComments(SCOPE_NAV)), '不得写死任何分类名（否则新建分类看不到）')
+  assert.match(SCOPE_NAV, /data-scope-key/, '每个视角节点必须有锚点')
 })
 
-test('R116_5-12 单分类场景不再渲染 100% 单色环', () => {
-  // 环形只在 all/multi 渲染（单分类/通行费场景改渲染税率或车牌排行）
-  assert.match(PANEL, /if \(viewMode\.value === 'all' \|\| viewMode\.value === 'multi'\) renderCategory\(\)/,
-    '环形图只在 all/multi 渲染')
-  // 单分类场景改为渲染税率构成
-  assert.match(PANEL, /renderTaxInline\(\)/, 'single 场景必须有独立税率渲染')
+test('R116_5-12 环形图关闭内置 legend（旧版遮挡扇区的根因）', () => {
+  assert.match(DONUT, /legend:\s*\{\s*show:\s*false\s*\}/, '必须关闭 ECharts 内置 legend')
 })
 
 // ---------------------------------------------------------------------------
-// ⑤ 异常卡文案不重复
+// ⑤ 指标卡与其余打磨
 // ---------------------------------------------------------------------------
 
 test('R116_5-13 异常 KPI 卡不重复打印 sub', () => {
   assert.match(KPI_CARD, /hasBadges/, '必须有 hasBadges 判据')
-  // 底部 sub 与徽标区必须用同一判据
   assert.match(KPI_CARD, /v-if="sub && hasBadges"/, '底部 sub 必须用 hasBadges')
   const badgesCond = KPI_CARD.match(/const hasBadges = computed\(\s*\(\) => ([^)]+)\)/s)
   assert.ok(badgesCond, 'hasBadges 必须可解析')
   assert.match(badgesCond![1], /mom !== null/, 'hasBadges 必须排除 mom===null')
 })
 
-// ---------------------------------------------------------------------------
-// ⑥ 其余打磨与零硬编码
-// ---------------------------------------------------------------------------
-
-test('R116_5-14 快捷时间切换回显日期框', () => {
-  assert.match(PANEL, /onRangeChange[\s\S]{0,200}customRange\.value = resolveRange\(\)/,
-    '快捷切换必须回显日期')
+test('R116_5-14 时间筛选改为「年份 + 粒度」，不再有快捷区间与日期框', () => {
+  assert.ok(!/rangeKey/.test(PANEL), '适配层不得保留快捷时间分段')
+  assert.ok(!PANEL.includes('t-date-range-picker'), '适配层不得保留日期区间选择器')
+  assert.match(SHELL, /change-year/, '年份切换必须由控制条上抛')
+  assert.match(SHELL, /change-granularity/, '粒度切换必须由控制条上抛')
 })
 
-test('R116_5-15 色阶按金额降序分配', () => {
-  assert.match(PANEL, /按总金额降序|sort\(\(a, b\) => b\[1\] - a\[1\]\)/, '必须按金额降序排序')
+test('R116_5-15 排行顺序由后端决定，前端不得再排序', () => {
+  assert.ok(!/\.sort\(/.test(DONUT), '构成图不得在前端排序（后端已按金额降序）')
+  const rank = read('../../components/business/analytics/widgets/DimensionRankWidget.vue')
+  assert.ok(!/\.sort\(/.test(rank), '排行不得在前端排序（否则与导出/表格口径不一致）')
 })
 
-test('R116_5-16 面板零硬编码色值', () => {
-  const code = stripComments(PANEL)
-  const hex = code.match(/#[0-9a-fA-F]{6}\b/g) || []
-  assert.equal(hex.length, 0, `不得硬编码色值，发现 ${hex.join(',')}`)
+test('R116_5-16 适配层零硬编码色值', () => {
+  const hex = stripComments(PANEL).match(/#[0-9a-fA-F]{6}\b/g) || []
+  assert.deepEqual(hex, [], `不得硬编码色值，发现 ${hex.join(',')}`)
 })
 
-test('R116_5-17 分析面板有独立滚动容器', () => {
-  assert.match(PANEL, /data-ia-scroll/, '必须有滚动容器锚点')
-  assert.match(PANEL, /\.ia-scroll\s*\{[\s\S]{0,300}overflow-y:\s*auto/, '滚动容器必须 overflow-y:auto')
-  assert.match(PANEL, /\.ia-scroll\s*\{[\s\S]{0,300}min-height:\s*0/, '必须有 min-height:0（flex 收缩前提）')
+test('R116_5-17 工作台有独立滚动容器（flex:1 + min-height:0）', () => {
+  assert.match(SHELL, /data-analytics-canvas/, '必须有画布滚动锚点')
+  assert.match(SHELL, /\.ssa__scroll\s*\{[\s\S]{0,300}overflow-y:\s*auto/, '画布必须 overflow-y:auto')
+  assert.match(SHELL, /\.ssa__scroll\s*\{[\s\S]{0,300}min-height:\s*0/, '必须有 min-height:0（flex 收缩前提）')
+  assert.match(SHELL, /\.ssa__scroll\s*\{[\s\S]{0,120}flex:\s*1/, '画布必须 flex:1 吃掉剩余高度')
 })
 
 test('R116_5-18 历史页挂载同源状态条', () => {
@@ -174,8 +187,9 @@ test('R116_5-18 历史页挂载同源状态条', () => {
   assert.match(HIST, /runningFiles/, '状态条数据必须来自共享轮询')
 })
 
-test('R116_5-19 图表实例失效时自动重建', () => {
-  assert.match(PANEL, /function ensureChart/, '必须有 ensureChart')
-  assert.match(PANEL, /isDisposed\(\)/, '必须检查 isDisposed')
-  assert.match(PANEL, /getDom\(\) !== el/, '必须检查 DOM 是否更换')
+test('R116_5-19 图表实例失效时自动重建（ensureChart 三条判据）', () => {
+  assert.match(CHART_HOST, /function ensure\(\)/, '必须有统一 ensure()')
+  assert.match(CHART_HOST, /isDisposed\(\)/, '必须检查 isDisposed')
+  assert.match(CHART_HOST, /getDom\(\) !== node/, '必须检查 DOM 是否更换')
+  assert.match(CHART_HOST, /clientWidth <= 0/, '必须拒绝 0 尺寸容器（否则建出死实例）')
 })

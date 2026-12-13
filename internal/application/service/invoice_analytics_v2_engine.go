@@ -207,8 +207,20 @@ func periodKeyOf(date, granularity string, year int) string {
 
 // validateDimension 校验维度名（防注入 + 白名单）。
 //
-// 返回用于 SQL 的表达式片段。自定义维度走 `inv->'fields'->>$n`（参数化键名），
-// 派生维度走固定列。任何不合法输入返回空串（调用方据此跳过该 widget）。
+// 返回用于 SQL 的表达式片段。
+//
+// **重要（第 117-B 轮修复）**：本函数返回的片段会被拼进
+// `analyticsDimAggSQL` / `analyticsMultiSeriesSQL` 的 `scoped` 子查询里，
+// 而这两处的输入是 CTE `dedup`（列名已扁平化：cat / seller / plate / tax_rate / fields），
+// **不再是**原始的 `knowledges k` 与 `jsonb_array_elements(...) inv`。
+// 旧实现返回 `k.custom_metadata->>...` / `inv->'fields'->>...`，真机直接报
+// `missing FROM-clause entry for table "k"` 与 `column "inv" does not exist`，
+// 导致所有维度类积木（排行 / 构成 / 多序列 / 下钻维度筛选）静默返回空。
+//
+// 防注入约束不变：
+//   - 派生维度走固定列名（白名单内，无拼接）；
+//   - 自定义字段先过正则 `^[a-zA-Z0-9_]+$`，再过该视角字段白名单，
+//     键名才拼进 `fields->>'%s'`。
 func validateDimension(dim string, allowedFields map[string]struct{}) (expr string, ok bool) {
 	dim = strings.TrimSpace(dim)
 	if dim == "" {
@@ -217,13 +229,15 @@ func validateDimension(dim string, allowedFields map[string]struct{}) (expr stri
 	if col, isDerived := analyticsDerivedDims[dim]; isDerived {
 		switch col {
 		case "cat":
-			return `COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category',''))`, true
+			return `COALESCE(cat,'')`, true
 		case "seller":
-			return `COALESCE(inv->>'seller_name','')`, true
+			return `COALESCE(seller,'')`, true
 		case "plate":
-			return `COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号','')`, true
+			return `COALESCE(plate,'')`, true
 		case "rate":
-			return `COALESCE(inv->>'tax_rate','')`, true
+			// tax_rate 是 numeric 且缺省为 -1（不是 NULL），直接转文本会得到 "-1"；
+			// 负值统一视为「未知税率」，交给外层 COALESCE 归入「未分类」。
+			return `(CASE WHEN tax_rate >= 0 THEN tax_rate::text ELSE '' END)`, true
 		}
 	}
 	// 自定义字段：正则 + 白名单双闸。
@@ -233,8 +247,8 @@ func validateDimension(dim string, allowedFields map[string]struct{}) (expr stri
 	if _, ok := allowedFields[dim]; !ok {
 		return "", false
 	}
-	// 键名用占位符传入（`->$n`），不拼字符串 —— 即使正则被绕过也无法注入。
-	return fmt.Sprintf(`COALESCE(inv->'fields'->>'%s','')`, dim), true
+	// 键名用 `fields`（已在 CTE 中扁平化）取，且键名经过双重校验。
+	return fmt.Sprintf(`COALESCE(fields->>'%s','')`, dim), true
 }
 
 // analyticsBaseCTE 构造所有查询共用的基础 CTE **列表**（不含 `WITH` 关键字）。
@@ -272,7 +286,10 @@ func analyticsBaseCTE() string {
     COALESCE((inv->>'duplicate')::boolean, false) AS dup,
     COALESCE(k.custom_metadata->>'extract_status','') AS est,
     COALESCE(k.parse_status,'') AS pst,
-    inv->'items' AS items
+    inv->'items' AS items,
+    -- fields 一并扁平化：维度聚合（排行/构成/多序列/下钻）只在这层 CTE 上跑，
+    -- 拿不到原始 inv 别名；自定义维度必须通过这一列取值（第 117-B 轮修复）。
+    inv->'fields' AS fields
   FROM knowledges k
   CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
   WHERE k.deleted_at IS NULL
