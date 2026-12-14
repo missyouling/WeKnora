@@ -3,10 +3,10 @@
 
   ============================ 三条渲染铁律 ============================
 
-  ① **主图 7 列 + 联动表 5 列，严格等高 300px、顶部对齐**：
-     旧版是「主图通栏 + 表通栏」上下排。1500px 宽下主图被拉成 1500×320 的
-     扁平长条（柱间距 120px，读不出趋势），表格再单独吃掉一屏。
-     并排后「趋势 ↔ 证据」在同一视线内，比例本身在说话：趋势是主角。
+  ① **主图 + 联动表严格 6:6（50/50）、等高 300px、顶部对齐**：
+     旧版是「主图通栏 + 表通栏」上下排，1500px 宽下主图被拉成扁平长条。
+     并排后「趋势 ↔ 证据」在同一视线内；比例取 6:6 而不是 7:5，
+     是为了与第 2 行次级洞察（同为 6:6）共用一条中缝 —— 上下三线笔直对齐。
 
   ② **图表容器恒驻 DOM**：数据为空时传空结构而不是 `v-if` 掉组件 ——
      ECharts 实例绑在 DOM 上，节点一被移除就永久白屏（116.5 轮事故）。
@@ -15,7 +15,7 @@
   ③ **交互全部向上抛**：hover / 点行 / 切视角都 emit 给工作台，
      积木本身不持有跨组件状态，保证「图表高亮 ↔ 表格高亮」只有一份真相。
 
-  窄屏：<= 1100px 时 7:5 与 6:6 全部折成单列（1280 仍保持并排）。
+  窄屏：<= 1100px 时主区与次级全部折成单列（1280 仍保持并排）。
 -->
 <template>
   <div class="bp" data-analytics-blueprint>
@@ -205,6 +205,8 @@ const props = withDefaults(defineProps<{
   pinnedViews?: AnalyticsWidgetView[]
   /** 当前粒度（主图标题随粒度变化）。 */
   granularity?: string
+  /** 当前视角分类名（双轴图标题按计量语义映射）。 */
+  category?: string
 }>(), {
   loading: false,
   showPrevYear: true,
@@ -214,6 +216,7 @@ const props = withDefaults(defineProps<{
   excludeActive: false,
   pinnedViews: () => [],
   granularity: 'month',
+  category: '',
 })
 
 const emit = defineEmits<{
@@ -286,7 +289,7 @@ const primaryTitle = computed(() => {
 const primaryMeta = computed(() => {
   const view = primary.value
   if (!view) return '元'
-  if (view.widget.type === 'dual_axis_metric') return '元 · 右轴用量'
+  if (view.widget.type === 'dual_axis_metric') return `元 · 右轴${dualAxisUnit.value}`
   if (view.widget.type === 'multi_series_trend') return '元'
   return props.showPrevYear ? '元 · 灰柱为去年同期' : '元'
 })
@@ -320,7 +323,7 @@ function auxTitle(view: AnalyticsWidgetView): string {
     if (dim === 'plate_no') return '车牌占比'
     return '分类占比'
   }
-  if (view.widget.type === 'dual_axis_metric') return '电量与均价'
+  if (view.widget.type === 'dual_axis_metric') return dualAxisTitle.value
   if (view.widget.type === 'multi_series_trend') {
     return dim === 'plate_no' ? '车牌通行费' : '多对象走势'
   }
@@ -347,6 +350,35 @@ function top5Share(view: AnalyticsWidgetView): number | null {
   return (top5 / total) * 100
 }
 
+/** 当前视角的分类名（用于把「用量」映射成行业语义词）。 */
+const scopeCategory = computed(() => props.category || '')
+
+/**
+ * 双轴图标题：按计量语义映射，绝不写死「电量与均价」。
+ *
+ * 旧版四张辅助卡统一叫「电量与均价」，于是在油费视角显示「电量」——
+ * 油费根本没有电量。标题必须说该视角自己的计量对象。
+ */
+const dualAxisTitle = computed(() => {
+  const c = scopeCategory.value
+  if (/电费/.test(c)) return '电量与金额'
+  if (/油费/.test(c)) return '油量与金额'
+  if (/水费|气费/.test(c)) return '用量与金额'
+  if (/快递|办公|电话|收据/.test(c)) return '数量与金额'
+  // 整卡（能耗 / 其它票据 / 全局）：卡内混合多种计量，用中性词
+  return '用量与金额'
+})
+
+/** 双轴右轴的单位语义（与标题同源）。 */
+const dualAxisUnit = computed(() => {
+  const c = scopeCategory.value
+  if (/电费/.test(c)) return '用电量'
+  if (/油费/.test(c)) return '加油量'
+  if (/水费|气费/.test(c)) return '用量'
+  if (/快递|办公|电话|收据/.test(c)) return '数量'
+  return '用量'
+})
+
 /** 辅助卡说明：集中度写成「前5占 91.8%」（不出现 CR5）。 */
 function auxMeta(view: AnalyticsWidgetView): string {
   if (view.widget.type === 'dimension_rank' || view.widget.type === 'breakdown_donut') {
@@ -354,7 +386,7 @@ function auxMeta(view: AnalyticsWidgetView): string {
     if (share !== null) return `前5占 ${share.toFixed(1)}%`
     return '元'
   }
-  if (view.widget.type === 'dual_axis_metric') return '元 · 右轴用量'
+  if (view.widget.type === 'dual_axis_metric') return `元 · 右轴${dualAxisUnit.value}`
   return '元'
 }
 
@@ -460,10 +492,13 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
   gap: 12px;
 }
 
-/* 主分析区：7 : 5 并排，等高（卡片自身 300px = 头 28 + 间距 8 + 画布 240 + 内边距 24） */
+/* 主分析区：6 : 6 严格对称（第 117-B3 轮由 7:5 改回 50/50）。
+   为什么必须是 6:6 而不是 7:5：第 2 行次级洞察是 6:6，两行比例不同时
+   中缝会错开 40~60px，视觉上像「两套网格硬拼在一起」。
+   统一 50/50 后，上下两行的左边、中缝、右边三线笔直对齐。 */
 .bp__main {
   display: grid;
-  grid-template-columns: 7fr 5fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-items: stretch;
 }

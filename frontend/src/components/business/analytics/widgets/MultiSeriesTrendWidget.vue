@@ -25,8 +25,8 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { EChartsCoreOption } from 'echarts'
 import type { AnalyticsWidgetData } from '@/api/invoice-analytics'
-import { chartPalette } from '@/views/dailyAffairs/chartTheme'
-import { useChartHost, axisMoney, withAlpha } from '../useChartHost'
+import { categoricalColor, chartPalette } from '@/views/dailyAffairs/chartTheme'
+import { useChartHost, axisMoney } from '../useChartHost'
 
 const props = withDefaults(defineProps<{
   widgetId: string
@@ -60,12 +60,12 @@ function buildOption(): EChartsCoreOption {
   const p = chartPalette()
   const labels = props.data.labels || []
   const series = (props.data.series || []).filter((s) => !hidden.has(s.name))
-  // 单色阶：第一条最深（最值得看），后续逐级变浅 —— 不使用多色。
-  const alphas = [1, 0.78, 0.62, 0.48, 0.36, 0.26]
+  // 多色分类板（第 117-B3 轮）：车牌/子分类必须靠色相分辨，不能靠深浅。
+  // 第一条仍是品牌绿（最值得看的对象），后续按色相拉开。
   return {
     animationDuration: 400,
     animationDurationUpdate: 350,
-    color: series.map((_, i) => withAlpha(p.brand, alphas[i] ?? 0.2)),
+    color: series.map((_, i) => categoricalColor(i)),
     grid: { left: 4, right: 8, top: 26, bottom: 0, containLabel: true },
     tooltip: {
       trigger: 'axis',
@@ -100,7 +100,8 @@ function buildOption(): EChartsCoreOption {
       smooth: true,
       symbol: 'circle',
       symbolSize: 4,
-      lineStyle: { width: i === 0 ? 2 : 1.5 },
+      lineStyle: { width: i === 0 ? 2 : 1.5, color: categoricalColor(i) },
+      itemStyle: { color: categoricalColor(i) },
       emphasis: { focus: 'series' },
     })),
   }

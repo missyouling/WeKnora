@@ -1,0 +1,248 @@
+// 第 117-B3 轮前端契约单测：精准抛光与穿透交互修复。
+//
+// 覆盖（对应交付指令 §三.1 要求锁定的 7 项）：
+//   ① 一级胶囊不含「历史记录」，整页无「按分类下钻」下拉
+//   ② 主区 6:6 + 次级 6:6 共用中缝；滚动条槽位预留
+//   ③ 指标条 60px 双行、四格基线对齐
+//   ④ 高区分度多色分类色板（环形图 / 多序列图）
+//   ⑤ 快递费 / 油费不出现「不含电费」与「电量与均价」
+//   ⑥ 月度突增打开明细抽屉而非单文件详情
+//   ⑦ 详情穿透带真实 extract_status
+//
+// 全部为静态契约断言（读源码字符串）。真正的几何/像素验证由 `d117b3.mjs` 承担。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
+
+const DIR = path.resolve(HERE, '../../components/business/analytics')
+const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
+const SCOPE_BAR = read('../../components/business/analytics/AnalyticsScopeBar.vue')
+const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
+const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
+const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
+const SERIES = read('../../components/business/analytics/widgets/MultiSeriesTrendWidget.vue')
+const RANK = read('../../components/business/analytics/widgets/DimensionRankWidget.vue')
+const EX_DRAWER = read('../../components/business/analytics/overlays/AnalyticsExceptionDrawer.vue')
+const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
+const THEME = read('../dailyAffairs/chartTheme.ts')
+const MGMT = read('./InvoiceManagement.vue')
+
+/** 剥离三种注释（HTML / 块 / 行），只保留代码体。 */
+function stripComments(src: string): string {
+  return src
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '')
+}
+
+function collectSources(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name)
+    if (statSync(full).isDirectory()) collectSources(full, out)
+    else if (/\.(vue|ts)$/.test(name)) out.push(readFileSync(full, 'utf8'))
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// ① 视角栏清理
+// ---------------------------------------------------------------------------
+
+test('R117B3-1 一级胶囊过滤掉「历史记录」等非分析卡片', () => {
+  const code = stripComments(SCOPE_BAR)
+  // 必须有过滤函数，且按 key + label 双判据（后端 key 可能是 history / card:...-history）
+  assert.match(code, /function isAnalyticCard/, '必须有 isAnalyticCard 过滤函数')
+  assert.match(code, /NON_ANALYTIC_KEYS/, '必须有非分析卡片 key 白名单（反向排除）')
+  assert.match(code, /历史记录/, '必须按 label 兜底排除（后端可能换 key）')
+  // 一级与子分类都要过滤
+  const hits = (code.match(/filter\(isAnalyticCard\)/g) || []).length
+  assert.ok(hits >= 2, `一级与子分类都必须过滤，实际 ${hits} 处`)
+})
+
+test('R117B3-2 彻底删除「按分类下钻」下拉选择器', () => {
+  const code = stripComments(SCOPE_BAR)
+  assert.ok(!/t-select/.test(code), '视角条不得再放下拉选择器')
+  assert.ok(!/drillOptions|drillValue|onDrill/.test(code), '下钻下拉的数据与回调必须一并删除')
+  assert.ok(!/按分类下钻/.test(code), '不得再有「按分类下钻」文案')
+  // 全局总览下第二段留空（靠右侧分类对比表点行下钻）
+  assert.match(code, /hasSecond\s*=\s*computed\(\(\)\s*=>\s*children\.value\.length > 0\)/,
+    '第二段只由「有子分类」决定')
+})
+
+// ---------------------------------------------------------------------------
+// ② 6:6 网格与对齐
+// ---------------------------------------------------------------------------
+
+test('R117B3-3 主区与次级洞察同为 6:6（共用一条中缝）', () => {
+  const code = stripComments(RENDERER)
+  // 两处都必须是对称两列
+  const grids = (code.match(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/g) || []).length
+  assert.ok(grids >= 2, `主区与次级都必须 6:6，实际 ${grids} 处`)
+  assert.ok(!/7fr 5fr/.test(code), '不得残留 7:5 比例')
+  // 两处 gap 必须一致（否则中缝宽度不同，仍然错位）
+  assert.ok((code.match(/gap:\s*12px/g) || []).length >= 2, '两行间距必须都是 12px')
+})
+
+test('R117B3-4 画布预留滚动条槽位，指标条与卡片右边界齐平', () => {
+  assert.match(SHELL, /scrollbar-gutter:\s*stable/, '画布必须预留滚动条槽位')
+  assert.match(STRIP, /scrollbar-gutter:\s*stable/, '指标条必须同样预留（否则右边缘差一条滚动条）')
+})
+
+test('R117B3-5 指标条 60px 双行：标签行 16px + 数值行 24px', () => {
+  assert.match(STRIP, /height:\s*60px/, '指标条必须 60px')
+  assert.match(STRIP, /\.ms__row--top\s*\{[\s\S]{0,80}height:\s*16px/, '标签行固定 16px')
+  assert.match(STRIP, /\.ms__row--value\s*\{[\s\S]{0,80}height:\s*24px/, '数值行固定 24px')
+  // 两行都不得换行（换行会把 60px 撑破）
+  assert.match(STRIP, /\.ms__row\s*\{[\s\S]{0,160}white-space:\s*nowrap/, '两行都必须禁止换行')
+  // 数值必须加粗 + 等宽数字
+  assert.match(STRIP, /\.ms__value\s*\{[\s\S]{0,200}font-weight:\s*600/, '主数值必须半粗')
+  assert.match(STRIP, /\.ms__value\s*\{[\s\S]{0,240}tabular-nums/, '主数值必须等宽数字')
+  // 第 1 行左侧标签、右侧徽标
+  assert.match(STRIP, /\.ms__row--top\s*\{[\s\S]{0,120}justify-content:\s*space-between/,
+    '标签与徽标必须在同一行两端')
+})
+
+// ---------------------------------------------------------------------------
+// ③ 多色分类色板
+// ---------------------------------------------------------------------------
+
+test('R117B3-6 chartTheme 提供 8 色商务分类色板（低饱和、色相拉开）', () => {
+  assert.match(THEME, /categorical:\s*string\[\]/, '必须声明 categorical 字段')
+  assert.match(THEME, /export function categoricalColor/, '必须提供越界安全的取色函数')
+  // 8 色齐备
+  const block = THEME.slice(THEME.indexOf('categorical: ['), THEME.indexOf('],', THEME.indexOf('categorical: [')) + 2)
+  const colors = block.match(/#[0-9a-fA-F]{6}/g) || []
+  assert.equal(colors.length, 8, `分类色板必须 8 色，实际 ${colors.length}`)
+  assert.equal(new Set(colors).size, 8, '分类色板不得有重复色')
+  // 首色是品牌绿
+  assert.equal(colors[0].toLowerCase(), '#07c05f', '首色必须是品牌绿')
+  // 越界必须循环而不是返回 undefined
+  assert.match(THEME, /% n\) \+ n\) % n/, '取色必须做越界循环')
+})
+
+test('R117B3-7 环形图与多序列图改用分类色板（不再单色阶深浅）', () => {
+  for (const [name, src] of [['BreakdownDonutWidget', DONUT], ['MultiSeriesTrendWidget', SERIES]] as const) {
+    assert.match(src, /categoricalColor/, `${name} 必须用 categoricalColor 取色`)
+    assert.ok(!/withAlpha\(p\.brand/.test(stripComments(src)), `${name} 不得再用品牌色透明度分档`)
+  }
+  // 环形图扇区之间用画布色留缝（多色相邻靠缝隙切分，不靠描边色）
+  assert.match(DONUT, /borderColor:\s*p\.canvas/, '扇区缝隙必须用画布色')
+})
+
+// ---------------------------------------------------------------------------
+// ④ 文案无串味
+// ---------------------------------------------------------------------------
+
+test('R117B3-8 「不含电费」只在包含电费的视角出现', () => {
+  // 后端对所有视角都下发同一个 exclude_top_option，前端必须按视角分类收紧
+  assert.match(WORKSPACE, /const scopeCategories = computed/, '必须计算当前视角的分类集合')
+  assert.match(WORKSPACE, /if \(!scopeCategories\.value\.has\(opt\.category\)\) return null/,
+    '剔除分类不在本视角时必须隐藏开关')
+})
+
+test('R117B3-9 双轴图标题按计量语义映射，禁止写死「电量与均价」', () => {
+  const code = stripComments(RENDERER)
+  assert.ok(!/电量与均价/.test(code), '不得再写死「电量与均价」')
+  assert.match(code, /dualAxisTitle/, '必须有 dualAxisTitle 映射')
+  assert.match(code, /电量与金额/, '电费视角必须叫「电量与金额」')
+  assert.match(code, /油量与金额/, '油费视角必须叫「油量与金额」')
+  assert.match(code, /数量与金额/, '快递等计件分类必须叫「数量与金额」')
+  // 右轴单位同源
+  assert.match(code, /dualAxisUnit/, '右轴单位必须与标题同源')
+  assert.match(code, /用电量/, '电费右轴必须是「用电量」')
+  assert.match(code, /加油量/, '油费右轴必须是「加油量」')
+})
+
+test('R117B3-10 供应商排行重名时回退完整名称', () => {
+  assert.match(RANK, /const nameCount = computed/, '必须统计简称出现次数')
+  assert.match(RANK, /function displayName/, '必须有 displayName 消歧函数')
+  const fn = RANK.slice(RANK.indexOf('function displayName'), RANK.indexOf('function displayName') + 400)
+  assert.match(fn, /dup \? \(item\.name/, '重名时必须回退到完整名称')
+  assert.match(RANK, /displayName\(item\)/, '模板必须用 displayName 渲染')
+  // Hover 始终给完整名称
+  assert.match(RANK, /:title="`\$\{item\.name\}/, 'Hover 必须显示完整名称')
+})
+
+// ---------------------------------------------------------------------------
+// ⑤ 穿透 Bug
+// ---------------------------------------------------------------------------
+
+test('R117B3-11 月度突增：元信息写「视角 · 月份」，点击开明细抽屉', () => {
+  assert.match(EX_DRAWER, /function isSpike/, '必须识别 monthly_spike')
+  assert.match(EX_DRAWER, /function metaText/, '必须有元信息映射')
+  const meta = EX_DRAWER.slice(EX_DRAWER.indexOf('function metaText'), EX_DRAWER.indexOf('function metaText') + 500)
+  assert.match(meta, /scopeLabel/, '突增元信息必须带视角名')
+  assert.match(meta, /item\.date/, '突增元信息必须带异常月份')
+  assert.ok(!/未分类/.test(meta.split('return')[0]), '突增分支不得落进「未分类」')
+  // 按钮文案区分
+  assert.match(EX_DRAWER, /查看当月明细/, '突增项的按钮必须是「查看当月明细」')
+
+  // 工作台：突增必须走明细抽屉，不走单文件详情
+  assert.match(SHELL, /async function openSpikeMonth/, '必须有 openSpikeMonth')
+  const handler = SHELL.slice(SHELL.indexOf('async function onHandleException'), SHELL.indexOf('async function openSpikeMonth'))
+  assert.match(handler, /item\.kind === 'monthly_spike'/, '必须单独分流月度突增')
+  assert.match(handler, /openSpikeMonth\(item\)/, '突增必须调用 openSpikeMonth')
+  const spikeFn = SHELL.slice(SHELL.indexOf('async function openSpikeMonth'), SHELL.indexOf('async function onRegenerate'))
+  assert.match(spikeFn, /ws\.toggleRow/, '必须复用 toggleRow 的懒加载通道')
+  assert.match(spikeFn, /drillVisible\.value = true|drillVisible\.value = Boolean/, '必须打开明细抽屉')
+})
+
+test('R117B3-12 详情穿透必须带真实 extract_status（不得空串）', () => {
+  const fn = MGMT.slice(MGMT.indexOf('function onAnalyticsOpenDetail'), MGMT.indexOf('function onAnalyticsOpenDetail') + 2400)
+  // 优先回查列表真实行
+  assert.match(fn, /invoiceRows\.value\.find/, '必须先按 knowledgeId 回查列表真实行')
+  assert.match(fn, /r\.knowledgeId === record\.knowledge_id/, '回查键必须是 knowledgeId')
+  // 兜底也不得是空串（空串会让 statusOf 落到 pending → 待提取）
+  assert.ok(!/extractStatus:\s*''/.test(fn), '兜底状态不得为空串（会显示「待提取」）')
+  assert.match(fn, /extractStatus:\s*'success'/, '兜底必须是 success（分析明细只出现在已提取记录上）')
+})
+
+test('R117B3-13 供应商穿透：先解析归属分类，解析不到改开明细抽屉', () => {
+  assert.match(WORKSPACE, /async function resolveSellerCategory/, '必须有归属分类解析')
+  assert.match(WORKSPACE, /async function openSellerDrill/, '必须有供应商明细抽屉兜底')
+  const resolve = WORKSPACE.slice(WORKSPACE.indexOf('async function resolveSellerCategory'),
+    WORKSPACE.indexOf('async function resolveSellerCategory') + 1400)
+  assert.match(resolve, /cats\.size === 1/, '分类唯一才返回，跨分类必须返回 null')
+  assert.match(resolve, /dimension: 'seller_name'/, '必须按 seller_name 维度取数')
+
+  const handler = SHELL.slice(SHELL.indexOf('async function onDrillSeller'), SHELL.indexOf('async function onDrillSeller') + 1600)
+  assert.match(handler, /activeCat/, '必须先判断是否已在具体子分类')
+  assert.match(handler, /resolveSellerCategory/, '全局/整卡必须先解析归属分类')
+  assert.match(handler, /openSellerDrill/, '解析不到必须改开明细抽屉（绝不跳空表）')
+  assert.match(handler, /emit\('drill', \{ seller, category: cat \}\)/, '解析到分类必须带分类跳转')
+})
+
+test('R117B3-14 页面穿透：先 switchCard 再覆盖子标签（不被默认值重置）', () => {
+  const fn = MGMT.slice(MGMT.indexOf('function onAnalyticsDrill'), MGMT.indexOf('function onAnalyticsDrill') + 2600)
+  // 必须走 switchCard（连带处理税率筛选/列重建等副作用）
+  assert.match(fn, /switchCard\(cardKey\)/, '必须走 switchCard 而不是直接赋 activeCard')
+  assert.ok(!/activeCard\.value = cardKey/.test(fn), '不得直接赋值 activeCard（会漏掉切卡副作用）')
+  // 覆盖必须发生在 switchCard 之后
+  const idxSwitch = fn.indexOf('switchCard(cardKey)')
+  const idxSub = fn.indexOf('activeSubTab.value = payload.category')
+  assert.ok(idxSwitch > 0 && idxSub > idxSwitch, '子标签覆盖必须放在 switchCard 之后（否则被默认值重置）')
+  // 供应商穿透必须清空日期（否则被近一月挡住 → 空表）
+  assert.match(fn, /dateRange\.value = \[\]/, '供应商/关键词穿透必须清空日期范围')
+})
+
+// ---------------------------------------------------------------------------
+// ⑥ 零硬编码色值（延续既有铁律）
+// ---------------------------------------------------------------------------
+
+test('R117B3-15 全分析目录仍零硬编码色值', () => {
+  const sources = collectSources(DIR)
+  assert.ok(sources.length >= 18, `分析目录文件数异常：${sources.length}`)
+  for (const src of sources) {
+    const code = stripComments(src).replace(
+      /const PRINT_INK = \{[\s\S]*?\} as const/,
+      'const PRINT_INK = {} as const',
+    )
+    const hex = code.match(/#[0-9a-fA-F]{6}\b/g) || []
+    assert.deepEqual(hex, [], `发现硬编码色值 ${hex.join(',')}`)
+  }
+})

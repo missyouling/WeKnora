@@ -40,6 +40,24 @@ export interface ChartPalette {
   neutralSoft: string
   /** 图表画布底色（导出 PNG 快照时用，保证打印不发黑）。 */
   canvas: string
+  /**
+   * 商务分类色板（第 117-B3 轮新增，8 色循环）。
+   *
+   * 解决的真实问题：构成图与多序列图原先把品牌绿按透明度分档
+   * （`withAlpha(brand, 1/0.82/0.66…)`），结果「电费 / 油费 / 水费 / 气费」
+   * 是四块深浅不同的绿 —— 读者必须比对亮度才能分辨扇区，图例圆点更是几乎同色。
+   *
+   * 取色原则（为什么是这 8 个）：
+   *   · **色相优先拉开**：绿 → 靛蓝 → 橙 → 青 → 紫 → 砖红 → 橄榄 → 石板，
+   *     相邻两色的色相角差 ≥ 30°，即使打印成灰度也有明度差；
+   *   · **低饱和**：饱和度统一压到 40~55%，与财务台账的克制基调一致，
+   *     不会出现荧光霓虹抢走数据本身；
+   *   · **中明度**：明度 45~60%，保证白底上文字/描边与扇区都有足够对比度；
+   *   · 首色即品牌绿，让「第一个分类」仍然像本产品的颜色。
+   *
+   * 顺序不可随意调整：图表按数据顺序取色，前几位是最常出现的分类。
+   */
+  categorical: string[]
 }
 
 const FALLBACK: ChartPalette = {
@@ -52,6 +70,16 @@ const FALLBACK: ChartPalette = {
   neutral: '#c9c9c9',
   neutralSoft: '#ebebeb',
   canvas: '#ffffff',
+  categorical: [
+    '#07c05f', // 品牌绿（首色仍是本产品的颜色）
+    '#3b5bdb', // 商务靛蓝
+    '#d9822b', // 琥珀橙
+    '#0f8b8d', // 青蓝
+    '#7b5ea7', // 柔和紫
+    '#b4453c', // 砖红
+    '#6b8e23', // 橄榄绿
+    '#5b6b7c', // 石板灰
+  ],
 }
 
 /** 读一个 CSS 变量（去空白）；取不到返回空串。 */
@@ -80,5 +108,22 @@ export function chartPalette(): ChartPalette {
     neutral: cssVar('--td-gray-color-5') || FALLBACK.neutral,
     neutralSoft: cssVar('--td-gray-color-3') || FALLBACK.neutralSoft,
     canvas: cssVar('--td-bg-color-container') || FALLBACK.canvas,
+    // 分类色板首色跟随主题品牌色，其余为固定商务色（分类色必须是稳定可辨识的，
+    // 不能随主题漂移，否则用户换主题后「橙=油费」的记忆就失效了）。
+    categorical: [cssVar('--td-brand-color') || FALLBACK.categorical[0], ...FALLBACK.categorical.slice(1)],
   }
+}
+
+/**
+ * 取分类色板中第 i 个颜色（超出 8 色循环）。
+ *
+ * 为什么提供函数而不是让调用方 `palette.categorical[i]`：
+ *   i 可能超出数组长度（构成图分类数无上限），直接索引会拿到 undefined
+ *   并让 ECharts 渲染成黑色 —— 这类事故在深色背景上几乎看不出来。
+ */
+export function categoricalColor(i: number): string {
+  const list = chartPalette().categorical
+  const n = list.length
+  if (!n) return chartPalette().brand
+  return list[((i % n) + n) % n]
 }

@@ -23,7 +23,7 @@
         @click="emit('select', i)"
       >
         <span class="dr-rank">{{ i + 1 }}</span>
-        <span class="dr-name">{{ item.label || item.name }}</span>
+        <span class="dr-name">{{ displayName(item) }}</span>
         <span class="dr-amount">{{ fmtMoney(item.amount) }}</span>
         <span class="dr-ratio">{{ fmtPct(item.ratio) }}</span>
         <!-- 进度条压在行底：不占额外高度，但仍能一眼看出份额差 -->
@@ -47,6 +47,32 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'select', index: number): void }>()
 
 const items = computed<AnalyticsRankItem[]>(() => props.data.rank_items || [])
+
+/**
+ * 重名消歧（第 117-B3 轮）。
+ *
+ * 真实问题：油费发票的供应商排行里出现两行「中石油」—— 它们其实是
+ * 「中石油重庆分公司」与「中石油四川分公司」，后端 `seller_short` 把
+ * 地区后缀截掉了。看起来像重复脏数据，用户无法区分也无法判断该点哪个。
+ *
+ * 处理：先统计简称出现次数；重复的那些**回退到完整名称**（`item.name`）。
+ * 不在这里做「智能截断」或加序号 —— 那会制造出并不存在的公司名。
+ */
+const nameCount = computed(() => {
+  const map = new Map<string, number>()
+  for (const it of items.value) {
+    const label = it.label || it.name
+    map.set(label, (map.get(label) || 0) + 1)
+  }
+  return map
+})
+
+/** 行显示名：重名时用完整名称，否则用后端给的简称。 */
+function displayName(item: AnalyticsRankItem): string {
+  const label = item.label || item.name
+  const dup = (nameCount.value.get(label) || 0) > 1
+  return dup ? (item.name || label) : label
+}
 
 /** 进度条宽度按占比截断到 100%（后端 ratio 已是 0~100）。 */
 function barWidth(ratio: number): string {

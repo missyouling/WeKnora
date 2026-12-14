@@ -110,10 +110,10 @@ test('R117B-2 适配层只做转发（不含任何取数/图表逻辑）', () =>
 // ② 紧凑指标条
 // ---------------------------------------------------------------------------
 
-test('R117B-3 指标条为 50px 单行 4 格，带竖直分隔', () => {
+test('R117B-3 指标条为 60px 双行 4 格，带竖直分隔', () => {
   assert.equal((STRIP.match(/data-metric-cell="/g) || []).length, 4, '必须 4 格')
-  // 第 117-B2 轮：64px 卡片式 → 50px 扁平条（去掉圆角外框与上下内边距）
-  assert.match(STRIP, /height:\s*50px/, '高度必须 50px（告别 140px 巨型卡）')
+  // 第 117-B3 轮：50px 单行 → 60px 双行（标签行 + 数值行，四格基线对齐）
+  assert.match(STRIP, /height:\s*60px/, '高度必须 60px（告别 140px 巨型卡）')
   assert.match(STRIP, /grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/, '必须 4 等分栅格')
   assert.match(STRIP, /border-left:\s*1px solid var\(--td-component-stroke\)/, '必须有细竖线分隔')
 })
@@ -133,9 +133,10 @@ test('R117B-4 异常格：0 项显示绿色「正常」且不可点，>0 显示�
 // ③ 蓝图画布对称性
 // ---------------------------------------------------------------------------
 
-test('R117B-5 主区 7:5 并排 + 次级 6:6 对称（第 117-B2 轮布局）', () => {
-  // 主图 + 联动表并排（7fr : 5fr），彻底治好通栏拉伸的空洞感
-  assert.match(RENDERER, /grid-template-columns:\s*7fr 5fr/, '主区必须是 7:5 并排')
+test('R117B-5 主区 6:6 并排 + 次级 6:6 对称（第 117-B3 轮布局）', () => {
+  // 第 117-B3 轮：7:5 → 6:6，与次级洞察共用同一条中缝（上下三线笔直对齐）
+  assert.match(RENDERER, /\.bp__main\s*\{[\s\S]{0,200}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+    '主区必须是 6:6 并排')
   // 次级洞察仍是对称两列；只有一个时铺满
   assert.match(RENDERER, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, '次级必须是 2 列对称')
   assert.match(RENDERER, /is-full[\s\S]{0,160}grid-column:\s*span 2/, '单辅助位必须铺满两列')

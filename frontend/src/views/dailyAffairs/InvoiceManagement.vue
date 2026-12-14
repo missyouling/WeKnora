@@ -990,24 +990,41 @@ function onAnalyticsDrill(payload: {
   }
 
   // ② 找到该分类所属卡片并切过去
+  //
+  // 必须走 `switchCard` 而不是直接赋 `activeCard`：切卡片要连带处理
+  // 税率筛选清空、列重建、overview 刷新等一整套副作用，直接赋值会留下
+  // 上一张卡片的状态（例如通行费的税率筛选仍生效 → 列表被看不见的条件过滤）。
   const target = payload.category
     ? invoiceCards.value.find((c) => !c.system && (c.tabs || []).includes(payload.category!))
     : null
   const cardKey = payload.cardId || target?.key || DEFAULT_CARD_KEY
-  activeCard.value = cardKey
+  switchCard(cardKey)
+
+  // ③ 强制覆盖子标签与筛选 —— 必须放在 switchCard **之后**。
+  //
+  // switchCard 末尾会把 activeSubTab 重置为该卡片的默认子分类、日期重置为
+  // 「近一月」。穿透的目标分类（如 `水费发票`）通常不是默认子分类，
+  // 若先设置再切卡，会被默认值覆盖掉 → 列表落到默认分类 + 近一月，
+  // 表现就是「跳过去是一张空表、且没有高亮标签」。
   if (payload.category) {
     activeSubTab.value = payload.category
     filterInvoiceType.value = payload.category
   }
+
+  // ④ 日期范围：只有明确指定月份才限定；否则**清空**。
+  //
+  // 供应商穿透常常发生在历史月份，被「近一月」挡住就是空表。
+  // 清空后由用户自己收窄，比猜一个区间更可靠。
   if (payload.month) {
-    // 该月首末日（用当年）
     const y = new Date().getFullYear()
     const mm = String(payload.month).padStart(2, '0')
     const lastDay = new Date(y, payload.month, 0).getDate()
     dateRange.value = [`${y}-${mm}-01`, `${y}-${mm}-${String(lastDay).padStart(2, '0')}`]
+  } else if (payload.seller || payload.keyword) {
+    dateRange.value = []
   }
 
-  // ③ 供应商 / 票号 → 填搜索框（保留当前时间与分类范围）
+  // ⑤ 供应商 / 票号 → 填搜索框
   const kw = payload.seller || payload.keyword || ''
   if (kw) keyword.value = kw
   MessagePlugin.success(kw ? `已跳转并按「${kw}」筛选` : '已跳转至对应发票列表')
@@ -1030,6 +1047,30 @@ function onAnalyticsOpenDetail(record: AnalyticsDrillRecord) {
     MessagePlugin.warning('该记录缺少源文件标识，无法打开详情')
     return
   }
+  /**
+   * 优先复用列表里**同一 knowledgeId 的真实行**（第 117-B3 轮修复）。
+   *
+   * 为什么必须回查而不是就地合成：详情抽屉的「提取状态」来自 `statusOf(row)`，
+   * 它读的是 `row.extractStatus`。就地合成的行只能填 `''`，`extractStatusOf`
+   * 遇到空值一律落到 `pending` → 抽屉显示「待提取」，而列表里同一张票明明
+   * 是绿色「提取成功」。同一张票两处状态矛盾，是比「信息少」严重得多的缺陷。
+   *
+   * 回查成本为零：`invoiceRows` 就是列表已归一好的行（含记录级 extract_status），
+   * 且分析页的数据范围与列表同源。
+   */
+  const hit = invoiceRows.value.find((r) => r.knowledgeId === record.knowledge_id)
+  if (hit) {
+    // 票号/分类以分析记录为准（它可能来自某个未加载进当前列表的分类视角），
+    // 但状态、文件信息、明细一律沿用真实行。
+    void openDetail({
+      ...hit,
+      invoiceNo: record.invoice_no || hit.invoiceNo,
+      invoiceDate: record.invoice_date || hit.invoiceDate,
+      invoiceType: record.category || hit.invoiceType,
+      category: record.category || hit.category,
+    })
+    return
+  }
   const row: InvoiceRow = {
     rowKey: `analytics-${record.knowledge_id}-${record.invoice_no || ''}`,
     knowledgeId: record.knowledge_id,
@@ -1037,7 +1078,9 @@ function onAnalyticsOpenDetail(record: AnalyticsDrillRecord) {
     fileType: '',
     parseStatus: 'completed',
     summaryStatus: '',
-    extractStatus: '',
+    // 回查失败时的兜底：分析明细只出现在「已提取出数据」的记录上，
+    // 因此记录级状态必然是 success（空串会让抽屉误显示「待提取」）。
+    extractStatus: 'success',
     kind: 'invoice',
     invoiceNo: record.invoice_no || '',
     invoiceDate: record.invoice_date || '',

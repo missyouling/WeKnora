@@ -214,8 +214,40 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     () => widgetViews.value.find((v) => v.widget.type === 'linked_compare_table') || null,
   )
 
-  /** 主图上的「剔除占比最高分类」开关配置。 */
-  const excludeOption = computed(() => primaryView.value?.widget.exclude_top_option || null)
+  /**
+   * 当前视角**实际包含**的分类名集合。
+   *
+   * 用来判断某个「剔除开关」是否与该视角相关。三种视角的包含关系：
+   *   · module:all  → 全部一级卡片下的全部分类
+   *   · card:{id}   → 该卡片下的全部分类
+   *   · cat:{name}  → 只有它自己
+   */
+  const scopeCategories = computed<Set<string>>(() => {
+    const out = new Set<string>()
+    const node = activeScope.value
+    if (!node) return out
+    const walk = (n: AnalyticsScopeNode) => {
+      if (n.category) out.add(n.category)
+      for (const c of n.children || []) walk(c)
+    }
+    walk(node)
+    return out
+  })
+
+  /**
+   * 主图上的「剔除占比最高分类」开关配置。
+   *
+   * 必须加一道「该分类确实在本视角范围内」的过滤：后端对**所有**视角都下发
+   * 同一个 `exclude_top_option`（固定为全库占比最高的分类，实测恒为电费）。
+   * 结果在「油费发票」「快递费」这类单分类视角里也显示「不含电费」——
+   * 而那个视角里根本没有电费，开关是纯粹的误导（点开数字也不会变）。
+   */
+  const excludeOption = computed(() => {
+    const opt = primaryView.value?.widget.exclude_top_option || null
+    if (!opt) return null
+    if (!scopeCategories.value.has(opt.category)) return null
+    return opt
+  })
 
   /** 当前是否已处于剔除状态。 */
   const excludeActive = computed(
@@ -543,6 +575,66 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     await ensureDrill(row, dimension)
   }
 
+  /**
+   * 打开「某供应商」的票据明细抽屉（第 117-B3 轮）。
+   *
+   * 用途：从全局总览 / 整卡点击供应商排行时，该供应商可能横跨多个子分类，
+   * 无法确定「该切到哪个分类」。此时直接把它的票据摊开在抽屉里，
+   * 用户既能看到真实发票，也能逐条点「查看详情」。
+   *
+   * 复用 `ensureDrill` 的缓存通道（key 带 seller 前缀），不新增取数路径。
+   */
+  async function openSellerDrill(name: string): Promise<boolean> {
+    const seller = String(name || '').trim()
+    if (!seller) return false
+    const row: AnalyticsTableRow = {
+      row_key: `seller:${seller}`,
+      dimension_value: seller,
+      label: seller,
+      current: 0,
+      previous: 0,
+      diff: 0,
+      yoy_pct: null,
+      mom_pct: null,
+      count: 0,
+    }
+    await toggleRow(row, 'seller_name')
+    return Boolean(expandedRowKey.value)
+  }
+
+  /**
+   * 解析某供应商在当前视角下的**唯一归属分类**（第 117-B3 轮）。
+   *
+   * 为什么需要：从全局总览点供应商跳列表时，若不知道它属于哪个子分类，
+   * 就会落到「默认子标签 + 近一月日期」的空表 —— 用户看到「暂无数据」，
+   * 以为数据丢了。这里取该供应商的前 50 条票据，若分类唯一则直接用它；
+   * 跨多个分类（如同时有油费与电费）时返回 null，由调用方改走明细抽屉。
+   */
+  async function resolveSellerCategory(name: string): Promise<string | null> {
+    const kbId = opts.kbId()
+    const seller = String(name || '').trim()
+    if (!kbId || !seller) return null
+    try {
+      const records = await getAnalyticsDrillRecords(kbId, {
+        scopeKey: activeScopeKey.value,
+        granularity: granularity.value,
+        year: year.value,
+        dimension: 'seller_name',
+        dimensionValue: seller,
+        excludeCategories: excludeCategories.value,
+        limit: 50,
+      })
+      const cats = new Set<string>()
+      for (const r of records) {
+        const c = String(r.category || '').trim()
+        if (c) cats.add(c)
+      }
+      return cats.size === 1 ? [...cats][0] : null
+    } catch {
+      return null
+    }
+  }
+
   /** 已缓存的全部明细（导出「明细清单」Sheet 用）。 */
   function cachedDrillRecords(): AnalyticsDrillRecord[] {
     const out: AnalyticsDrillRecord[] = []
@@ -710,6 +802,7 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     tableView,
     excludeOption,
     excludeActive,
+    scopeCategories,
     tableRows,
     tableTotal,
     hasData,
@@ -752,6 +845,8 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     regenerateBlueprint,
     ensureDrill,
     toggleRow,
+    openSellerDrill,
+    resolveSellerCategory,
     cachedDrillRecords,
   }
 }

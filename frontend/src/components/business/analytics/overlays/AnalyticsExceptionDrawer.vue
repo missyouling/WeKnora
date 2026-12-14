@@ -42,9 +42,10 @@
           <p class="ex__title" :title="item.title">{{ item.title || '（无文件名）' }}</p>
           <p class="ex__reason">{{ item.reason || '—' }}</p>
           <footer class="ex__row-foot">
-            <span class="ex__meta">{{ item.category || '未分类' }} · {{ item.invoice_no || '无票号' }}</span>
+            <!-- 月度突增没有单张票：元信息给「视角 · 月份」，不再显示「未分类 · 无票号」 -->
+            <span class="ex__meta">{{ metaText(item) }}</span>
             <t-button size="small" variant="text" data-exception-handle
-              @click="emit('handle', item)">查看处理</t-button>
+              @click="emit('handle', item)">{{ isSpike(item) ? '查看当月明细' : '查看处理' }}</t-button>
           </footer>
         </article>
       </div>
@@ -60,6 +61,8 @@ const props = defineProps<{
   visible: boolean
   exceptions: AnalyticsExceptionItem[]
   counts: AnalyticsExceptionCounts
+  /** 当前视角名（月度突增的元信息要写「哪个视角的哪个月」）。 */
+  scopeLabel?: string
 }>()
 
 const emit = defineEmits<{
@@ -81,6 +84,33 @@ const filtered = computed(() => {
   if (active.value === 'all') return props.exceptions || []
   return (props.exceptions || []).filter((e) => e.kind === active.value)
 })
+
+/**
+ * 是否是「月度突增」。
+ *
+ * 它是**期间级**异常：由「某月金额 >= 年内月均 × 1.8」判定出来，
+ * 天然没有单张票的 `knowledge_id`。旧版把它和单票异常混在一条渲染路径里，
+ * 于是元信息显示「未分类 · 无票号」，点「查看处理」还会去调单文件详情接口
+ * 并报「该记录缺少源文件标识」。
+ */
+function isSpike(item: AnalyticsExceptionItem): boolean {
+  return item.kind === 'monthly_spike'
+}
+
+/**
+ * 行元信息。
+ *
+ * 单票异常：分类 · 票号（原样保留）。
+ * 月度突增：视角名 · 异常月份 —— 这两个信息才能定位「去看哪个月的票」。
+ */
+function metaText(item: AnalyticsExceptionItem): string {
+  if (isSpike(item)) {
+    const scope = props.scopeLabel || '当前视角'
+    const month = item.date || '异常月份'
+    return `${scope} · ${month}`
+  }
+  return `${item.category || '未分类'} · ${item.invoice_no || '无票号'}`
+}
 
 function kindLabel(kind: string): string {
   const map: Record<string, string> = {

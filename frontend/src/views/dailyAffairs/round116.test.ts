@@ -163,8 +163,8 @@ test('R116-11 指标条为 4 格紧凑条，不再用 4 张巨型 KPI 卡', () =
     (PANEL.match(/<StandardAnalyticsKpiCard/g) || []).length, 0,
     '适配层不得再渲染 KPI 卡（已由指标条承接）',
   )
-  // 第 117-B2 轮：64px 卡片式 → 50px 扁平条（首屏要同时容纳控制头 + 指标条 + 主图）
-  assert.match(METRIC_STRIP, /height:\s*50px/, '指标条高度必须是 50px')
+  // 第 117-B3 轮：50px 单行 → 60px 精致双行（标签行 + 数值行，四格基线对齐）
+  assert.match(METRIC_STRIP, /height:\s*60px/, '指标条高度必须是 60px')
 })
 
 test('R116-12 分析中台零硬编码色值（配色必须来自 chartTheme / --td-* 令牌）', () => {

@@ -18,10 +18,18 @@ import { chartPalette } from './chartTheme'
 test('chartPalette：无 DOM 时回落到主题默认值（不得为空串）', () => {
   const c = chartPalette()
   for (const [k, v] of Object.entries(c)) {
+    if (Array.isArray(v)) continue // categorical 是数组，单独校验
     assert.equal(typeof v, 'string', `${k} 必须是字符串`)
     assert.ok(v.trim().length > 0, `${k} 不得为空串`)
     assert.match(v, /^#[0-9a-fA-F]{6}$/, `${k} 必须是 6 位十六进制色值，实际 ${v}`)
   }
+  // 分类色板（第 117-B3 轮）：8 色、首色为品牌绿、且两两不同
+  assert.equal(c.categorical.length, 8, '分类色板必须是 8 色')
+  for (const v of c.categorical) {
+    assert.match(v, /^#[0-9a-fA-F]{6}$/, `分类色必须是 6 位色值，实际 ${v}`)
+  }
+  assert.equal(c.categorical[0], c.brand, '分类首色必须是品牌绿')
+  assert.equal(new Set(c.categorical).size, 8, '分类色板不得有重复色')
   // 主色就是项目主题绿
   assert.equal(c.brand, '#07c05f')
   assert.notEqual(c.brand, '#0052d9', '不得再回落到旧品牌蓝')

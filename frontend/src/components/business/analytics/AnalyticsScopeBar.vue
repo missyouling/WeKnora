@@ -12,8 +12,9 @@
   三条硬约束：
     ① 高度恒 32px、单行：`overflow-x:auto` + `flex-wrap:nowrap`，
        子分类再多也只横向滚动，不把控制头撑成两行（否则首屏被吃掉）。
-    ② 选中「全部」时右侧不是子分类，而是一个紧凑的分类下钻下拉
-       （`clearable:false`：视角是分析前提，允许清空会出现「无视角但图还在」）。
+    ② 选中「全部」时第二段**留空**：全局下钻靠右侧「分类对比」表点行完成，
+       不再放一个「按分类下钻」下拉 —— 它与一级卡片 → 子分类胶囊是同一件事的
+       第二种表达，两条路径并存只会让用户犹豫「到底该点哪个」。
     ③ 键一律直接透传后端下发的 `scope_key`，前端不拼 `card:` / `cat:` 前缀 ——
        键的权威在后端（新建分类要立刻可见）。
 -->
@@ -50,14 +51,6 @@
       <span v-if="!topLevels.length" class="sv__empty">
         {{ loading ? '正在读取视角…' : '当前知识库暂无发票数据' }}
       </span>
-
-      <!-- 第二段：分类下钻下拉（选中「全部」时） -->
-      <t-select
-        v-else-if="hasSecond" :value="drillValue" :options="drillOptions"
-        size="small" class="sv__drill" :clearable="false"
-        placeholder="按分类下钻" data-analytics-scope-drill
-        @change="onDrill"
-      />
     </div>
   </div>
 </template>
@@ -80,12 +73,28 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ (e: 'select', key: string): void }>()
 
+/**
+ * 非分析卡片（不进视角胶囊）。
+ *
+ * `历史记录` 是一张**业务操作卡**（上传历史 + 失败重试），它的 `scope_key`
+ * 里没有任何可分析数据（实测 invoice_count = 0）。放进分析视角条会造成
+ * 两个后果：① 点进去是一屏空图；② 它与「视角」不是同一类概念，混在一起
+ * 让一级胶囊的语义变得不可预测。
+ */
+const NON_ANALYTIC_KEYS = new Set(['history', 'card:invoice-card-history', 'module:history'])
+
+function isAnalyticCard(node: AnalyticsScopeNode): boolean {
+  if (NON_ANALYTIC_KEYS.has(node.key)) return false
+  if (/历史记录/.test(node.label || '')) return false
+  return true
+}
+
 /** 一级视角（根的子节点；根自身即「全部」时补在最前）。 */
 const topLevels = computed<AnalyticsScopeNode[]>(() => {
   const root = props.root
   if (!root) return []
   // 后端根节点就是 module:all（「全部」），它的 children 才是一级卡片。
-  return [root, ...(root.children || [])]
+  return [root, ...(root.children || []).filter(isAnalyticCard)]
 })
 
 /** 当前选中的一级卡片（决定第二段展示子分类还是下钻下拉）。 */
@@ -110,35 +119,11 @@ const activeTop = computed<AnalyticsScopeNode | null>(() => {
 const children = computed<AnalyticsScopeNode[]>(() => {
   const top = activeTop.value
   if (!top || top.key === props.root?.key) return []
-  return top.children || []
+  return (top.children || []).filter(isAnalyticCard)
 })
 
-/** 是否需要第二段（有子分类，或选中「全部」需要下钻入口）。 */
-const hasSecond = computed(() => {
-  if (children.value.length) return true
-  return props.activeKey === (props.root?.key || 'module:all')
-})
-
-/** 下钻下拉的选项：全部一级卡片下的全部分类（扁平，按卡片分组标签）。 */
-const drillOptions = computed(() => {
-  const out: { label: string; value: string }[] = []
-  for (const top of topLevels.value) {
-    for (const child of top.children || []) {
-      out.push({ label: `${top.label} · ${child.label}`, value: child.key })
-    }
-  }
-  return out
-})
-
-/** 下拉当前值：选中「全部」时为空（不显示具体分类）。 */
-const drillValue = computed(() =>
-  children.value.some((c) => c.key === props.activeKey) ? props.activeKey : undefined,
-)
-
-function onDrill(v: any) {
-  const key = String(v || '')
-  if (key) emit('select', key)
-}
+/** 是否需要第二段（仅当有子分类；全局总览下不再有下钻下拉）。 */
+const hasSecond = computed(() => children.value.length > 0)
 
 /** 金额紧凑写法：≥1 亿用亿、≥1 万用万，其余整数。 */
 function compact(v: number): string {
@@ -251,7 +236,6 @@ function childTitle(node: AnalyticsScopeNode): string {
   border-color: var(--td-brand-color);
 }
 
-.sv__drill { flex-shrink: 0; width: 168px; }
 .sv__empty {
   flex-shrink: 0;
   font-size: 12px;

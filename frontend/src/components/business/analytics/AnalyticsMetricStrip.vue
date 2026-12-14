@@ -1,50 +1,61 @@
 <!--
-  50px 扁平指标条（第 117-B2 轮，由 66px 卡片式压缩而来）。
+  60px 精致双行指标条（第 117-B3 轮重做）。
 
-  形态定版：**单行扁平条 + 4 格 1px 竖线分隔 + 上下 1px 细边**。
+  ============================ 为什么推翻上一版 ============================
 
-  为什么再去掉「卡片框感」：
-    上一版是 64px 的圆角描边卡片 —— 它仍然是「4 张卡拼成 1 张卡」，
-    外框 + 内框 + 每格 6px 上下内边距，加起来 66px 只承载 4 个数字。
-    本轮改为一条**贴边扁条**（无圆角外框、上下各 1px 细线），
-    高度压到 50px：首屏因此能同时容纳「控制头 + 指标条 + 主图 + 表格」。
+  上一版是「标签 + 主数值 + 徽标全部塞一行、baseline 对齐」的 50px 扁条。
+  真机截图暴露两个问题：
+    · 四格内容长度差异大（`¥423.4万` vs `1,086张`），baseline 对齐后
+      徽标位置参差，视觉上像「四个不同组件硬拼」；
+    · 只有一行，标签与数值靠字号区分，信息层级弱 —— 数字没有成为主角。
 
-  四格信息（严格按此文案，见 `.interface-design/system.md` 文案词典）：
-    ① 总支出   主金额 + 同行同比/环比徽标
-    ② 进项税额 主金额 + 同行税率注释
-    ③ 发票张数 数量 + 同行均额注释
-    ④ 异常核查 0 项 → 绿色「正常」（不可点）｜>0 → 告警「N 项 ›」（可点开抽屉）
+  本轮改为**每格两行、内部左对齐**：
+    第 1 行：12px 浅灰标签（左） + 11px 轻量徽标（右，如 `同比 +38.4%`）
+    第 2 行：20px 半粗等宽主数值（tabular-nums）
+  四格的标签行与数值行各自严格同一基线（靠固定行高 + 整格垂直居中实现），
+  扫视时数字连成一条水平带。
+
+  高度 60px = 标签行 16 + 间隙 4 + 数值行 24 + 上下内边距。
 -->
 <template>
   <section class="ms" data-analytics-metric-strip>
     <!-- ① 总支出 -->
     <div class="ms__cell" data-metric-cell="total">
-      <span class="ms__label">总支出</span>
-      <span class="ms__value">{{ money(metric.total_amount) }}</span>
-      <span v-if="metric.yoy_pct !== null" class="ms__delta" :class="toneClass(metric.yoy_pct)">
-        同比 {{ growth(metric.yoy_pct) }}
-      </span>
-      <span v-if="metric.mom_pct !== null" class="ms__delta" :class="toneClass(metric.mom_pct)">
-        环比 {{ growth(metric.mom_pct) }}
-      </span>
+      <div class="ms__row ms__row--top">
+        <span class="ms__label">总支出</span>
+        <span v-if="metric.yoy_pct !== null" class="ms__badge" :class="toneClass(metric.yoy_pct)">
+          同比 {{ growth(metric.yoy_pct) }}
+        </span>
+      </div>
+      <div class="ms__row ms__row--value">
+        <span class="ms__value">{{ money(metric.total_amount) }}</span>
+      </div>
     </div>
 
     <!-- ② 进项税额 -->
     <div class="ms__cell" data-metric-cell="tax">
-      <span class="ms__label">进项税额</span>
-      <span class="ms__value">{{ money(metric.tax) }}</span>
-      <span v-if="metric.effective_tax_rate !== null" class="ms__delta">
-        税率 {{ rate(metric.effective_tax_rate) }}
-      </span>
+      <div class="ms__row ms__row--top">
+        <span class="ms__label">进项税额</span>
+        <span v-if="metric.effective_tax_rate !== null" class="ms__badge">
+          税率 {{ rate(metric.effective_tax_rate) }}
+        </span>
+      </div>
+      <div class="ms__row ms__row--value">
+        <span class="ms__value">{{ money(metric.tax) }}</span>
+      </div>
     </div>
 
     <!-- ③ 发票张数 -->
     <div class="ms__cell" data-metric-cell="count">
-      <span class="ms__label">发票张数</span>
-      <span class="ms__value">{{ countText }}</span>
-      <span v-if="metric.avg_amount !== null" class="ms__delta">
-        均 {{ money(metric.avg_amount) }}
-      </span>
+      <div class="ms__row ms__row--top">
+        <span class="ms__label">发票张数</span>
+        <span v-if="metric.avg_amount !== null" class="ms__badge">
+          均 {{ money(metric.avg_amount) }}
+        </span>
+      </div>
+      <div class="ms__row ms__row--value">
+        <span class="ms__value">{{ countText }}</span>
+      </div>
     </div>
 
     <!-- ④ 异常核查 -->
@@ -56,16 +67,21 @@
       :title="count === 0 ? '当前视角未发现异常票据' : '查看异常明细'"
       @click="emit('open-exceptions')"
     >
-      <span class="ms__label">异常核查</span>
-      <span v-if="count === 0" class="ms__value ms__value--ok" data-metric-exception-clean>
-        正常
-      </span>
-      <template v-else>
-        <span class="ms__value ms__value--warn" data-metric-exception-count>
-          {{ count }} 项
+      <div class="ms__row ms__row--top">
+        <span class="ms__label">异常核查</span>
+        <span v-if="count > 0" class="ms__badge is-warn-text">{{ breakdownText }}</span>
+      </div>
+      <div class="ms__row ms__row--value">
+        <span v-if="count === 0" class="ms__value ms__value--ok" data-metric-exception-clean>
+          正常
         </span>
-        <span class="ms__arrow" aria-hidden="true" />
-      </template>
+        <template v-else>
+          <span class="ms__value ms__value--warn" data-metric-exception-count>
+            {{ count }} 项
+          </span>
+          <span class="ms__arrow" aria-hidden="true" />
+        </template>
+      </div>
     </button>
   </section>
 </template>
@@ -84,7 +100,19 @@ const emit = defineEmits<{ (e: 'open-exceptions'): void }>()
 /** 异常总数（以后端计数为准，不信 metric_strip 的冗余字段）。 */
 const count = computed(() => Number(props.exceptionCounts?.total) || 0)
 
-/** 张数：千分位 + 「张」单位压在同一行。 */
+/** 异常构成（第 1 行右侧，替代旧版第 3 行的长句）。 */
+const breakdownText = computed(() => {
+  const c = props.exceptionCounts
+  if (!c || count.value === 0) return ''
+  const parts: string[] = []
+  if (c.extract_failed) parts.push(`提取 ${c.extract_failed}`)
+  if (c.duplicate) parts.push(`重复 ${c.duplicate}`)
+  if (c.missing_fields) parts.push(`缺失 ${c.missing_fields}`)
+  if (c.monthly_spike) parts.push(`突增 ${c.monthly_spike}`)
+  return parts.join(' · ')
+})
+
+/** 张数：千分位 + 「张」单位。 */
 const countText = computed(() => {
   const n = Number(props.metric.invoice_count) || 0
   return `${n.toLocaleString('zh-CN')}张`
@@ -114,7 +142,7 @@ function growth(v: number | null | undefined): string {
   return `${n > 0 ? '+' : ''}${n.toFixed(1)}%`
 }
 
-/** 涨跌色语义：支出上涨用品牌绿（本系统「涨=绿」按财务台账口径，不是股市红绿）。 */
+/** 涨跌色：支出上涨用品牌绿（财务台账口径，非股市红绿）。 */
 function toneClass(v: number | null | undefined): string {
   if (v === null || v === undefined) return ''
   return Number(v) >= 0 ? 'is-up' : 'is-down'
@@ -125,22 +153,31 @@ function toneClass(v: number | null | undefined): string {
 .ms {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  height: 50px;
-  min-height: 50px;
+  /* 左右内边距必须与画布（.ssa__scroll）完全一致：画布是 16px，
+     指标条不加的话它的 4 格会顶到容器边缘，与下方卡片的左右边界
+     错开 16px（实测 1920 下差 31px = 16 内边距 + 15 滚动条槽位）。
+     条带底色仍铺满整宽，只有格子在内容区内。 */
+  padding: 0 16px;
+  /* 与画布同宽：画布用 scrollbar-gutter:stable 预留了滚动条槽位，
+     指标条不预留的话右边缘还会再差一条滚动条的宽度。 */
+  scrollbar-gutter: stable;
+  height: 60px;
+  min-height: 60px;
   flex-shrink: 0;
   background: var(--td-bg-color-container);
   border-top: 1px solid var(--td-component-stroke);
   border-bottom: 1px solid var(--td-component-stroke);
   overflow: hidden;
 }
+
+/* 每格两行：标签行 16px + 数值行 24px，整格垂直居中 */
 .ms__cell {
   display: flex;
-  align-items: baseline;
-  flex-wrap: nowrap;
-  gap: 8px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
   min-width: 0;
   padding: 0 16px;
-  white-space: nowrap;
   border: 0;
   border-left: 1px solid var(--td-component-stroke);
   background: none;
@@ -149,50 +186,54 @@ function toneClass(v: number | null | undefined): string {
   overflow: hidden;
 }
 .ms__cell:first-child { border-left: 0; }
-.ms__cell--check {
-  cursor: pointer;
-  transition: background-color 0.15s;
-  /* 告警格是「标签 + N 项 + ›」三件套，必须同行：任何换行都会把 50px 撑成两行 */
-  align-items: center;
-}
-.ms__cell--check .ms__label { align-self: center; }
+.ms__cell--check { cursor: pointer; transition: background-color 0.15s; }
 .ms__cell--check:disabled { cursor: default; }
 .ms__cell--check.is-warn:hover { background: var(--td-bg-color-secondarycontainer); }
+
+/* 两行都强制单行 + 固定行高：四格标签基线、数值基线才能各自对齐 */
+.ms__row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+.ms__row--top { height: 16px; justify-content: space-between; gap: 8px; }
+.ms__row--value { height: 24px; gap: 4px; }
 
 .ms__label {
   flex-shrink: 0;
   font-size: 12px;
-  line-height: 1;
+  line-height: 16px;
   color: var(--td-text-color-placeholder);
-  white-space: nowrap;
 }
-.ms__value {
-  flex-shrink: 0;
-  font-size: 20px;
-  line-height: 1;
-  font-weight: 500;
-  color: var(--td-text-color-primary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ms__value--ok { font-size: 18px; color: var(--td-brand-color); }
-.ms__value--warn { font-size: 18px; color: var(--td-warning-color); }
-.ms__delta {
+.ms__badge {
   flex-shrink: 0;
   font-size: 11px;
-  line-height: 1;
+  line-height: 16px;
   color: var(--td-text-color-placeholder);
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms__badge.is-up { color: var(--td-brand-color); }
+.ms__badge.is-down { color: var(--td-text-color-secondary); }
+.ms__badge.is-warn-text { color: var(--td-warning-color); }
+
+.ms__value {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
-.ms__delta.is-up { color: var(--td-brand-color); }
-.ms__delta.is-down { color: var(--td-text-color-secondary); }
-/* 箭头用 1px 描边旋转 45° 画，不用图标组件：
-   图标默认 inline-block + 自带 line-height，在 baseline 对齐的扁条里会被挤到第二行。
-   纯 CSS 元素可以精确控制尺寸与对齐，且不需要额外 token。 */
+.ms__value--ok { color: var(--td-brand-color); }
+.ms__value--warn { color: var(--td-warning-color); }
+
+/* 箭头用 1px 描边旋转 45°：图标组件在固定行高里会撑破行盒 */
 .ms__arrow {
   flex: 0 0 auto;
-  align-self: center;
   width: 6px;
   height: 6px;
   margin-left: 2px;
@@ -202,9 +243,11 @@ function toneClass(v: number | null | undefined): string {
 }
 
 @media (max-width: 1440px) {
-  .ms__cell { padding: 0 12px; gap: 6px; }
+  .ms { padding: 0 12px; }
+  .ms__cell { padding: 0 12px; }
   .ms__value { font-size: 18px; }
-  /* 窄屏只保留第一个徽标，避免四格互相挤压 */
-  .ms__delta ~ .ms__delta { display: none; }
+  /* 窄屏隐藏装饰性徽标，只保留异常构成（它是可操作信息） */
+  .ms__badge { display: none; }
+  .ms__cell--check .ms__badge { display: block; }
 }
 </style>

@@ -77,6 +77,7 @@
         :exclude-active="ws.excludeActive.value"
         :pinned-views="ws.pinnedViews.value"
         :granularity="ws.granularity.value"
+        :category="ws.activeScope.value?.category || ''"
         @hover="ws.hoverAt"
         @leave="ws.clearHover"
         @open-row="onOpenRow"
@@ -93,6 +94,7 @@
     <AnalyticsExceptionDrawer
       v-model:visible="exceptionVisible"
       :exceptions="ws.exceptions.value" :counts="ws.exceptionCounts.value"
+      :scope-label="ws.scopeTitle.value"
       @handle="onHandleException"
     />
     <AnalyticsDrillDrawer
@@ -276,19 +278,66 @@ function onSelectCategory(name: string) {
   void ws.selectScope(key)
 }
 
-function onDrillSeller(name: string) {
-  emit('drill', { seller: name })
+/**
+ * 点供应商排行（第 117-B3 轮根治）。
+ *
+ * 旧实现无条件 `emit('drill', { seller })`，页面层只填搜索词 + 默认子标签 +
+ * 近一月日期 —— 该供应商若属于别的子分类（或近一月没有票），用户看到的是
+ * 「暂无数据」空表，以为数据丢了。
+ *
+ * 现在的判定顺序：
+ *   ① 当前已在**具体子分类**视角（`cat:*`）：分类是确定的，直接带分类跳列表；
+ *   ② 全局 / 整卡视角：先解析该供应商的唯一归属分类 ——
+ *      · 唯一 → 带该分类跳列表（子标签会被正确激活）；
+ *      · 跨多个分类 / 解析失败 → 不跳列表，直接滑出该供应商的明细抽屉，
+ *        保证用户 100% 能看到真实发票。
+ */
+async function onDrillSeller(name: string) {
+  const seller = String(name || '').trim()
+  if (!seller) return
+
+  // ① 已在具体子分类：分类已知，直接跳（页面层会激活对应子标签）
+  const activeCat = ws.activeScope.value?.category || ''
+  if (activeCat) {
+    emit('drill', { seller, category: activeCat })
+    return
+  }
+
+  // ② 全局 / 整卡：解析唯一归属分类
+  const cat = await ws.resolveSellerCategory(seller)
+  if (cat) {
+    emit('drill', { seller, category: cat })
+    return
+  }
+
+  // 跨分类或解析不到：改用明细抽屉，绝不跳到空表
+  const ok = await ws.openSellerDrill(seller)
+  if (ok) MessagePlugin.success(`已展开「${seller}」的全部票据`)
+  else MessagePlugin.warning(`「${seller}」在当前视角没有票据`)
 }
 
 function onOpenDetail(record: AnalyticsDrillRecord) {
   emit('open-detail', record)
 }
 
-function onHandleException(item: AnalyticsExceptionItem) {
+/**
+ * 异常项「查看处理」。
+ *
+ * 三类异常的去处完全不同，必须分开走：
+ *   · extract_failed —— 台账里没有金额，跳历史记录按文件名定位；
+ *   · monthly_spike  —— **期间级**异常，没有单张票的 knowledge_id。
+ *     旧版落进下面的单文件详情分支，于是报「该记录缺少源文件标识，无法打开详情」。
+ *     现在改为滑出该月的明细抽屉（`AnalyticsDrillDrawer`），让用户直接看当月每一张票；
+ *   · duplicate / missing_fields —— 单票异常，走详情抽屉。
+ */
+async function onHandleException(item: AnalyticsExceptionItem) {
   exceptionVisible.value = false
   if (item.kind === 'extract_failed') {
-    // 提取失败的票在台账里没有金额，跳历史记录按文件名定位最直接。
     emit('drill', { history: true, keyword: item.title })
+    return
+  }
+  if (item.kind === 'monthly_spike') {
+    await openSpikeMonth(item)
     return
   }
   emit('open-detail', {
@@ -302,6 +351,30 @@ function onHandleException(item: AnalyticsExceptionItem) {
     tax: 0,
     total_amount: 0,
   })
+}
+
+/**
+ * 打开「月度突增」对应月份的票据明细抽屉。
+ *
+ * `item.date` 是后端给的异常月份（`YYYY-MM`）。这里构造一条与联动表同构的
+ * 期间行，复用 `ws.toggleRow` 的懒加载通道 —— 不新增取数路径，
+ * 保证抽屉里的明细与「点表格某月」完全一致。
+ */
+async function openSpikeMonth(item: AnalyticsExceptionItem) {
+  const month = String(item.date || '').trim()
+  const row: AnalyticsTableRow = {
+    row_key: `spike:${month}`,
+    period_key: month,
+    label: month || '异常月份',
+    current: 0,
+    previous: 0,
+    diff: 0,
+    yoy_pct: null,
+    mom_pct: null,
+    count: 0,
+  }
+  await ws.toggleRow(row, 'category')
+  drillVisible.value = Boolean(ws.expandedRowKey.value)
 }
 
 async function onRegenerate(hint = '') {
@@ -506,6 +579,11 @@ function nowText(): string {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  /* 始终预留滚动条槽位（第 117-B3 轮）：
+     否则内容不足一屏时没有滚动条、超出时突然多出 8~15px，
+     画布内卡片的右边界会与上方指标条右边界错开一条缝。
+     stable 让槽位恒在，指标条与卡片右边缘因此像素级齐平。 */
+  scrollbar-gutter: stable;
 }
 @media (max-width: 1320px) {
   .ssa__scroll { padding: 12px 12px 20px; }

@@ -92,16 +92,22 @@ test('R117B2-3 视角胶囊条：一级 + 1px 竖线 + 子分类，横向滚动�
   assert.match(SCOPE_BAR, /:data-scope-key="top\.key"/, '一级胶囊必须直接使用接口下发的键')
   assert.match(SCOPE_BAR, /:data-scope-key="child\.key"/, '子分类胶囊必须直接使用接口下发的键')
   assert.ok(!/'card:'|`card:\$\{/.test(SCOPE_BAR), '前端不得自行拼接 card: 前缀')
-  // 选中「全部」时第二段是分类下钻下拉，且 clearable:false
-  assert.match(SCOPE_BAR, /:clearable="false"/, '分类下钻必须禁清空')
+  // 第 117-B3 轮：删除「按分类下钻」下拉（全局下钻改由右侧分类对比表点行完成）
+  // 注释里解释「为什么删掉按分类下钻」不算违规，只查代码体
+  assert.ok(!/按分类下钻/.test(stripComments(SCOPE_BAR)), '不得再有「按分类下钻」下拉')
+  assert.ok(!/t-select/.test(SCOPE_BAR), '视角条不得再放下拉选择器')
+  // 历史记录等非分析卡片必须被过滤
+  assert.match(SCOPE_BAR, /isAnalyticCard/, '必须过滤非分析卡片')
+  assert.ok(!/历史记录/.test(stripComments(SCOPE_BAR).replace(/\/历史记录\//g, '')), '不得把历史记录渲染成胶囊')
 })
 
 // ---------------------------------------------------------------------------
 // ② 7:5 主区 + 次级 6:6
 // ---------------------------------------------------------------------------
 
-test('R117B2-4 主分析区 7:5 左右并排，次级洞察 6:6 对称', () => {
-  assert.match(RENDERER, /\.bp__main\s*\{[\s\S]{0,200}grid-template-columns:\s*7fr 5fr/, '主区必须是 7fr : 5fr')
+test('R117B2-4 主分析区 6:6 左右并排，次级洞察 6:6 对称', () => {
+  assert.match(RENDERER, /\.bp__main\s*\{[\s\S]{0,220}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+    '主区必须是 6:6（与次级同一条中缝）')
   assert.match(RENDERER, /\.bp__main\s*\{[\s\S]{0,260}gap:\s*12px/, '主区间距必须是 12px')
   assert.match(RENDERER, /\.bp__aux\s*\{[\s\S]{0,200}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, '次级必须是 6:6')
   // 单辅助位铺满（不留空洞）
@@ -179,15 +185,17 @@ test('R117B2-9 排行单行 28px + 环形图紧凑（辅助卡 190px 内不出�
   assert.match(DONUT, /legend:\s*\{\s*show:\s*false\s*\}/, '必须继续关闭内置 legend')
 })
 
-test('R117B2-10 指标条 50px 扁平条：无圆角外框、上下 1px 细边、4 格竖线分隔', () => {
-  assert.match(STRIP, /height:\s*50px/, '指标条必须 50px')
+test('R117B2-10 指标条 60px 双行：无圆角外框、上下 1px 细边、4 格竖线分隔', () => {
+  assert.match(STRIP, /height:\s*60px/, '指标条必须 60px')
   assert.match(STRIP, /border-top:\s*1px solid var\(--td-component-stroke\)/, '上边必须 1px 细线')
   assert.match(STRIP, /border-bottom:\s*1px solid var\(--td-component-stroke\)/, '下边必须 1px 细线')
   assert.ok(!/border-radius/.test(stripComments(STRIP)), '扁平条不得有圆角（去掉卡片框感）')
   assert.match(STRIP, /border-left:\s*1px solid var\(--td-component-stroke\)/, '4 格之间必须 1px 竖线')
   assert.equal((STRIP.match(/data-metric-cell="/g) || []).length, 4, '必须 4 格')
-  // 每格内是「标签 + 主数字 + 徽标」同一行
-  assert.match(STRIP, /\.ms__cell\s*\{[\s\S]{0,220}align-items:\s*baseline/, '格内必须单行基线对齐')
+  // 第 117-B3 轮：每格两行（标签行 16px + 数值行 24px），四格各自基线对齐
+  assert.match(STRIP, /\.ms__cell\s*\{[\s\S]{0,260}flex-direction:\s*column/, '格内必须是两行纵向排列')
+  assert.match(STRIP, /\.ms__row--top\s*\{[\s\S]{0,80}height:\s*16px/, '标签行必须固定 16px')
+  assert.match(STRIP, /\.ms__row--value\s*\{[\s\S]{0,80}height:\s*24px/, '数值行必须固定 24px')
 })
 
 // ---------------------------------------------------------------------------
@@ -239,7 +247,10 @@ test('R117B2-14 图表卡片标题：月度支出走势（随粒度变）+ 供�
   assert.match(code, /分类占比/, '分类构成必须叫「分类占比」')
   assert.match(code, /税率分布/, '税率构成必须叫「税率分布」')
   assert.match(code, /车牌通行费/, '车牌多序列必须叫「车牌通行费」')
-  assert.match(code, /电量与均价/, '双轴必须叫「电量与均价」')
+  // 第 117-B3 轮：双轴标题按计量语义映射，不再写死「电量与均价」
+  assert.match(code, /电量与金额/, '电费视角必须叫「电量与金额」')
+  assert.match(code, /油量与金额/, '油费视角必须叫「油量与金额」')
+  assert.ok(!/电量与均价/.test(code), '不得再出现「电量与均价」这种写死标题')
   // 旧的冗长标题必须消失
   for (const old of ['全局月度支出走势与同比对比', '供应商支出 Top', '全分类费用结构分布', '税率结构分布']) {
     assert.ok(!code.includes(old), `不得再出现长标题「${old}」`)

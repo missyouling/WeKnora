@@ -31,8 +31,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { EChartsCoreOption } from 'echarts'
 import type { AnalyticsRankItem } from '@/api/invoice-analytics'
-import { chartPalette } from '@/views/dailyAffairs/chartTheme'
-import { useChartHost, withAlpha } from '../useChartHost'
+import { categoricalColor, chartPalette } from '@/views/dailyAffairs/chartTheme'
+import { useChartHost } from '../useChartHost'
 
 const props = defineProps<{
   widgetId: string
@@ -47,12 +47,16 @@ let bound = false
 
 const items = computed<AnalyticsRankItem[]>(() => props.data.breakdown || [])
 
-/** 单色阶：份额越大越深；最后两档退到中性灰，避免「小份额也是亮绿」。 */
+/**
+ * 扇区颜色：取商务分类色板（第 117-B3 轮）。
+ *
+ * 旧实现是「品牌绿按透明度分 6 档」，结果 电费/油费/水费/气费 是四块深浅
+ * 不同的绿 —— 读者必须比对亮度才能分辨，图例圆点几乎同色。
+ * 现在改为色相拉开的多色板：相邻扇区色相角差 ≥ 30°，打印成灰度也有明度差。
+ * 第 8 色之后循环回第一色（`categoricalColor` 已处理越界）。
+ */
 function sliceColor(i: number): string {
-  const p = chartPalette()
-  const alphas = [1, 0.82, 0.66, 0.52, 0.4, 0.3]
-  if (i >= alphas.length) return p.neutralSoft
-  return withAlpha(p.brand, alphas[i])
+  return categoricalColor(i)
 }
 
 function buildOption(): EChartsCoreOption {
@@ -83,7 +87,8 @@ function buildOption(): EChartsCoreOption {
         avoidLabelOverlap: true,
         label: { show: false },
         labelLine: { show: false },
-        itemStyle: { borderColor: p.grid, borderWidth: 1 },
+        // 扇区之间留 1px 白缝：多色相邻时靠缝隙切分，不靠描边色（描边会脏）
+        itemStyle: { borderColor: p.canvas, borderWidth: 1 },
         emphasis: {
           scaleSize: 4,
           itemStyle: { shadowBlur: 0 },
