@@ -96,6 +96,13 @@ type AnalyticsWidgetData struct {
 	// 联动表（linked_compare_table）
 	TableRows []AnalyticsTableRow `json:"table_rows,omitempty"`
 	TableTotal *AnalyticsTableRow `json:"table_total,omitempty"`
+	// BreakdownColumns 动态拆分列的声明（第 117-B4 轮）。
+	//
+	// 只有 period 模式的联动表会带它：全局视角拆一级卡片、多子分类卡拆子分类、
+	// 通行费拆车牌。前端按它渲染中间那组列，Cells 按同一下标取值。
+	BreakdownColumns []AnalyticsTableColumn `json:"breakdown_columns,omitempty"`
+	// PeriodColumns 分类模式下的期间列（按月 1~12 / 按季 Q1~Q4 / 半年 H1~H2 / 按年）。
+	PeriodColumns []string `json:"period_columns,omitempty"`
 }
 
 // AnalyticsSeries 是一条多序列折线。
@@ -118,18 +125,52 @@ type AnalyticsRankItem struct {
 
 // AnalyticsTableRow 是联动表的一行。
 type AnalyticsTableRow struct {
-	RowKey       string   `json:"row_key"`
-	PeriodKey    string   `json:"period_key,omitempty"`
-	DimensionValue string `json:"dimension_value,omitempty"`
-	Label        string   `json:"label"`
-	Current      float64  `json:"current"`
-	Previous     float64  `json:"previous"`
-	Diff         float64  `json:"diff"`
-	YoYPct       *float64 `json:"yoy_pct"`
-	MoMPct       *float64 `json:"mom_pct"`
-	Count        int      `json:"count"`
-	Quantity     float64  `json:"quantity,omitempty"`
-	AvgUnitPrice float64  `json:"avg_unit_price,omitempty"`
+	RowKey         string   `json:"row_key"`
+	PeriodKey      string   `json:"period_key,omitempty"`
+	DimensionValue string   `json:"dimension_value,omitempty"`
+	Label          string   `json:"label"`
+	Current        float64  `json:"current"`
+	Previous       float64  `json:"previous"`
+	Diff           float64  `json:"diff"`
+	YoYPct         *float64 `json:"yoy_pct"`
+	MoMPct         *float64 `json:"mom_pct"`
+	Count          int      `json:"count"`
+	Quantity       float64  `json:"quantity,omitempty"`
+	AvgUnitPrice   float64  `json:"avg_unit_price,omitempty"`
+	// SharePct 本行金额占当前视角总计的百分比（0~100，第 117-B4 轮新增）。
+	//
+	// 为什么由后端算：占比的分母是「当前视角 + 当前口径 + 当前剔除条件」下的总计，
+	// 前端各自再算一遍必然出现「表格占比之和 ≠ 100%」的口径漂移。
+	SharePct float64 `json:"share_pct"`
+	// Cells 动态拆分列的行内取值（按 BreakdownColumns 的顺序一一对应）。
+	//
+	// 用途：全局视角按一级卡片拆列、多子分类卡按子分类拆列、通行费按车牌拆列。
+	// 每格含金额与该格在本行内的占比，前端直接渲染，不再二次聚合。
+	Cells []AnalyticsTableCell `json:"cells,omitempty"`
+}
+
+// AnalyticsTableCell 是动态拆分列的一个格子。
+type AnalyticsTableCell struct {
+	// Value 该格金额（已按当前口径换算）。
+	Value float64 `json:"value"`
+	// SharePct 该格占**本行**金额的百分比（0~100）。
+	//
+	// 语义刻意是「行内占比」而不是「全局占比」：
+	// 读者看「3 月 电费 12 万（58%）」时，想知道的是「这个月里电费占多少」，
+	// 而不是「电费占全年多少」—— 后者在每一行都会显示同一个数字。
+	SharePct float64 `json:"share_pct"`
+	// Count 该格票据张数。
+	Count int `json:"count"`
+}
+
+// AnalyticsTableColumn 是动态拆分列的声明。
+type AnalyticsTableColumn struct {
+	// Key 稳定标识（category 名 / 车牌号），前端用作列 key。
+	Key string `json:"key"`
+	// Label 列显示名。
+	Label string `json:"label"`
+	// Kind 列语义：card（一级卡片）/ category（子分类）/ plate（车牌）。
+	Kind string `json:"kind"`
 }
 
 // AnalyticsQueryResult 是 POST /analytics/query 的响应体。
@@ -278,7 +319,36 @@ func analyticsBaseCTE() string {
              NULLIF(k.custom_metadata->>'fleet_cert_type',''),
              NULLIF(inv->>'category','')) AS cat,
     COALESCE(inv->>'seller_name','')   AS seller,
-    COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号','') AS plate,
+    -- 车牌多源提取 + 归一化（第 117-B4 轮 P0 修复）。
+    --
+    -- 真库取证：通行费 133 条记录的 custom_metadata->'fields'->>'plate_no'
+    -- 全部为空（那个字段是「票据级扁平化」的产物，通行费的提取结果并不写在那里），
+    -- 真实车牌在 invoices[].items[].plate_no（1616/1619 条），另有 1 条只能从
+    -- remark 的「车牌号：京AN8145」里取。
+    --
+    -- 旧实现只读 fields->>'plate_no'，于是所有通行费都归入「未分类」，
+    -- 前端据此判定「车牌缺失」。
+    --
+    -- 三源优先级（与 extract 侧的落库顺序一致）：
+    --   ① fields->>'plate_no' / fields->>'车牌号'（票据级扁平化，若存在最权威）
+    --   ② items[].plate_no（逐明细行，通行费实际写在这里）
+    --   ③ remark 文本里的「车牌号：X」（正则取第一个）
+    -- 统一 upper() + 去空白：真库存在「渝c81022」与「渝C81022」两个值（1 张 vs 206 张），
+    -- 不归一会把同一辆车拆成两个序列。
+    COALESCE(
+      NULLIF(upper(btrim(COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号',''))), ''),
+      NULLIF(upper(btrim(COALESCE((
+        SELECT it->>'plate_no'
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(inv->'items')='array' THEN inv->'items' ELSE '[]'::jsonb END) it
+        WHERE btrim(COALESCE(it->>'plate_no','')) <> ''
+        LIMIT 1
+      ), ''))), ''),
+      NULLIF(upper(btrim(COALESCE((
+        SELECT (regexp_match(COALESCE(inv->>'remark',''),
+          '车牌号[：:][[:space:]]*([京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Za-z][A-Za-z0-9]{4,6})'))[1]
+      ), ''))), ''),
+      ''
+    ) AS plate,
     COALESCE((inv->>'total_amount')::numeric, 0) AS total_amount,
     COALESCE((inv->>'amount')::numeric, 0)       AS amount,
     COALESCE((inv->>'tax')::numeric, 0)          AS tax,

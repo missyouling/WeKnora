@@ -27,9 +27,19 @@ const props = withDefaults(defineProps<{
   showPrevYear?: boolean
   /** 由表格联动指定的高亮下标（-1 表示无）。 */
   hoverIndex?: number
+  /**
+   * 是否在柱顶显示数值（第 117-B4 轮）。
+   *
+   * 默认开：分析页的主图是「支出对比」，用户第一眼要看的就是每根柱子的钱数；
+   * 只给坐标轴刻度时，读者必须靠目测估算（「大概是 40 万还是 45 万」）。
+   * 卡片头有开关可关掉 —— 柱子太密时（按年只有 2 根、按月 12 根）标签会挤，
+   * 关掉后回到纯图形阅读。
+   */
+  showValueLabel?: boolean
 }>(), {
   showPrevYear: true,
   hoverIndex: -1,
+  showValueLabel: true,
 })
 
 const emit = defineEmits<{
@@ -61,6 +71,27 @@ function buildOption(): EChartsCoreOption {
       barCategoryGap: '42%',
       itemStyle: { color: p.brand, borderRadius: [3, 3, 0, 0] },
       emphasis: { focus: 'series', itemStyle: { color: p.brand } },
+      // 柱顶数值（第 117-B4 轮）：只标「本期」—— 同期柱是背景参照，
+      // 两根柱都标数字会叠在一起，且读者真正关心的是今年花了多少。
+      label: props.showValueLabel
+        ? {
+            show: true,
+            position: 'top',
+            distance: 4,
+            // 12 根柱时金额文本会互相挤：≥10 个分类就旋转 90° 并缩到 10px，
+            // 保证「42.3万」这类 5~6 字标签在 60px 的柱距里也不重叠。
+            rotate: labels.length >= 10 ? 90 : 0,
+            align: labels.length >= 10 ? 'left' : 'center',
+            verticalAlign: labels.length >= 10 ? 'middle' : 'bottom',
+            fontSize: labels.length >= 10 ? 10 : 11,
+            color: p.text,
+            formatter: (it: any) => {
+              const v = Number(it?.value)
+              if (!Number.isFinite(v) || v === 0) return ''
+              return axisMoney(v)
+            },
+          }
+        : { show: false },
       markLine: mean !== null && mean !== undefined && mean > 0
         ? {
             silent: true,
@@ -110,8 +141,16 @@ function buildOption(): EChartsCoreOption {
   return {
     animationDuration: 400,
     animationDurationUpdate: 350,
-    // top 26：给图例留一行；bottom 0：横轴标签已由 containLabel 计入
-    grid: { left: 4, right: hasYoy && props.showPrevYear ? 36 : 8, top: 26, bottom: 0, containLabel: true },
+    // top 26：给图例留一行；bottom 0：横轴标签已由 containLabel 计入。
+    // 开了柱顶数值时加到 46 —— `containLabel` 只计入坐标轴标签，**不含**
+    // series.label，不给余量时最高的那根柱的数值会被裁到画布外（真机可见）。
+    grid: {
+      left: 4,
+      right: hasYoy && props.showPrevYear ? 36 : 8,
+      top: props.showValueLabel ? 46 : 26,
+      bottom: 0,
+      containLabel: true,
+    },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'cross', crossStyle: { color: p.axis } },
@@ -175,6 +214,7 @@ function render() {
 
 watch(() => props.data, render, { deep: true, immediate: true, flush: 'post' })
 watch(() => props.showPrevYear, render, { flush: 'post' })
+watch(() => props.showValueLabel, render, { flush: 'post' })
 watch(() => props.hoverIndex, (idx) => {
   if (idx === undefined || idx < 0) host.clearHighlight()
   else host.highlight(0, idx)

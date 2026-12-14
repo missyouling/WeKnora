@@ -120,6 +120,8 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
 
   let seq = 0
   let scopeSeq = 0
+  /** 用户是否手动改过年份（改过就不再自动对齐到最新数据年）。 */
+  let yearTouched = false
 
   /**
    * 蓝图会话缓存（`scope|year` → 蓝图）。
@@ -263,10 +265,23 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
   /** 是否有任何聚合结果（决定空态）。 */
   const hasData = computed(() => (result.value?.metric_strip?.invoice_count || 0) > 0)
 
-  /** 年份候选（今年 + 前 5 年，倒序）。 */
+  /**
+   * 年份候选（第 117-B4 轮改为读真实数据）。
+   *
+   * 旧实现写死「今年 + 前 5 年」，用户可以选到库里根本没有发票的年份，
+   * 选完看到一屏空图 —— 而正确行为是：只有真有数据的那几年才出现在下拉里。
+   * 后端 `/scopes` 现在返回 `available_years`（从发票日期去重得到，降序），
+   * 这里直接透传；视角树还没回来时用今年兜底（避免下拉为空）。
+   */
   const yearOptions = computed(() => {
-    const now = new Date().getFullYear()
-    return Array.from({ length: 6 }, (_, i) => now - i)
+    const real = scopeTree.value?.available_years || []
+    const list = real.filter((y) => Number.isFinite(y) && y > 1900)
+    if (list.length) {
+      // 当前选中年份若不在真实年份里（例如刚切到别的库），补进去避免下拉显示空白。
+      const withCurrent = list.includes(year.value) ? list : [year.value, ...list]
+      return withCurrent.sort((a, b) => b - a)
+    }
+    return [year.value]
   })
 
   /** 副标题：年度 + 粒度 + 口径。 */
@@ -288,12 +303,30 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
       const tree = await getAnalyticsScopes(kbId, { year: year.value, basis: basis.value })
       if (mySeq !== scopeSeq) return
       scopeTree.value = tree
+      syncYearToAvailable(tree)
     } catch {
       // 视角树失败不影响主画布：保留上一棵树，查询仍按当前 key 发。
       if (mySeq === scopeSeq && !scopeTree.value) scopeTree.value = null
     } finally {
       if (mySeq === scopeSeq) scopesLoading.value = false
     }
+  }
+
+  /**
+   * 首次进入时把年份对齐到「库内最新有数据的年份」（第 117-B4 轮）。
+   *
+   * 场景：现在是 2026 年 12 月，但测试库最新发票是 2025 年 12 月 ——
+   * 默认选今年就会得到一屏空图，用户第一眼看到的是「没数据」，
+   * 会直接判定这个功能坏了。这里只在**当前年份确实没有数据**时改一次，
+   * 用户手动选过的年份不覆盖（`yearTouched` 标记）。
+   */
+  function syncYearToAvailable(tree: AnalyticsScopeTree) {
+    const list = (tree.available_years || []).filter((y) => Number.isFinite(y) && y > 1900)
+    if (!list.length) return
+    if (list.includes(year.value)) return
+    if (yearTouched) return
+    const newest = Math.max(...list)
+    if (newest !== year.value) year.value = newest
   }
 
   /** 当前视角的蓝图积木清单（供 query 的 `widgets_override`；跨视角时宁可不传）。 */
@@ -420,8 +453,13 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
 
   /** 切视角：重置剔除与展开态（它们属于上一视角的上下文）。 */
   async function selectScope(key: string) {
-    if (!key || key === activeScopeKey.value) return
-    activeScopeKey.value = key
+    if (!key) return
+    // 单子分类直通（第 117-B4 轮）：点到只有 1 个子分类的一级卡片时，
+    // 直接落到那个分类 —— 中间那一层「卡片 → 唯一子分类」是纯过路站，
+    // 停在那里只会让用户多一次点击，且二级胶囊只有一个、看起来像坏掉了。
+    const target = resolveSingleChildScope(key)
+    if (!target || target === activeScopeKey.value) return
+    activeScopeKey.value = target
     excludeCategories.value = []
     expandedRowKey.value = ''
     hoverIndex.value = -1
@@ -429,6 +467,54 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     clearAsk()
     await reloadAll()
   }
+
+  /**
+   * 把「只有一个子分类的一级卡片」解析成该子分类的 key（第 117-B4 轮）。
+   *
+   * 判定条件三条同时成立才直通：
+   *   ① 该节点是 card 类型（module:all 不参与，它下面挂的是别的卡片）；
+   *   ② 恰好 1 个带 category 的子节点（有 2 个以上就必须让用户选）；
+   *   ③ 该子分类自身有金额（0 金额的空分类直通过去等于给用户一屏空图）。
+   * 不满足任一条时原样返回入参 key，调用方行为与旧版完全一致。
+   */
+  function resolveSingleChildScope(key: string): string {
+    const root = scopeTree.value?.scopes?.[0]
+    if (!root) return key
+    const walk = (node: AnalyticsScopeNode): AnalyticsScopeNode | null => {
+      if (node.key === key) return node
+      for (const c of node.children || []) {
+        const hit = walk(c)
+        if (hit) return hit
+      }
+      return null
+    }
+    const node = walk(root)
+    if (!node || node.type !== 'card') return key
+    const cats = (node.children || []).filter(
+      (c) => c.type === 'category' && !!c.category && (Number(c.total_amount) || 0) > 0,
+    )
+    if (cats.length !== 1) return key
+    return cats[0].key
+  }
+
+  /**
+   * 当前视角是否处在「只有一个子分类的卡片」下（第 117-B4 轮）。
+   *
+   * 用于隐藏那张只有 1 行的「分类对比」表：单分类视角下它的每一行都等于
+   * 合计行，既没有对比价值，又占掉半屏主图位置。
+   */
+  const singleCategoryScope = computed(() => {
+    const node = activeScope.value
+    if (!node || node.type !== 'category') return false
+    const root = scopeTree.value?.scopes?.[0]
+    if (!root) return false
+    // 找到它所属的一级卡片，看是不是只有一个子分类。
+    for (const card of root.children || []) {
+      const kids = (card.children || []).filter((c) => c.type === 'category')
+      if (kids.some((c) => c.key === node.key)) return kids.length <= 1
+    }
+    return false
+  })
 
   async function setGranularity(g: AnalyticsGranularity) {
     if (g === granularity.value) return
@@ -440,6 +526,7 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
 
   async function setYear(y: number) {
     if (!y || y === year.value) return
+    yearTouched = true
     year.value = y
     clearAsk()
     await Promise.all([loadScopes(), reloadAll()])
@@ -714,6 +801,8 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     const ask = askResult.value
     if (!ask) return false
     const spec = ask.widget_spec
+    // 拦截态（supported=false）没有积木声明，无法固定。
+    if (!spec) return false
     if (isPinned(spec)) return true
     const pinned: BlueprintWidget = {
       ...spec,
@@ -807,6 +896,7 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     tableTotal,
     hasData,
     scopeSubtitle,
+    singleCategoryScope,
     // 交互
     hoverIndex,
     hoverAt,

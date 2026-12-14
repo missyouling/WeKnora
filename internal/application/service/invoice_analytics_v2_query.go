@@ -157,6 +157,16 @@ func (s *InvoiceAnalyticsService) QueryAnalytics(
 			continue
 		}
 		if data, ok := s.buildLinkedTableFromCache(ctx, req, w, periodCache); ok {
+			// 第 117-B4 轮：缓存路径同样必须补「占比 + 动态拆分列」。
+			//
+			// 这里曾是漏洞：`buildLinkedTable`（独立查询路径）补了 share_pct 与
+			// breakdown_columns，而**绝大多数请求**走的是本缓存路径 ——
+			// 于是真机上表格永远是「无占比、无拆分列」的 4 列形态，
+			// 后端新加的两个字段一个都没生效。
+			attachSharePct(&data)
+			if spec := s.resolveBreakdownSpec(ctx, kbID, tenantID, scope, req); len(spec.keys) > 0 {
+				s.fillBreakdownCells(ctx, kbID, tenantID, scope, cardCats, req, spec, &data)
+			}
 			outs[i] = widgetOut{data: data, ok: true}
 			continue
 		}

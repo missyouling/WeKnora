@@ -17,6 +17,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,12 +38,15 @@ type AnalyticsAskRequest struct {
 
 // AnalyticsAskResult 是 POST /analytics/ask 的响应体。
 type AnalyticsAskResult struct {
-	Question       string               `json:"question"`
-	SuggestedTitle string               `json:"suggested_title"`
-	AnswerSummary  string               `json:"answer_summary"`
-	Source         string               `json:"source"` // ai | rule
-	WidgetSpec     types.BlueprintWidget `json:"widget_spec"`
-	WidgetData     *AnalyticsWidgetData  `json:"widget_data"`
+	Question       string                `json:"question"`
+	SuggestedTitle string                `json:"suggested_title"`
+	AnswerSummary  string                `json:"answer_summary"`
+	Source         string                `json:"source"` // ai | rule | guard
+	// Supported=false 表示「问题与发票分析无关」，此时 WidgetSpec 为零值、
+	// WidgetData 为 null，前端只展示引导提示，绝不画图。
+	Supported  bool                  `json:"supported"`
+	WidgetSpec *types.BlueprintWidget `json:"widget_spec"`
+	WidgetData *AnalyticsWidgetData   `json:"widget_data"`
 }
 
 // AnalyticsQuestionPlanner 是「自然语言 → 积木」的最小接口（可选注入）。
@@ -86,8 +91,33 @@ func (s *InvoiceAnalyticsService) AskAnalytics(
 		scopeKey = scopeKeyModuleAll
 	}
 
+	// ① 无关意图门禁（第 117-B4 轮）。
+	//
+	// 旧实现对任何输入都兜底画图：用户输入「你好」也会得到一张全年趋势图，
+	// 看起来像「它听懂了」，实际是模板。这不是体验问题 —— 它让人误以为
+	// 问数理解了自己的问题，从而把模板数字当成答案。
+	if !isAnalyticsQuestion(question) {
+		return &AnalyticsAskResult{
+			Question:       question,
+			SuggestedTitle: "",
+			AnswerSummary:  askUnsupportedHint,
+			Source:         "guard",
+			Supported:      false,
+		}
+	}
+
 	scope := s.resolveScope(ctx, scopeKey)
 	profile := s.ProfileScope(ctx, kbID, tenantID, scope, req.Year)
+
+	// ② 精准期间问答（第 117-B4 轮）。
+	//
+	// 「办公费5月份费用税费一共是多少」这类问题问的是**某期间的三项金额**，
+	// 不是「画一张图」。旧实现一律走规则路由生成分期图，结论是
+	// 「按月共 12 期有数据，价税合计合计 XXX 元」—— 既答非所问，又有重字。
+	// 这里先尝试把它解析成「分类 + 期间 + 指标」，命中就直接给精确答复。
+	if exact, ok := s.answerPeriodFact(ctx, kbID, tenantID, scope, profile, question, req); ok {
+		return exact
+	}
 
 	specPtr, title, source := s.planAskSpec(ctx, profile, question, req.Granularity)
 	// 不管来源是 ai 还是 rule，都必须过同一套结构校验：
@@ -118,7 +148,8 @@ func (s *InvoiceAnalyticsService) AskAnalytics(
 		Question:       question,
 		SuggestedTitle: title,
 		Source:         source,
-		WidgetSpec:     spec,
+		Supported:      true,
+		WidgetSpec:     &spec,
 	}
 	res.WidgetData = &data
 	res.AnswerSummary = askAnswerSummary(spec, data, profile, req.Granularity, req.Basis)
@@ -411,7 +442,9 @@ func summaryPeriod(d AnalyticsWidgetData, unit, granLabel string) string {
 		}
 		return "—"
 	}
-	out := fmt.Sprintf("%s共 %d 期有数据，%s合计 %.2f 元；最高为 %s（%.2f 元），最低为 %s（%.2f 元）。",
+	// 注意：unit 本身已是「价税合计」/「不含税金额」，后面不能再拼「合计」——
+	// 旧实现拼成了「价税合计合计」，是本轮修掉的重字缺陷。
+	out := fmt.Sprintf("%s共 %d 期有数据，%s %.2f 元；最高为 %s（%.2f 元），最低为 %s（%.2f 元）。",
 		granLabel, active, unit, sum, label(peakIdx), peak, label(lowIdx), low)
 	// 同期对比：仅在确实有去年同期数据时补一句（否则「同比 0%」是误导）。
 	if d.Previous != nil {
@@ -504,7 +537,7 @@ func summarySeries(d AnalyticsWidgetData, unit string) string {
 			best, bestSum = s.Name, sum
 		}
 	}
-	return fmt.Sprintf("共 %d 个对象，%s合计 %.2f 元；「%s」最高（%.2f 元，占 %.1f%%）。",
+	return fmt.Sprintf("共 %d 个对象，%s %.2f 元；「%s」最高（%.2f 元，占 %.1f%%）。",
 		len(d.Series), unit, total, best, bestSum, safePct(bestSum, total))
 }
 
@@ -517,7 +550,7 @@ func summaryTable(d AnalyticsWidgetData, unit string) string {
 	for _, r := range rows {
 		sum += r.Current
 	}
-	return fmt.Sprintf("共 %d 行，%s合计 %.2f 元。", len(rows), unit, sum)
+	return fmt.Sprintf("共 %d 行，%s %.2f 元。", len(rows), unit, sum)
 }
 
 // safePct 计算百分比（分母为 0 时返回 0，绝不产生 NaN）。
@@ -526,4 +559,421 @@ func safePct(part, total float64) float64 {
 		return 0
 	}
 	return analyticsRound(part/total*100)
+}
+// ---------------------------------------------------------------------------
+// 无关意图门禁（第 117-B4 轮）
+// ---------------------------------------------------------------------------
+
+// askUnsupportedHint 是无关输入的引导文案（前端原样展示）。
+const askUnsupportedHint = "当前输入与发票数据分析无关，可尝试提问：办公费5月费用和税额是多少、" +
+	"对比今年各季度支出走势、查看车牌通行费排行。"
+
+// askDomainWords 是与发票分析相关的领域词。
+//
+// 判据是「命中任意一个就算相关」而不是「必须包含某个固定句式」：
+// 用户会用各种说法问同一件事（「税费」「税额」「进项」「税」），
+// 白名单太窄会把正常问题挡掉，比放行无关问题更糟。
+var askDomainWords = []string{
+	// 指标
+	"金额", "费用", "支出", "花销", "税", "税额", "税费", "进项", "价税", "不含税",
+	"票数", "张数", "几张", "多少张", "数量", "用量", "电量", "油量", "均价", "单价",
+	"占比", "比例", "同比", "环比", "排名", "排行", "top", "最高", "最低", "多少",
+	// 维度
+	"分类", "类别", "卡片", "供应商", "销售方", "采购方", "车牌", "车号", "税率",
+	"发票", "票据", "通行费", "电费", "水费", "气费", "油费", "办公", "快递", "电话费",
+	// 时间
+	"月", "季", "半年", "年", "季度", "上旬", "中旬", "下旬", "今年", "去年", "本月",
+	"上月", "本期", "同期", "走势", "趋势", "对比", "比较", "分布", "构成", "结构",
+	// 泛分析动作
+	"分析", "统计", "汇总", "合计", "总计", "一共", "总共", "明细", "清单", "查看", "列出",
+}
+
+// askGreetingWords 是纯问候 / 客套，命中即判定为无关（即使里面带了「多少」）。
+var askGreetingWords = []string{
+	"你好", "您好", "hi", "hello", "在吗", "在么", "谢谢", "感谢", "多谢",
+	"早上好", "晚上好", "下午好", "再见", "拜拜", "你是谁", "你能做什么", "帮助", "help",
+}
+
+// isAnalyticsQuestion 判断输入是否与发票数据分析相关。
+//
+// 三条规则（按顺序）：
+//  1. 空 / 过短（去空白后 < 2 字符）→ 无关；
+//  2. 纯问候语 → 无关（哪怕句子里有「多少」，如「你好，你能做什么」）；
+//  3. 不含任何领域词 → 无关；含领域词 → 相关。
+//
+// 纯数字 / 纯标点在第 3 条自然被拦（它们不含领域词）。
+func isAnalyticsQuestion(q string) bool {
+	text := strings.TrimSpace(q)
+	if len([]rune(text)) < 2 {
+		return false
+	}
+	lower := strings.ToLower(text)
+	// 纯标点 / 纯数字：没有可分析的语义。
+	if !hasLetterOrHan(lower) {
+		return false
+	}
+	// 纯问候：整句（去掉标点与空白后）就是问候语之一。
+	bare := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || strings.ContainsRune("，。！？、,.!?~～", r) {
+			return -1
+		}
+		return r
+	}, lower)
+	for _, g := range askGreetingWords {
+		if bare == g {
+			return false
+		}
+	}
+	// 短句且只有问候词（如「你好呀」「谢谢啦」）也判无关。
+	if len([]rune(bare)) <= 6 {
+		for _, g := range askGreetingWords {
+			if strings.Contains(bare, g) {
+				return false
+			}
+		}
+	}
+	for _, w := range askDomainWords {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasLetterOrHan 判断是否含汉字或字母（用于排除纯数字 / 纯标点）。
+func hasLetterOrHan(s string) bool {
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			return true
+		}
+		if r >= 0x4E00 && r <= 0x9FFF {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// 精准期间问答（第 117-B4 轮）
+// ---------------------------------------------------------------------------
+
+// askPeriodFact 是解析出的「分类 + 期间 + 指标」三元组。
+type askPeriodFact struct {
+	Category  string // 目标分类（空表示当前视角全部）
+	Year      int
+	MonthFrom int // 1~12；0 表示不限
+	MonthTo   int
+	WantTax   bool // 问句提到税费 / 税额
+	WantCount bool // 问句提到张数
+}
+
+// answerPeriodFact 尝试把「某分类某期间的费用/税费」解析成精确答复。
+//
+// 命中条件（必须同时满足，否则返回 false 走常规画图路径）：
+//   · 问句能解析出一个**明确的期间**（某月 / 某季 / 半年 / 某年）；
+//   · 且问的是金额类指标（费用/金额/税/支出…）。
+//
+// 为什么必须要求「明确期间」：只有期间明确时，「直接报三项金额」才是
+// 用户想要的答案；问「各月走势」时他要的是图，不是一句话。
+func (s *InvoiceAnalyticsService) answerPeriodFact(
+	ctx context.Context, kbID string, tenantID uint64,
+	scope AnalyticsScope, profile AnalyticsScopeProfile,
+	question string, req AnalyticsAskRequest,
+) (*AnalyticsAskResult, bool) {
+	fact, ok := parseAskPeriodFact(question, req.Year, scope.Category)
+	if !ok {
+		return nil, false
+	}
+	sum, ok := s.sumPeriodFact(ctx, kbID, tenantID, fact, req.Basis)
+	if !ok {
+		return nil, false
+	}
+
+	// 结论：直接回答该期间的三个金额 + 张数，不做任何推算。
+	catLabel := fact.Category
+	if catLabel == "" {
+		catLabel = scope.Label
+		if catLabel == "" {
+			catLabel = "当前视角"
+		}
+	}
+	periodLabel := formatAskPeriod(fact)
+	summary := fmt.Sprintf("%s %s（共 %d 张）：不含税金额 ¥%s 元、进项税额 ¥%s 元、价税合计 ¥%s 元。",
+		periodLabel, catLabel, sum.Count,
+		money(sum.Amount), money(sum.Tax), money(sum.Total))
+	if fact.WantCount && sum.Count == 0 {
+		summary = fmt.Sprintf("%s %s 在该期间没有票据。", periodLabel, catLabel)
+	}
+
+	// 图：给该期间所在年度的分期同比图，让用户能对照看趋势。
+	spec := *normalizeAskSpec(&types.BlueprintWidget{
+		ID: "w_ask_period", Type: types.WidgetTypePeriodCompare,
+		Slot: types.SlotPrimary12, ShowMeanLine: true,
+	}, profile)
+	cardCats := s.scopeCardCategories(ctx, scope)
+	qreq := AnalyticsQueryRequest{
+		ScopeKey: scope.Key, Granularity: "month", Year: fact.Year,
+		Basis: req.Basis, ComparePrevYear: true,
+		ExcludeCategories: req.ExcludeCategories,
+	}
+	data, hasData := s.buildWidgetData(ctx, kbID, tenantID, scope, cardCats, qreq, spec)
+
+	title := fmt.Sprintf("%s %s", periodLabel, catLabel)
+	res := &AnalyticsAskResult{
+		Question:       strings.TrimSpace(question),
+		SuggestedTitle: title,
+		AnswerSummary:  summary,
+		Source:         "rule",
+		Supported:      true,
+		WidgetSpec:     &spec,
+	}
+	if hasData {
+		res.WidgetData = &data
+	} else {
+		res.WidgetData = &AnalyticsWidgetData{ID: spec.ID, Type: spec.Type}
+	}
+	return res, true
+}
+
+// askPeriodSum 是一个期间的金额汇总（全部由 SQL 算出）。
+type askPeriodSum struct {
+	Total  float64
+	Amount float64
+	Tax    float64
+	Count  int
+}
+
+// sumPeriodFact 用一条 SQL 算出该期间该分类的三项金额与张数。
+//
+// 口径与列表/分析完全一致：同一层 flat CTE（去重后按票号）、
+// 同一套分类归属 COALESCE 链、同一套金额字段（total_amount / amount / tax）。
+func (s *InvoiceAnalyticsService) sumPeriodFact(
+	ctx context.Context, kbID string, tenantID uint64, fact askPeriodFact, basis string,
+) (askPeriodSum, bool) {
+	var out askPeriodSum
+	if s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
+		return out, false
+	}
+	from := fmt.Sprintf("%d-%02d-01", fact.Year, fact.MonthFrom)
+	if fact.MonthFrom <= 0 {
+		from = fmt.Sprintf("%d-01-01", fact.Year)
+	}
+	to := fmt.Sprintf("%d-%02d-31", fact.Year, fact.MonthTo)
+	if fact.MonthTo <= 0 {
+		to = fmt.Sprintf("%d-12-31", fact.Year)
+	}
+	args := []any{kbID, tenantID, from, to}
+	scopeSQL := ""
+	if fact.Category != "" {
+		args = append(args, fact.Category)
+		scopeSQL = fmt.Sprintf(" AND COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category','')) = $%d", len(args))
+	}
+	sqlText := fmt.Sprintf(`
+WITH flat AS (
+  SELECT
+    COALESCE(inv->>'invoice_no','') AS no,
+    k.created_at,
+    COALESCE((inv->>'total_amount')::numeric, 0) AS total_amount,
+    COALESCE((inv->>'amount')::numeric, 0)       AS amount,
+    COALESCE((inv->>'tax')::numeric, 0)          AS tax
+  FROM knowledges k
+  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
+  WHERE k.deleted_at IS NULL
+    AND k.knowledge_base_id = $1
+    AND k.tenant_id = $2
+    AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
+    AND COALESCE(inv->>'invoice_date','') >= $3
+    AND COALESCE(inv->>'invoice_date','') <= $4%s
+),
+d1 AS (SELECT DISTINCT ON (no) * FROM flat WHERE no <> '' ORDER BY no, created_at DESC),
+dedup AS (SELECT * FROM d1 UNION ALL SELECT * FROM flat WHERE no = '')
+SELECT
+  COALESCE(sum(total_amount),0) AS total,
+  COALESCE(sum(amount),0)       AS amount,
+  COALESCE(sum(tax),0)          AS tax,
+  count(*)                      AS cnt
+FROM dedup`, scopeSQL)
+
+	var row struct {
+		Total  float64 `gorm:"column:total"`
+		Amount float64 `gorm:"column:amount"`
+		Tax    float64 `gorm:"column:tax"`
+		Cnt    int     `gorm:"column:cnt"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&row).Error; err != nil {
+		return out, false
+	}
+	out.Total, out.Amount, out.Tax, out.Count = row.Total, row.Amount, row.Tax, row.Cnt
+	return out, true
+}
+
+// parseAskPeriodFact 从中文问句解析「分类 + 期间」。
+//
+// 只做确定性解析（不调 LLM）：期间与分类都是有界枚举，
+// 正则 + 关键词表足以覆盖「5月 / 2026年5月 / 第二季度 / 上半年 / 去年」这些说法。
+func parseAskPeriodFact(q string, defaultYear int, scopeCategory string) (askPeriodFact, bool) {
+	text := strings.TrimSpace(q)
+	f := askPeriodFact{Year: defaultYear}
+
+	// ---- 年份 ----
+	if m := askYearRe().FindStringSubmatch(text); m != nil {
+		if n, e := strconv.Atoi(m[1]); e == nil && n >= 2000 && n <= 2100 {
+			f.Year = n
+		}
+	} else if strings.Contains(text, "去年") {
+		f.Year = defaultYear - 1
+	} else if strings.Contains(text, "前年") {
+		f.Year = defaultYear - 2
+	}
+
+	// ---- 期间：优先显式月份，其次季度 / 半年 ----
+	monthMatched := false
+	if m := askMonthRe().FindStringSubmatch(text); m != nil {
+		if n, e := strconv.Atoi(m[1]); e == nil && n >= 1 && n <= 12 {
+			f.MonthFrom, f.MonthTo = n, n
+			monthMatched = true
+		}
+	}
+	if !monthMatched {
+		if m := askQuarterRe().FindStringSubmatch(text); m != nil {
+			// 两个捕获组：中文/阿拉伯数字在第 1 组，Q2 的 2 在第 2 组。
+			raw := m[1]
+			if raw == "" && len(m) > 2 {
+				raw = m[2]
+			}
+			if n := cnDigitToInt(raw); n >= 1 && n <= 4 {
+				f.MonthFrom, f.MonthTo = (n-1)*3+1, n*3
+				monthMatched = true
+			}
+		} else if strings.Contains(text, "上半年") || strings.Contains(text, "前半年") {
+			f.MonthFrom, f.MonthTo = 1, 6
+			monthMatched = true
+		} else if strings.Contains(text, "下半年") || strings.Contains(text, "后半年") {
+			f.MonthFrom, f.MonthTo = 7, 12
+			monthMatched = true
+		}
+	}
+	// 必须有明确期间，否则不接管（问「走势」时要的是图）。
+	if !monthMatched {
+		return f, false
+	}
+
+	// ---- 指标 ----
+	f.WantTax = strings.Contains(text, "税")
+	f.WantCount = strings.Contains(text, "张") || strings.Contains(text, "票数")
+
+	// ---- 分类 ----
+	f.Category = scopeCategory
+	if c := matchAskCategory(text); c != "" {
+		f.Category = c
+	}
+	return f, true
+}
+
+// formatAskPeriod 生成「2026年5月」/「2026年Q2」这类期间标签。
+func formatAskPeriod(f askPeriodFact) string {
+	if f.MonthFrom == f.MonthTo && f.MonthFrom > 0 {
+		return fmt.Sprintf("%d年%d月", f.Year, f.MonthFrom)
+	}
+	if f.MonthFrom == 1 && f.MonthTo == 6 {
+		return fmt.Sprintf("%d年上半年", f.Year)
+	}
+	if f.MonthFrom == 7 && f.MonthTo == 12 {
+		return fmt.Sprintf("%d年下半年", f.Year)
+	}
+	if f.MonthFrom > 0 && f.MonthTo > 0 && (f.MonthTo-f.MonthFrom+1)%3 == 0 {
+		return fmt.Sprintf("%d年Q%d", f.Year, (f.MonthFrom-1)/3+1)
+	}
+	return fmt.Sprintf("%d年", f.Year)
+}
+
+// money 千分位格式化（保留 2 位）。
+func money(v float64) string {
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	s := fmt.Sprintf("%.2f", v)
+	parts := strings.Split(s, ".")
+	intPart := parts[0]
+	var b strings.Builder
+	for i, ch := range intPart {
+		if i > 0 && (len(intPart)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(ch)
+	}
+	out := b.String() + "." + parts[1]
+	if neg {
+		return "-" + out
+	}
+	return out
+}
+
+// 期间解析用的正则（包成函数是为了避免包级 var 被误改；编译开销可忽略）。
+func askYearRe() *regexp.Regexp {
+	return regexp.MustCompile(`(20[0-9]{2})\s*年`)
+}
+
+// askMonthRe 匹配「5月」「05月份」「5 月」；不匹配「5月1日」这类日期（本函数只取月份）。
+func askMonthRe() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[^0-9])(1[0-2]|0?[1-9])\s*月`)
+}
+
+// askQuarterRe 匹配「第2季度」「第二季度」「Q2」「二季度」。
+//
+// 必须同时支持阿拉伯数字与中文数字：用户写「第二季度」和「第2季度」的比例差不多，
+// 只认一种会让一半的季度问句落到「无明确期间」分支、退回画图。
+func askQuarterRe() *regexp.Regexp {
+	return regexp.MustCompile(`(?:第\s*)?([1-4一二三四])\s*(?:季度|季)|[Qq]([1-4])`)
+}
+
+// cnDigitToInt 把「一~四」转成 1~4；其它字符返回 0。
+func cnDigitToInt(s string) int {
+	switch s {
+	case "一":
+		return 1
+	case "二":
+		return 2
+	case "三":
+		return 3
+	case "四":
+		return 4
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	return 0
+}
+
+// matchAskCategory 从问句里识别分类名（返回字典中的标准名，未命中返回空）。
+//
+// 用「包含」而不是「相等」：用户会说「办公费」「办公费的」「办公费用」。
+// 返回标准名是为了让 SQL 精确匹配 custom_metadata->>'invoice_category'。
+func matchAskCategory(text string) string {
+	// 长名优先，避免「费」被短名抢先匹配。
+	candidates := []string{
+		"通行费发票", "通行费", "电费发票", "电费", "水费发票", "水费",
+		"气费发票", "气费", "油费发票", "油费", "办公费", "快递费", "电话费",
+		"收据类", "其它发票", "其它票据", "能耗发票",
+	}
+	for _, c := range candidates {
+		if strings.Contains(text, c) {
+			// 「通行费」→ 库里的分类名是「通行费发票」，做一次规范化。
+			switch c {
+			case "通行费":
+				return "通行费发票"
+			case "电费":
+				return "电费发票"
+			case "水费":
+				return "水费发票"
+			case "气费":
+				return "气费发票"
+			case "油费":
+				return "油费发票"
+			}
+			return c
+		}
+	}
+	return ""
 }

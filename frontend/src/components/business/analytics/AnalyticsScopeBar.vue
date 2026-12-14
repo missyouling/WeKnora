@@ -24,7 +24,7 @@
       <!-- 一级视角 -->
       <button
         v-for="top in topLevels" :key="top.key" type="button"
-        class="sv__pill" :class="{ 'is-on': top.key === activeKey }"
+        class="sv__pill" :class="{ 'is-on': isTopActive(top) }"
         :data-scope-key="top.key" :title="topTitle(top)"
         @click="emit('select', top.key)"
       >
@@ -115,15 +115,34 @@ const activeTop = computed<AnalyticsScopeNode | null>(() => {
  * 关键：根节点（`module:all`）的 children **就是一级卡片**，已经在第一段渲染过了，
  * 不能再当子分类渲染一遍（否则「全部」视角下会出现两排一模一样的胶囊）。
  * 因此根节点的第二段一律为空，改用分类下钻下拉。
+ *
+ * 第 117-B4 轮：子分类只有 1 个时不渲染第二段。
+ * 一个孤零零的胶囊既不能表达「有多个分类可选」，又占掉一行高度；
+ * 而点击一级卡片时 `selectScope` 已经直通到那个唯一分类，用户不会停在这一层。
+ * 顺序**完全透传后端**（`fleet_categories.sort_order`），前端绝不按金额重排 ——
+ * 否则分析页与业务列表页的标签顺序会不一致，用户会觉得「位置跳了」。
  */
 const children = computed<AnalyticsScopeNode[]>(() => {
   const top = activeTop.value
   if (!top || top.key === props.root?.key) return []
-  return (top.children || []).filter(isAnalyticCard)
+  const kids = (top.children || []).filter(isAnalyticCard)
+  return kids.length > 1 ? kids : []
 })
 
-/** 是否需要第二段（仅当有子分类；全局总览下不再有下钻下拉）。 */
+/** 是否需要第二段（仅当有 ≥2 个子分类）。 */
 const hasSecond = computed(() => children.value.length > 0)
+
+/**
+ * 一级胶囊是否高亮（第 117-B4 轮）。
+ *
+ * 旧版只判 `top.key === activeKey`。但单子分类卡片被直通到 `cat:xxx` 之后，
+ * 一级胶囊会全部灭掉 —— 用户看到「一个都没选中」，不知道自己现在在哪一层。
+ * 现在把「当前选中的是某卡片的子分类」也视为该卡片被选中。
+ */
+function isTopActive(top: AnalyticsScopeNode): boolean {
+  if (top.key === props.activeKey) return true
+  return (top.children || []).some((c) => c.key === props.activeKey)
+}
 
 /** 金额紧凑写法：≥1 亿用亿、≥1 万用万，其余整数。 */
 function compact(v: number): string {

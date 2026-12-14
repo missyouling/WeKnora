@@ -67,6 +67,25 @@ func NewBusinessExtractHandler(kh *KnowledgeHandler, db *gorm.DB, ms interfaces.
 	analyticsSvc := service.NewInvoiceAnalyticsService(db)
 	// 第 117-A 轮：蓝图持久化表幂等建表（单表 AutoMigrate，重复执行无害）。
 	analyticsSvc.EnsureBlueprintSchema(context.Background())
+
+	// 第 117-B4 轮：注入 LLM 问数规划器。
+	//
+	// 取证结论：`SetQuestionPlanner` 早就存在，但**从未被任何地方调用** ——
+	// 于是 `planAskSpec` 里 `s.questionPlanner != nil` 恒为 false，
+	// 所有提问都走规则路由，用户看到的一直是「规则生成」。
+	//
+	// 关键：这里**只注入解析器，不立刻取模型**。
+	// 本构造函数在 DI 容器 BuildContainer 阶段执行，此时 ctx 里没有租户键，
+	// 而 `ms.ListModels(ctx)` 内部是 `MustTenantIDFromContext`（缺键直接 panic）。
+	// 曾按「构造时取模型」实现，实测后端启动 8 秒后 exit code 2、重启 242 次 ——
+	// 整个服务不可用。改为惰性后，取模型发生在真实请求的 ctx 里，租户键必然存在。
+	if ms != nil {
+		if planner := service.NewLazyQuestionPlanner(func(ctx context.Context) (chat.Chat, error) {
+			return resolveAskChatModel(ctx, ms)
+		}); planner != nil {
+			analyticsSvc.SetQuestionPlanner(planner)
+		}
+	}
 	return &BusinessExtractHandler{
 		KnowledgeHandler: kh, db: db, modelService: ms, businessSvc: bsvc,
 		storageResolver: storageResolver, resourceCatalog: resourceCatalog,
@@ -3706,4 +3725,35 @@ func existingRegulationNo(raw types.JSON) string {
 // existingNoticeNo 通知公告存量编号（records[0].ap_no）。
 func existingNoticeNo(raw types.JSON) string {
 	return existingBusinessRecordNo(raw, "records", "ap_no")
+}
+
+// resolveAskChatModel 取一个可用于问数规划的 chat 模型。
+//
+// 策略：优先租户配置里的默认知识问答模型；没有就退到「第一个 active 的
+// KnowledgeQA 模型」。都取不到返回 error —— 调用方据此跳过注入，
+// 问数自动走规则路由（接口仍然 100% 可用）。
+//
+// 为什么不在构造时失败就 panic：问数是分析页的**增强功能**，
+// 模型没配好不该让整个发票模块起不来。
+func resolveAskChatModel(ctx context.Context, ms interfaces.ModelService) (chat.Chat, error) {
+	if ms == nil {
+		return nil, fmt.Errorf("model service unavailable")
+	}
+	models, err := ms.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range models {
+		if m == nil || m.Type != types.ModelTypeKnowledgeQA {
+			continue
+		}
+		if m.Status != "" && m.Status != types.ModelStatusActive {
+			continue
+		}
+		cm, e := ms.GetChatModel(ctx, m.ID)
+		if e == nil && cm != nil {
+			return cm, nil
+		}
+	}
+	return nil, fmt.Errorf("no active KnowledgeQA chat model")
 }

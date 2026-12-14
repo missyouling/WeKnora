@@ -94,7 +94,9 @@ test('R117C-3 临时分析卡片：标题 / 来源徽标 / 结论 / 三个动作
 test('R117C-4 临时卡片复用积木分发器（不自己画图）', () => {
   assert.match(AI_BAR, /<AnalyticsWidgetHost/, '必须复用 AnalyticsWidgetHost')
   assert.ok(!/echarts/.test(AI_BAR), '问数条不得直接操作 ECharts')
-  assert.match(HOST, /widget\.type === 'period_compare'/, '分发器必须覆盖全部 6 种积木')
+  // 第 117-B4 轮：分发器改为先判 `ready`（widget/data 均可空）再按 `spec.type` 分发，
+  // 断言跟着改到 `spec.type`，语义不变（仍要求覆盖全部 6 种积木）。
+  assert.match(HOST, /spec\.type === 'period_compare'/, '分发器必须覆盖全部 6 种积木')
   for (const t of [
     'multi_series_trend', 'dual_axis_metric', 'dimension_rank',
     'breakdown_donut', 'linked_compare_table',

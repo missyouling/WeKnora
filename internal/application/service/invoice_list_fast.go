@@ -183,12 +183,29 @@ WHERE k.deleted_at IS NULL
                  AND COALESCE(i->>'category','') <> '其它票据')
               ))`, catIdx, catIdx, enabledIn)
 	}
-	// 关键词下推：文件名/标题模糊匹配（与旧实现的 LIKE 语义一致）。
+	// 关键词下推：文件名 / 标题 / **票内销售方与购买方** 模糊匹配。
+	//
+	// 第 117-B4 轮修复：原实现只匹配 `file_name` 与 `title`，而这两个字段存的是
+	// **智能简称**（如「渝蓉高速」）。从分析页点供应商跳转时带的是**完整工商名**
+	// （`重庆渝蓉高速公路有限公司`），简称里当然不包含它 —— 于是「搜完整名 → 暂无数据，
+	// 搜短关键字 → 有数据」。真实销售方在 `custom_metadata->invoices[].seller_name`。
+	//
+	// 现在同时查三处：文件名、标题、以及票内 seller_name / buyer_name。
+	// 用 EXISTS 而不是 JOIN，避免一张票命中多条时把行数放大。
 	if kw := strings.TrimSpace(q.Keyword); kw != "" {
 		args = append(args, "%"+strings.ToLower(kw)+"%")
+		idx := len(args)
 		sqlText += fmt.Sprintf(`
-  AND (LOWER(COALESCE(k.file_name,'')) LIKE $%d OR LOWER(COALESCE(k.title,'')) LIKE $%d)`,
-			len(args), len(args))
+  AND (
+    LOWER(COALESCE(k.file_name,'')) LIKE $%d
+    OR LOWER(COALESCE(k.title,'')) LIKE $%d
+    OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) kv
+      WHERE LOWER(COALESCE(kv->>'seller_name','')) LIKE $%d
+         OR LOWER(COALESCE(kv->>'buyer_name','')) LIKE $%d
+         OR LOWER(COALESCE(kv->>'seller_tax_no','')) LIKE $%d
+    )
+  )`, idx, idx, idx, idx, idx)
 	}
 	sqlText += `
 ORDER BY k.created_at DESC, k.id ASC`

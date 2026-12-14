@@ -21,32 +21,45 @@
     这正是「中台」与「业务页」的边界。
 -->
 <template>
-  <div ref="rootRef" class="ssa" data-analytics-workspace>
-    <!-- 顶部双行控制头（吸顶）：第 1 行视角胶囊，第 2 行筛选与输出 -->
-    <AnalyticsControlBar
-      :scope-root="ws.scopeRoot.value"
-      :active-key="ws.activeScopeKey.value"
-      :granularity="ws.granularity.value"
-      :year="ws.year.value"
-      :year-options="ws.yearOptions.value"
-      :basis="ws.basis.value"
-      :compare-prev-year="ws.comparePrevYear.value"
-      :scopes-loading="ws.scopesLoading.value"
-      :blueprint-loading="ws.blueprintLoading.value"
-      :exporting="exporting"
-      :reporting="reporting"
-      @select-scope="onSelectScope"
-      @change-granularity="onGranularity"
-      @change-year="onYear"
-      @change-basis="onBasis"
-      @change-compare="ws.setComparePrevYear"
-      @open-blueprint="blueprintVisible = true"
-      @export="onExport"
-      @print="onPrint"
-      @report="onReport"
-    />
+  <div
+    ref="rootRef" class="ssa" data-analytics-workspace
+    :style="{ '--ssa-gutter': `${gutterW}px` }"
+  >
+    <!--
+      顶部双行控制头（吸顶）：第 1 行视角胶囊，第 2 行筛选与输出。
 
-    <!-- 50px 扁平指标条 -->
+      第 117-B4 轮：下滚自动收起。收的是「操作层」而不是「数据层」——
+      指标条（60px）常驻，因为滚动时用户仍需要看到总额 / 张数 / 异常数；
+      控制头是操作工具，读图时不需要它。
+      实现刻意用 max-height + opacity 过渡而**不是 v-if**：
+      控制头里挂着视角树与年份下拉，卸载会丢展开态、并触发一次视角重算。
+    -->
+    <div class="ssa__head" :class="{ 'is-tucked': headTucked }" data-analytics-head>
+      <AnalyticsControlBar
+        :scope-root="ws.scopeRoot.value"
+        :active-key="ws.activeScopeKey.value"
+        :granularity="ws.granularity.value"
+        :year="ws.year.value"
+        :year-options="ws.yearOptions.value"
+        :basis="ws.basis.value"
+        :compare-prev-year="ws.comparePrevYear.value"
+        :scopes-loading="ws.scopesLoading.value"
+        :blueprint-loading="ws.blueprintLoading.value"
+        :exporting="exporting"
+        :reporting="reporting"
+        @select-scope="onSelectScope"
+        @change-granularity="onGranularity"
+        @change-year="onYear"
+        @change-basis="onBasis"
+        @change-compare="ws.setComparePrevYear"
+        @open-blueprint="blueprintVisible = true"
+        @export="onExport"
+        @print="onPrint"
+        @report="onReport"
+      />
+    </div>
+
+    <!-- 60px 双行指标条（常驻：滚动收起控制头时它仍提供关键数字） -->
     <AnalyticsMetricStrip
       :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
       @open-exceptions="exceptionVisible = true"
@@ -55,12 +68,13 @@
       {{ ws.errorMessage.value }}
     </p>
 
-    <!-- 可滚动画布 -->
-    <div class="ssa__scroll" data-analytics-canvas>
+    <!-- 可滚动画布（四角圆角：滚动内容被裁在圆角内，不顶到直角边缘） -->
+    <div ref="canvasRef" class="ssa__scroll" data-analytics-canvas @scroll.passive="onCanvasScroll">
       <!-- AI 问数：44px 单行，临时分析卡就地展开在它下方 -->
       <AnalyticsAiBar
         :questions="askQuestions" :result="ws.askResult.value" :asking="ws.asking.value"
-        :error="ws.askError.value" :pinned="ws.isPinned(ws.askResult.value?.widget_spec || null)"
+        :error="ws.askError.value"
+        :pinned="ws.isPinned(ws.askResult.value?.widget_spec || null)"
         :pinning="ws.pinning.value" :show-prev-year="ws.comparePrevYear.value"
         :hover-index="ws.hoverIndex.value"
         @ask="onAsk" @close="ws.clearAsk" @pin="onPinAsk" @export="onExportAsk"
@@ -78,6 +92,7 @@
         :pinned-views="ws.pinnedViews.value"
         :granularity="ws.granularity.value"
         :category="ws.activeScope.value?.category || ''"
+        :single-category="ws.singleCategoryScope.value"
         @hover="ws.hoverAt"
         @leave="ws.clearHover"
         @open-row="onOpenRow"
@@ -194,6 +209,59 @@ const ws = useAnalyticsWorkspace({ kbId: () => props.kbId })
 // ---- 布局 ----
 let rootRo: ResizeObserver | null = null
 const rootRef = ref<HTMLElement | null>(null)
+const canvasRef = ref<HTMLElement | null>(null)
+/** 画布实际滚动条宽度（0 表示浮动滚动条 / 未渲染）。 */
+const gutterW = ref(0)
+
+// ---- 下滚收起控制头（第 117-B4 轮）----
+/** 控制头是否收起。 */
+const headTucked = ref(false)
+/** 上一次采样到的 scrollTop（判断方向用）。 */
+let lastTop = 0
+/** 冷却锁：一次收起/展开后 320ms 内不再翻转，避免惯性滚动来回抖。 */
+let headLockUntil = 0
+
+/**
+ * 滚动方向驱动的控制头收起（第 117-B4 轮）。
+ *
+ * 三条参数都是真机调出来的，不是拍的：
+ *   · 收起阈值 64px：小于此值视为「在顶部」，永远展开 —— 否则轻微滚动就藏掉
+ *     视角胶囊，用户想换视角还得先滚回去。
+ *   · 滞回 12px：方向判定必须累计位移超过 12px 才翻转，抵消触控板/滚轮的
+ *     逐帧抖动（否则一次滚动会连续翻转十几次，控制头闪成呼吸灯）。
+ *   · 320ms 冷却：CSS 过渡 200ms + 人眼反应时间；过渡期间不判方向，
+ *     避免「收起动画还没走完就被下一帧判成上滚」导致卡在半收状态。
+ */
+function onCanvasScroll() {
+  const el = canvasRef.value
+  if (!el) return
+  const top = el.scrollTop
+  const delta = top - lastTop
+  const now = Date.now()
+
+  // 顶部区域永远展开（不管方向），保证用户能立刻看到视角胶囊。
+  if (top <= 64) {
+    if (headTucked.value && now >= headLockUntil) {
+      headTucked.value = false
+      headLockUntil = now + 320
+    }
+    lastTop = top
+    return
+  }
+
+  if (Math.abs(delta) < 12) return
+  if (now < headLockUntil) {
+    lastTop = top
+    return
+  }
+
+  const next = delta > 0
+  if (next !== headTucked.value) {
+    headTucked.value = next
+    headLockUntil = now + 320
+  }
+  lastTop = top
+}
 
 // ---- 抽屉 / 弹窗 ----
 const exceptionVisible = ref(false)
@@ -225,7 +293,25 @@ onMounted(async () => {
     })
     rootRo.observe(el)
   }
+  measureGutter()
 })
+
+/**
+ * 量出画布滚动条占位宽度（第 117-B4 轮）。
+ *
+ * 为什么需要：画布用了 `scrollbar-gutter: stable` 恒留槽位，指标条也留了同样
+ * 的槽位来对齐右边界 —— 但在 macOS 浮动滚动条 / `overlay` 样式下槽位宽为 0，
+ * 指标条那 15px 的预留就变成**一块没有内容的白色台阶**（真机截图可见）。
+ *
+ * 这里实测 `offsetWidth - clientWidth`：为 0 时把指标条的内边距收回去，
+ * 两边就都齐平了；非 0 时保持预留。两种情况都不写死浏览器差异。
+ */
+function measureGutter() {
+  const el = canvasRef.value
+  if (!el) return
+  const w = Math.max(0, el.offsetWidth - el.clientWidth)
+  gutterW.value = w
+}
 
 onBeforeUnmount(() => {
   rootRo?.disconnect()
@@ -420,6 +506,11 @@ async function onRemovePin(id: string) {
 function onExportAsk() {
   const ask = ws.askResult.value
   if (!ask) return
+  // 拦截态没有图可导（widget_spec / widget_data 均为 null）。
+  if (ask.supported === false || !ask.widget_spec || !ask.widget_data) {
+    MessagePlugin.warning('该问题未生成分析结果，无可导出的图表')
+    return
+  }
   try {
     const sheet = buildAskSheet(
       { type: ask.widget_spec.type, title: ask.suggested_title, dimension: ask.widget_spec.dimension },
@@ -563,6 +654,28 @@ function nowText(): string {
   min-height: 0;
   background: var(--td-bg-color-page);
 }
+
+/*
+  控制头包裹层（第 117-B4 轮）。
+  max-height 过渡而不是 height: 内容高度由两行 32px + padding 决定（74px），
+  写死 max-height 会在窄屏换行时裁掉第 2 行；这里给一个足够大的上界，
+  收起时归 0 —— 过渡期间 overflow:hidden 保证不露出半行控件。
+*/
+.ssa__head {
+  flex-shrink: 0;
+  max-height: 120px;
+  opacity: 1;
+  overflow: hidden;
+  transition: max-height var(--app-motion-base) ease, opacity var(--app-motion-fast) ease;
+  will-change: max-height, opacity;
+}
+.ssa__head.is-tucked {
+  max-height: 0;
+  opacity: 0;
+  /* 收起后不再接收点击/焦点，避免键盘 Tab 落进看不见的控件里 */
+  pointer-events: none;
+}
+
 .ssa__error {
   margin: 0;
   padding: 4px 16px;
@@ -579,6 +692,9 @@ function nowText(): string {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  /* 四角圆角（第 117-B4 轮）：滚动内容裁在圆角内。
+     半径取 xl(12px) 略大于卡片自身的 lg(10px)，卡片贴边滚动时圆角不会被切成直角。 */
+  border-radius: var(--app-radius-xl);
   /* 始终预留滚动条槽位（第 117-B3 轮）：
      否则内容不足一屏时没有滚动条、超出时突然多出 8~15px，
      画布内卡片的右边界会与上方指标条右边界错开一条缝。

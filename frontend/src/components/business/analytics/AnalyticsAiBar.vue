@@ -35,8 +35,30 @@
       >{{ chipText(q) }}</button>
     </div>
 
+    <!--
+      拦截态（第 117-B4 轮）：问题与发票分析无关时后端返回 supported=false，
+      且 widget_spec / widget_data 都是 null。此时**绝不画图** ——
+      画一个空图表框等于告诉用户「有数据但没画出来」，而事实是「这个问题不该问」。
+      改为一条引导：说明能问什么，并把推荐问句顶到最前面。
+    -->
+    <section v-if="result && result.supported === false" class="aib__guard" data-ask-guard>
+      <t-icon name="info-circle" size="16px" class="aib__guard-icon" />
+      <div class="aib__guard-body">
+        <p class="aib__guard-text" data-ask-guard-text>{{ result.answer_summary }}</p>
+        <div v-if="guardHints.length" class="aib__guard-hints">
+          <button
+            v-for="(q, i) in guardHints" :key="q" type="button"
+            class="aib__chip" :data-ai-guard-chip="i" :title="q" @click="askQuestion(q)"
+          >{{ chipText(q) }}</button>
+        </div>
+      </div>
+      <t-button size="small" variant="text" data-ask-guard-close @click="emit('close')">
+        关闭
+      </t-button>
+    </section>
+
     <!-- 临时分析卡片：淡绿细描边表示「临时的」，与蓝图卡片区分 -->
-    <section v-if="result" class="aib__card" data-ask-card>
+    <section v-else-if="result && canRenderCard" class="aib__card" data-ask-card>
       <header class="aib__card-head">
         <h4 class="aib__card-title" data-ask-title>{{ result.suggested_title }}</h4>
         <span class="aib__badge" :class="{ 'is-ai': result.source === 'ai' }" data-ask-source>
@@ -108,11 +130,28 @@ const draft = ref('')
 /** 胶囊最多 3 条：多于此会把输入框挤到只剩一半宽。 */
 const visibleQuestions = computed(() => (props.questions || []).slice(0, 3))
 
+/** 拦截态里的引导问句：最多 3 条，与顶部胶囊同源（都来自后端 recommended_questions）。 */
+const guardHints = computed(() => (props.questions || []).slice(0, 3))
+
 /** 右轴指标（双轴积木用）：有量价按用量，只有单价按均价。 */
 const rightMetric = computed<'quantity' | 'avg_unit_price'>(() => {
   const spec = props.result?.widget_spec
   if (!spec?.dual_axis) return 'quantity'
   return spec.dual_axis.right_metric === 'avg_unit_price' ? 'avg_unit_price' : 'quantity'
+})
+
+/**
+ * 是否能渲染临时卡片。
+ *
+ * 三个条件缺一不可：有结果、未被门禁拦截、且声明与数据都在。
+ * 拦截态走独立的引导区块（`.aib__guard`），绝不落进卡片分支 ——
+ * 否则卡片头会显示一个标题、下面是一块空白图区，比不显示更让人困惑。
+ */
+const canRenderCard = computed(() => {
+  const r = props.result
+  if (!r) return false
+  if (r.supported === false) return false
+  return !!r.widget_spec && !!r.widget_data
 })
 
 /** 胶囊文本：去掉句末问号并截断，完整问句放 title。 */
@@ -250,6 +289,40 @@ function askQuestion(q: string) {
   margin: 0;
   font-size: 12px;
   color: var(--td-error-color);
+}
+
+/* 拦截态：中性灰底 + 信息图标，刻意不用错误红 —— 用户没有做错事，只是问偏了 */
+.aib__guard {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--td-bg-color-secondarycontainer);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-lg);
+}
+.aib__guard-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--td-text-color-placeholder);
+}
+.aib__guard-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.aib__guard-text {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  line-height: 1.6;
+  color: var(--td-text-color-secondary);
+}
+.aib__guard-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 @media (max-width: 1320px) {

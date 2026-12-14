@@ -1,5 +1,5 @@
 <!--
-  标准积木 ⑤：构成环形 + 右侧限高排行（第 117-B 轮）。
+  标准积木 ⑤：构成环形 + 右侧限高排行（第 117-B4 轮：扇区 ↔ 行双向联动）。
 
   形态定版：**左环（无内部 legend）+ 右侧限高可滚动排行**。
 
@@ -7,7 +7,14 @@
     ① 环形图**禁止启用 ECharts 内置 legend** —— 分类一多，legend 会自动
        折行并压在环上方，遮挡扇区（第 116.5 轮真机复现）。排行放右侧，
        限高滚动，永不越界。
-    ② 单色阶扇区（品牌绿的不同透明度），不是多色彩虹 —— 深浅本身表达份额。
+    ② 单色阶扇区会让读者分不清谁是谁（第 117-B3 轮改为多色板）。
+
+  第 117-B4 轮补的是「看哪 ↔ 是哪」的对应关系：
+    右侧排行有 8 行、环形只有 8 个扇区，色块相同但位置完全不同 ——
+    读者要把视线在左右之间来回找。现在：
+      · 悬停某行 → 对应扇区放大并弹出数值（`highlight` + `showTip`）；
+      · 悬停某扇区 → 对应行高亮（`activeIndex`）。
+    联动只做视觉，不改选中状态（点行仍然是穿透）。
 -->
 <template>
   <div class="bd-widget">
@@ -15,8 +22,14 @@
     <div class="bd-legend" data-breakdown-legend>
       <button
         v-for="(item, i) in items" :key="`${item.name}-${i}`" type="button"
-        class="bd-row" :data-breakdown-row="i"
-        :title="`${item.name} · ${item.count} 张`" @click="emit('select', i)"
+        class="bd-row" :class="{ 'is-active': i === activeIndex }"
+        :data-breakdown-row="i"
+        :title="`${item.name} · ${item.count} 张`"
+        @click="emit('select', i)"
+        @mouseenter="onRowEnter(i)"
+        @mouseleave="onRowLeave"
+        @focus="onRowEnter(i)"
+        @blur="onRowLeave"
       >
         <span class="bd-dot" :style="{ background: sliceColor(i) }" />
         <span class="bd-name">{{ item.name }}</span>
@@ -46,6 +59,14 @@ const host = useChartHost(props.widgetId, el)
 let bound = false
 
 const items = computed<AnalyticsRankItem[]>(() => props.data.breakdown || [])
+
+/**
+ * 当前联动高亮的扇区下标（-1 = 无）。
+ *
+ * 只存「视觉焦点」，不存「选中」：选中由点击触发并向上抛（切视角/穿透），
+ * 两者混在一个变量里会导致「鼠标划过就把视角切了」。
+ */
+const activeIndex = ref(-1)
 
 /**
  * 扇区颜色：取商务分类色板（第 117-B3 轮）。
@@ -90,7 +111,9 @@ function buildOption(): EChartsCoreOption {
         // 扇区之间留 1px 白缝：多色相邻时靠缝隙切分，不靠描边色（描边会脏）
         itemStyle: { borderColor: p.canvas, borderWidth: 1 },
         emphasis: {
-          scaleSize: 4,
+          // scaleSize 从 4 提到 8：右侧行悬停时，扇区要能明显「跳出来」，
+          // 4px 在 86% 半径下几乎看不出差别。
+          scaleSize: 8,
           itemStyle: { shadowBlur: 0 },
         },
         data,
@@ -104,8 +127,23 @@ function bind() {
   if (!inst || bound) return
   bound = true
   inst.off('click')
+  inst.off('mouseover')
+  inst.off('mouseout')
+  inst.off('globalout')
   inst.on('click', (params: any) => {
     if (typeof params?.dataIndex === 'number') emit('select', params.dataIndex)
+  })
+  // 扇区 → 行：悬停扇区时让右侧对应行高亮，读者不用再靠颜色去比对。
+  inst.on('mouseover', (params: any) => {
+    if (params?.componentType === 'series' && typeof params.dataIndex === 'number') {
+      activeIndex.value = params.dataIndex
+    }
+  })
+  inst.on('mouseout', () => {
+    activeIndex.value = -1
+  })
+  inst.on('globalout', () => {
+    activeIndex.value = -1
   })
 }
 
@@ -113,10 +151,26 @@ function render() {
   if (host.render(buildOption())) bind()
 }
 
+/** 行 → 扇区：高亮并弹出数值提示。 */
+function onRowEnter(i: number) {
+  activeIndex.value = i
+  host.highlight(0, i)
+}
+
+/** 行离开：清掉全部高亮（`downplay` + `hideTip`）。 */
+function onRowLeave() {
+  activeIndex.value = -1
+  host.clearHighlight()
+}
+
 watch(() => props.data, render, { deep: true, immediate: true, flush: 'post' })
 
 onBeforeUnmount(() => {
-  host.instance()?.off('click')
+  const inst = host.instance()
+  inst?.off('click')
+  inst?.off('mouseover')
+  inst?.off('mouseout')
+  inst?.off('globalout')
 })
 
 function fmtMoney(v: number): string {
@@ -158,13 +212,16 @@ function fmtPct(v: number): string {
   padding: 0 4px;
   background: none;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--app-radius-xs);
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s;
+  transition: background-color var(--app-motion-fast);
 }
-.bd-row:hover { background: var(--td-bg-color-secondarycontainer); }
-.bd-dot { width: 8px; height: 8px; border-radius: 2px; }
+.bd-row:hover,
+.bd-row.is-active { background: var(--td-bg-color-secondarycontainer); }
+/* 联动高亮：左侧 2px 品牌色标，比纯底色更明确（浅底在密集行里几乎看不出） */
+.bd-row.is-active { box-shadow: inset 2px 0 0 var(--td-brand-color); }
+.bd-dot { width: 8px; height: 8px; border-radius: var(--app-radius-xs); }
 .bd-name {
   font-size: 12px;
   color: var(--td-text-color-primary);

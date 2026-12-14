@@ -107,7 +107,20 @@ WITH flat AS (
              NULLIF(k.custom_metadata->>'fleet_cert_type',''),
              NULLIF(inv->>'category','')) AS cat,
     COALESCE(inv->>'seller_name','') AS seller,
-    COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号','') AS plate,
+    COALESCE(
+      NULLIF(upper(btrim(COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号',''))), ''),
+      NULLIF(upper(btrim(COALESCE((
+        SELECT it->>'plate_no'
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(inv->'items')='array' THEN inv->'items' ELSE '[]'::jsonb END) it
+        WHERE btrim(COALESCE(it->>'plate_no','')) <> ''
+        LIMIT 1
+      ), ''))), ''),
+      NULLIF(upper(btrim(COALESCE((
+        SELECT (regexp_match(COALESCE(inv->>'remark',''),
+          '车牌号[：:][[:space:]]*([京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Za-z][A-Za-z0-9]{4,6})'))[1]
+      ), ''))), ''),
+      ''
+    ) AS plate,
     COALESCE(inv->>'invoice_date','') AS d,
     COALESCE((inv->>'total_amount')::numeric, 0) AS amt,
     inv->'items' AS items
@@ -118,7 +131,7 @@ WITH flat AS (
     AND k.tenant_id = $2
     AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
     AND COALESCE(inv->>'invoice_date','') >= $3
-    AND COALESCE(inv->>'invoice_date','') <= $4
+    AND COALESCE(inv->>'invoice_date','') <= $4%s
 ),
 catagg AS (
   SELECT COALESCE(NULLIF(cat,''), '未分类') AS c, sum(amt) AS s
@@ -182,9 +195,19 @@ func (s *InvoiceAnalyticsService) ProfileScope(
 	}
 	from := fmt.Sprintf("%d-01-01", year)
 	to := fmt.Sprintf("%d-12-31", year)
+	// 视角过滤（第 117-B4 轮 P0 修复）。
+	//
+	// 旧实现这里**没传 scope 过滤**，只按 kb + 租户 + 年份统计 ——
+	// 于是「油费发票」「快递费」这些单分类视角拿到的仍是**全库画像**：
+	// 分类基数 = 全库分类数（≥2）、TopCategory 恒为电费、TopCategoryRatio 恒 ≥0.5。
+	// 后果就是单分类视角也下发「剔除电费」开关，且蓝图按全库特征生成。
 	var row analyticsScopeRow
+	scopeSQL, scopeArgs := scopeFilterForCard(scope, s.scopeCardCategories(ctx, scope), nil, 4)
+	args := []any{kbID, tenantID, from, to}
+	args = append(args, scopeArgs...)
+	sqlText := fmt.Sprintf(analyticsScopeSQLPostgres, scopeSQL)
 	if err := s.db.WithContext(ctx).
-		Raw(analyticsScopeSQLPostgres, kbID, tenantID, from, to).
+		Raw(sqlText, args...).
 		Scan(&row).Error; err != nil {
 		return p
 	}

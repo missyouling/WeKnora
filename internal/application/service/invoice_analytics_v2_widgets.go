@@ -308,7 +308,16 @@ func (s *InvoiceAnalyticsService) buildMultiSeries(
 	to := fmt.Sprintf("%d-12-31", req.Year)
 	topN := w.TopN
 	if topN <= 0 {
-		topN = 5
+		// 第 117-B4 轮：默认上限从 5 放宽到 30。
+		//
+		// 真库取证：通行费 2026 年共 8 个有效车牌，旧默认 5 条按金额降序取
+		// 渝D95256 / 渝C87567 / 渝C81022 / 渝ADH6307 / (空) —— 正好把
+		// 渝AAU0092、川AE75938、渝A75R1C 全部截掉，用户以为「车牌缺失」。
+		// 车牌是有界维度（一个车队的车辆数有限），全量返回不会撑爆图例。
+		topN = 30
+	}
+	if topN > 30 {
+		topN = 30
 	}
 	args := []any{kbID, tenantID, from, to}
 	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))
@@ -391,6 +400,12 @@ func (s *InvoiceAnalyticsService) buildLinkedTable(
 			RowKey: "cat:__total__", Label: "合计",
 			Current: analyticsRound(total), Count: cntSum,
 		}
+		// 第 117-B4 轮：分类模式补「占比」与动态期间列。
+		attachSharePct(&data)
+		data.PeriodColumns = periodColumnsFor(req.Granularity, req.Year)
+		// 期间列的**值**必须一起填：只给列名不给 Cells，前端会渲染出一整片 `--`
+		// （第 117-B4 轮真机复现）。一条 SQL 拿「分类 × 期间」，再按分类归并。
+		s.fillCategoryPeriodCells(ctx, kbID, tenantID, scope, cardCats, req, &data)
 		return data, true
 	default:
 		// period 模式：与主图 1:1 对齐。
@@ -435,6 +450,11 @@ func (s *InvoiceAnalyticsService) buildLinkedTable(
 			total.YoYPct = growthPercent(sumCur, sumPrev)
 		}
 		data.TableTotal = total
+		// 第 117-B4 轮：分期模式补「占比」与动态拆分列（卡片 / 子分类 / 车牌）。
+		attachSharePct(&data)
+		if spec := s.resolveBreakdownSpec(ctx, kbID, tenantID, scope, req); len(spec.keys) > 0 {
+			s.fillBreakdownCells(ctx, kbID, tenantID, scope, cardCats, req, spec, &data)
+		}
 		return data, true
 	}
 }
@@ -517,4 +537,549 @@ func (s *InvoiceAnalyticsService) scopeFieldSet(ctx context.Context, scope Analy
 // sortRankItemsStable 稳定排序（保留原顺序时使用）。
 func sortRankItemsStable(items []AnalyticsRankItem) {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Amount > items[j].Amount })
+}
+
+// ---------------------------------------------------------------------------
+// 联动表：占比与动态拆分列（第 117-B4 轮）
+// ---------------------------------------------------------------------------
+
+// attachSharePct 给每行算「占当前视角总计」的百分比，并补合计行占比。
+//
+// 分母取**合计行的本期金额**（它就是当前视角 + 当前口径 + 当前剔除条件下的总计），
+// 因此各行占比之和必然等于 100%（末位四舍五入误差除外）。
+func attachSharePct(data *AnalyticsWidgetData) {
+	if data == nil || len(data.TableRows) == 0 {
+		return
+	}
+	var total float64
+	if data.TableTotal != nil {
+		total = data.TableTotal.Current
+	}
+	if total <= 0 {
+		for _, r := range data.TableRows {
+			total += r.Current
+		}
+	}
+	if total <= 0 {
+		return
+	}
+	for i := range data.TableRows {
+		data.TableRows[i].SharePct = analyticsRound(data.TableRows[i].Current / total * 100)
+	}
+	if data.TableTotal != nil {
+		data.TableTotal.SharePct = 100
+	}
+}
+
+// breakdownSpec 描述「按什么拆列」。
+type breakdownSpec struct {
+	kind string   // card | category | plate
+	keys []string // 列 key（有序）
+}
+
+// resolveBreakdownSpec 决定当前视角该按什么拆列。
+//
+// 规则（与业务层级一一对应）：
+//   · module:all       → 按一级卡片拆（能耗 / 通行费 / 其它 …）
+//   · card:{id} 多子类 → 按该卡下的子分类拆（电费 / 水费 / 气费 / 油费）
+//   · cat:通行费发票   → 按车牌拆（当前年度全部有效车牌）
+//   · 其它单子分类     → 不拆（列已够满，再拆只剩重复信息）
+func (s *InvoiceAnalyticsService) resolveBreakdownSpec(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope,
+	req AnalyticsQueryRequest,
+) breakdownSpec {
+	switch scope.Type {
+	case "module":
+		cards := s.invoiceAnalyticsCards(ctx)
+		// 只保留**该年度真有金额**的卡片作为拆分列（第 117-B4 轮）。
+		//
+		// 原因：「历史记录」这类业务操作卡在分析库里 invoice_count 恒为 0，
+		// 视角胶囊已经按 `NON_ANALYTIC_KEYS` 把它排除，但拆分列原先照字典全量输出，
+		// 于是真机上出现一整列 `--`（2026 年 12 行全是空）。一列全空既无信息，
+		// 又会让读者以为「历史记录的钱算丢了」。两处规则现在统一：零金额不出现。
+		amounts := s.cardAmountsForYear(ctx, kbID, tenantID, scope, req)
+		keys := make([]string, 0, len(cards))
+		for _, c := range cards {
+			key := strings.TrimSpace(c.Key)
+			if key == "" {
+				continue
+			}
+			// 注意：**map 里没有这个 key 也等于 0**（SQL 只返回出现过的卡片）。
+			// 写成 `if v, ok := m[key]; ok && v <= 0` 会漏掉「一次都没出现」的卡片 ——
+			// 「历史记录」正是这种情况，真机上仍留一整列 `--`。
+			if amounts != nil && amounts[key] <= 0 {
+				continue
+			}
+			keys = append(keys, key)
+		}
+		if len(keys) >= 2 {
+			return breakdownSpec{kind: "card", keys: keys}
+		}
+	case "card":
+		for _, c := range s.invoiceAnalyticsCards(ctx) {
+			if c.Key != scope.CardID {
+				continue
+			}
+			// 子分类同样剔除零金额项（与 module 分支规则统一）：
+			// 能耗卡下「水费 / 气费」在 2026 年没有发票，留一列全 `--` 只会制造噪音。
+			catAmt := s.categoryAmountsForYear(ctx, kbID, tenantID, scope, req)
+			keys := make([]string, 0, len(c.Tabs))
+			for _, t := range c.Tabs {
+				n := strings.TrimSpace(t)
+				if n == "" {
+					continue
+				}
+				// 同 module 分支：map 里没有 = 金额 0（该年无票），一并剔除。
+				if catAmt != nil && catAmt[n] <= 0 {
+					continue
+				}
+				keys = append(keys, n)
+			}
+			if len(keys) >= 2 {
+				return breakdownSpec{kind: "category", keys: keys}
+			}
+			return breakdownSpec{}
+		}
+	case "category":
+		// 通行费按车牌拆列（车牌是它唯一有意义的第二维度）。
+		if strings.Contains(scope.Category, "通行费") {
+			plates := s.loadPlateKeys(ctx, kbID, tenantID, scope, req)
+			if len(plates) >= 2 {
+				return breakdownSpec{kind: "plate", keys: plates}
+			}
+		}
+	}
+	return breakdownSpec{}
+}
+
+// loadPlateKeys 取当前视角该年度全部有效车牌（按金额降序，上限 30）。
+func (s *InvoiceAnalyticsService) loadPlateKeys(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, req AnalyticsQueryRequest,
+) []string {
+	if s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
+		return nil
+	}
+	from := fmt.Sprintf("%d-01-01", req.Year)
+	to := fmt.Sprintf("%d-12-31", req.Year)
+	args := []any{kbID, tenantID, from, to}
+	scopeSQL, scopeArgs := scopeFilterForCard(scope, s.scopeCardCategories(ctx, scope), req.ExcludeCategories, len(args))
+	args = append(args, scopeArgs...)
+	sqlText := fmt.Sprintf(`
+WITH %s,
+scoped AS (SELECT * FROM dedup WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s)
+SELECT plate, sum(total_amount) AS amt
+FROM scoped WHERE COALESCE(plate,'') <> ''
+GROUP BY 1 ORDER BY 2 DESC LIMIT 30`, analyticsBaseCTE(), scopeSQL)
+	var rows []struct {
+		Plate string  `gorm:"column:plate"`
+		Amt   float64 `gorm:"column:amt"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if p := strings.TrimSpace(r.Plate); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// fillBreakdownCells 按 spec 填充每行的拆分格。
+//
+// 一条 SQL 拿到「期间 × 拆分键」的金额与张数，再按期间归并到行上。
+// 用一条聚合而不是 N 条（N 可能到 30 个车牌）。
+func (s *InvoiceAnalyticsService) fillBreakdownCells(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, cardCats []string,
+	req AnalyticsQueryRequest, spec breakdownSpec, data *AnalyticsWidgetData,
+) {
+	if s.db == nil || data == nil || len(spec.keys) == 0 || len(data.TableRows) == 0 {
+		return
+	}
+	if s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
+		return
+	}
+	// 拆分键对应的 SQL 表达式。
+	var expr string
+	switch spec.kind {
+	case "card":
+		// 一级卡片：用分类字典反查「分类 → 卡片」，在 SQL 里用 CASE 归并。
+		expr = s.cardCaseExpr(ctx)
+	case "category":
+		expr = "COALESCE(NULLIF(cat,''),'未分类')"
+	case "plate":
+		expr = "COALESCE(NULLIF(plate,''),'未分类')"
+	default:
+		return
+	}
+	if expr == "" {
+		return
+	}
+	gran := req.Granularity
+	from := fmt.Sprintf("%d-01-01", req.Year)
+	to := fmt.Sprintf("%d-12-31", req.Year)
+	args := []any{kbID, tenantID, from, to}
+	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))
+	args = append(args, scopeArgs...)
+	sqlText := fmt.Sprintf(`
+WITH %s,
+scoped AS (SELECT * FROM dedup WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s)
+SELECT %s AS bkey, %s AS period_key, sum(total_amount) AS amt, count(*) AS cnt
+FROM scoped GROUP BY 1, 2`, analyticsBaseCTE(), scopeSQL, expr, periodExprFor(gran))
+	var rows []struct {
+		BKey      string  `gorm:"column:bkey"`
+		PeriodKey string  `gorm:"column:period_key"`
+		Amt       float64 `gorm:"column:amt"`
+		Cnt       int     `gorm:"column:cnt"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		return
+	}
+
+	// 期间 → (键 → 格) 的索引。
+	type cellAgg struct {
+		amt float64
+		cnt int
+	}
+	idx := map[string]map[string]*cellAgg{}
+	for _, r := range rows {
+		m, ok := idx[r.PeriodKey]
+		if !ok {
+			m = map[string]*cellAgg{}
+			idx[r.PeriodKey] = m
+		}
+		c, ok := m[r.BKey]
+		if !ok {
+			c = &cellAgg{}
+			m[r.BKey] = c
+		}
+		c.amt += r.Amt
+		c.cnt += r.Cnt
+	}
+
+	// 列声明。
+	data.BreakdownColumns = make([]AnalyticsTableColumn, 0, len(spec.keys))
+	for _, k := range spec.keys {
+		data.BreakdownColumns = append(data.BreakdownColumns, AnalyticsTableColumn{
+			Key: k, Label: s.breakdownLabel(ctx, spec.kind, k), Kind: spec.kind,
+		})
+	}
+
+	// 逐行填充（缺的键补 0，保证每行 cells 长度一致）。
+	for i := range data.TableRows {
+		row := &data.TableRows[i]
+		pk := row.PeriodKey
+		m := idx[pk]
+		cells := make([]AnalyticsTableCell, 0, len(spec.keys))
+		var rowSum float64
+		for _, k := range spec.keys {
+			var amt float64
+			var cnt int
+			if c, ok := m[k]; ok {
+				amt, cnt = c.amt, c.cnt
+			}
+			rowSum += amt
+			cells = append(cells, AnalyticsTableCell{Value: analyticsRound(amt), Count: cnt})
+		}
+		// 行内占比：分母优先用该行本期金额（与「本期」列一致），
+		// 为 0 时退到拆分格之和。
+		denom := row.Current
+		if denom <= 0 {
+			denom = rowSum
+		}
+		if denom > 0 {
+			for j := range cells {
+				cells[j].SharePct = analyticsRound(cells[j].Value / denom * 100)
+			}
+		}
+		row.Cells = cells
+	}
+}
+
+// fillCategoryPeriodCells 给分类模式的联动表填「每行 × 每个期间」的金额。
+//
+// 为什么要这一步：分类模式的行是「分类」，读者最想看的是「这个分类每个月花了多少」
+// —— 只看一行合计等于把 12 个月的信息全丢了。PeriodColumns 只声明了列名，
+// 值必须由这里填进 Cells（与前端 `cells[i]` 同序）。
+//
+// 一条 SQL 取「分类 × 期间」聚合，再按分类归并；不是每个分类一条（分类可能到 10+ 个）。
+// 期间口径与主图完全一致（同一份 periodExprFor），否则表格里的月份与图上柱子对不上。
+func (s *InvoiceAnalyticsService) fillCategoryPeriodCells(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, cardCats []string,
+	req AnalyticsQueryRequest, data *AnalyticsWidgetData,
+) {
+	if s.db == nil || data == nil || len(data.TableRows) == 0 || len(data.PeriodColumns) == 0 {
+		return
+	}
+	if s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
+		return
+	}
+	gran := req.Granularity
+	from := fmt.Sprintf("%d-01-01", req.Year)
+	to := fmt.Sprintf("%d-12-31", req.Year)
+	args := []any{kbID, tenantID, from, to}
+	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))
+	args = append(args, scopeArgs...)
+	// 口径跟随请求：不含税口径必须取 amount，否则表格与指标条口径不一致。
+	amtExpr := "sum(total_amount)"
+	if req.Basis == "amount" {
+		amtExpr = "sum(amount)"
+	}
+	sqlText := fmt.Sprintf(`
+WITH %s,
+scoped AS (SELECT * FROM dedup WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s)
+SELECT COALESCE(NULLIF(cat,''),'未分类') AS cat_name, %s AS period_key,
+       %s AS amt, count(*) AS cnt
+FROM scoped GROUP BY 1, 2`, analyticsBaseCTE(), scopeSQL, periodExprFor(gran), amtExpr)
+	var rows []struct {
+		CatName   string  `gorm:"column:cat_name"`
+		PeriodKey string  `gorm:"column:period_key"`
+		Amt       float64 `gorm:"column:amt"`
+		Cnt       int     `gorm:"column:cnt"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		return
+	}
+	if len(rows) == 0 {
+		return
+	}
+
+	// 期间键 → 下标（列名与期间键一一对应，保证 cells 顺序与 PeriodColumns 一致）。
+	pKeys := make([]string, 0, len(data.PeriodColumns))
+	for _, label := range data.PeriodColumns {
+		pKeys = append(pKeys, periodKeyForLabel(label, req.Year, gran))
+	}
+	pIdx := make(map[string]int, len(pKeys))
+	for i, k := range pKeys {
+		pIdx[k] = i
+	}
+
+	// 分类 → 期间金额。
+	type agg struct {
+		amt float64
+		cnt int
+	}
+	idx := map[string]map[string]*agg{}
+	for _, r := range rows {
+		m, ok := idx[r.CatName]
+		if !ok {
+			m = map[string]*agg{}
+			idx[r.CatName] = m
+		}
+		c, ok := m[r.PeriodKey]
+		if !ok {
+			c = &agg{}
+			m[r.PeriodKey] = c
+		}
+		c.amt += r.Amt
+		c.cnt += r.Cnt
+	}
+
+	for i := range data.TableRows {
+		row := &data.TableRows[i]
+		m := idx[row.Label]
+		cells := make([]AnalyticsTableCell, len(pKeys))
+		var rowSum float64
+		for pi, pk := range pKeys {
+			var amt float64
+			var cnt int
+			if c, ok := m[pk]; ok {
+				amt, cnt = c.amt, c.cnt
+			}
+			rowSum += amt
+			cells[pi] = AnalyticsTableCell{Value: analyticsRound(amt), Count: cnt}
+		}
+		// 行内占比：分母用该分类全年金额（与「本期」列同源），为 0 时退到格之和。
+		denom := row.Current
+		if denom <= 0 {
+			denom = rowSum
+		}
+		if denom > 0 {
+			for j := range cells {
+				cells[j].SharePct = analyticsRound(cells[j].Value / denom * 100)
+			}
+		}
+		row.Cells = cells
+	}
+}
+
+// cardAmountsForYear 取「一级卡片 → 该年度金额」映射（第 117-B4 轮）。
+//
+// 用途：拆分列只输出真有金额的卡片，避免整列 `--`。
+// 复用卡片 CASE 表达式（分类 → 卡片）在 SQL 侧归并，一条聚合拿全量，
+// 不为每张卡片各查一次（卡片数少，但跨洋往返次数才是延迟主因）。
+//
+// 查询失败时返回 nil，调用方据此**不做过滤**（退化为旧行为）——
+// 宁可多一列空列，也不能因为这条辅助 SQL 失败就把拆分列整个吞掉。
+func (s *InvoiceAnalyticsService) cardAmountsForYear(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope,
+	req AnalyticsQueryRequest,
+) map[string]float64 {
+	if s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
+		return nil
+	}
+	expr := s.cardCaseExpr(ctx)
+	if expr == "" {
+		return nil
+	}
+	from := fmt.Sprintf("%d-01-01", req.Year)
+	to := fmt.Sprintf("%d-12-31", req.Year)
+	args := []any{kbID, tenantID, from, to}
+	scopeSQL, scopeArgs := scopeFilterForCard(scope, s.scopeCardCategories(ctx, scope), req.ExcludeCategories, len(args))
+	args = append(args, scopeArgs...)
+	amtExpr := "sum(total_amount)"
+	if req.Basis == "amount" {
+		amtExpr = "sum(amount)"
+	}
+	sqlText := fmt.Sprintf(`
+WITH %s,
+scoped AS (SELECT * FROM dedup WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s)
+SELECT %s AS card_key, %s AS amt FROM scoped GROUP BY 1`,
+		analyticsBaseCTE(), scopeSQL, expr, amtExpr)
+	var rows []struct {
+		CardKey string  `gorm:"column:card_key"`
+		Amt     float64 `gorm:"column:amt"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		return nil
+	}
+	out := make(map[string]float64, len(rows))
+	for _, r := range rows {
+		key := strings.TrimSpace(r.CardKey)
+		if key == "" {
+			continue
+		}
+		out[key] += r.Amt
+	}
+	return out
+}
+
+// categoryAmountsForYear 取「分类 → 该年度金额」映射（第 117-B4 轮）。
+//
+// 与 `cardAmountsForYear` 同用途：让拆分列只出现真有金额的子分类。
+// 失败返回 nil（调用方不过滤，退化为旧行为）。
+func (s *InvoiceAnalyticsService) categoryAmountsForYear(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope,
+	req AnalyticsQueryRequest,
+) map[string]float64 {
+	if s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
+		return nil
+	}
+	from := fmt.Sprintf("%d-01-01", req.Year)
+	to := fmt.Sprintf("%d-12-31", req.Year)
+	args := []any{kbID, tenantID, from, to}
+	scopeSQL, scopeArgs := scopeFilterForCard(scope, s.scopeCardCategories(ctx, scope), req.ExcludeCategories, len(args))
+	args = append(args, scopeArgs...)
+	amtExpr := "sum(total_amount)"
+	if req.Basis == "amount" {
+		amtExpr = "sum(amount)"
+	}
+	sqlText := fmt.Sprintf(`
+WITH %s,
+scoped AS (SELECT * FROM dedup WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s)
+SELECT COALESCE(NULLIF(cat,''),'未分类') AS cat_name, %s AS amt FROM scoped GROUP BY 1`,
+		analyticsBaseCTE(), scopeSQL, amtExpr)
+	var rows []struct {
+		CatName string  `gorm:"column:cat_name"`
+		Amt     float64 `gorm:"column:amt"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		return nil
+	}
+	out := make(map[string]float64, len(rows))
+	for _, r := range rows {
+		name := strings.TrimSpace(r.CatName)
+		if name == "" {
+			continue
+		}
+		out[name] += r.Amt
+	}
+	return out
+}
+
+// cardCaseExpr 生成「分类 → 一级卡片」的 CASE 表达式。
+//
+// 为什么用 CASE 而不是 JOIN 字典表：卡片归属来自 `fleet_cert_groups` +
+// `fleet_categories`（已在内存里），拼进 SQL 比多一次 JOIN 更简单，
+// 且分类名是受控字典值（不是用户输入），无注入风险。
+//
+// 兜底分支（第 117-B4 轮修复）：不在任何卡片字典里的分类（历史脏数据、
+// 「未归类」下的「其它发票」等）**归到「其它票据」卡片**，而不是空串。
+//
+// 为什么必须兜底：空串会让这些金额在拆分列里整体消失，于是
+// 「各格之和 < 本期金额」，读者会怀疑表格算错了（实测 2026 年 1 月差 20,520 元）。
+// 归到「其它票据」后，每行各格之和严格等于本期金额 —— 这是可核对的硬约束。
+func (s *InvoiceAnalyticsService) cardCaseExpr(ctx context.Context) string {
+	cards := s.invoiceAnalyticsCards(ctx)
+	// 兜底卡片：优先用「其它票据」这张真实卡片，没有就用第一个卡片。
+	fallbackKey := ""
+	for _, c := range cards {
+		if strings.Contains(c.Label, "其它") || strings.Contains(c.Label, "其他") {
+			fallbackKey = c.Key
+			break
+		}
+	}
+	if fallbackKey == "" && len(cards) > 0 {
+		fallbackKey = cards[0].Key
+	}
+	var b strings.Builder
+	b.WriteString("CASE")
+	for _, c := range cards {
+		if strings.TrimSpace(c.Key) == "" {
+			continue
+		}
+		for _, t := range c.Tabs {
+			name := strings.TrimSpace(t)
+			if name == "" {
+				continue
+			}
+			// 单引号转义（分类名理论上是受控值，但防御性处理）。
+			b.WriteString(fmt.Sprintf(" WHEN cat = '%s' THEN '%s'", sqlQuote(name), sqlQuote(c.Key)))
+		}
+	}
+	if fallbackKey != "" {
+		b.WriteString(fmt.Sprintf(" ELSE '%s' END", sqlQuote(fallbackKey)))
+	} else {
+		b.WriteString(" ELSE '' END")
+	}
+	return b.String()
+}
+
+// breakdownLabel 把列 key 转成显示名。
+func (s *InvoiceAnalyticsService) breakdownLabel(ctx context.Context, kind, key string) string {
+	switch kind {
+	case "card":
+		for _, c := range s.invoiceAnalyticsCards(ctx) {
+			if c.Key == key {
+				return c.Label
+			}
+		}
+		return key
+	default:
+		return key
+	}
+}
+
+// sqlQuote 单引号转义（SQL 标准写法）。
+func sqlQuote(s string) string {
+	return strings.ReplaceAll(s, "'", "''")
+}
+
+// periodColumnsFor 生成分类模式的期间列（按月 1~12 / 按季 Q1~Q4 / 半年 H1~H2 / 按年）。
+func periodColumnsFor(gran string, year int) []string {
+	switch normalizeGranularity(gran) {
+	case "quarter":
+		return []string{"Q1", "Q2", "Q3", "Q4"}
+	case "half_year":
+		return []string{"H1", "H2"}
+	case "year":
+		return []string{fmt.Sprintf("%d", year)}
+	default:
+		out := make([]string, 0, 12)
+		for m := 1; m <= 12; m++ {
+			out = append(out, fmt.Sprintf("%d月", m))
+		}
+		return out
+	}
 }

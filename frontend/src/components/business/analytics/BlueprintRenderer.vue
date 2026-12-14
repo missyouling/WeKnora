@@ -19,14 +19,23 @@
 -->
 <template>
   <div class="bp" data-analytics-blueprint>
-    <!-- ① 主分析区：7 列主图 + 5 列联动表，等高并排 -->
-    <div v-if="primary || table" class="bp__main">
+    <!-- ① 主分析区：主图 + 联动表并排，等高 -->
+    <div v-if="primary || tableNode" class="bp__main" :class="{ 'is-single': !tableNode }">
       <section v-if="primary" class="bp__primary" data-blueprint-slot="primary_12">
         <AnalyticsCard
           :chart-key="primary.widget.id" :title="primaryTitle"
           :meta="primaryMeta" :loading="loading" :empty="isEmpty(primary)" :height="240"
         >
           <template #actions>
+            <!-- 柱顶数值开关（第 117-B4 轮）：只在分期柱图上出现 -->
+            <label
+              v-if="primary.widget.type === 'period_compare'"
+              class="bp__toggle" data-analytics-value-toggle
+              title="在柱顶显示金额数值"
+            >
+              <t-switch :value="showValueLabel" size="small" @change="onToggleValueLabel" />
+              <span class="bp__toggle-label">数值</span>
+            </label>
             <label v-if="excludeOption" class="bp__exclude" data-analytics-exclude-toggle>
               <t-switch
                 :value="excludeActive" size="small"
@@ -39,6 +48,7 @@
             v-if="primary.widget.type === 'period_compare'"
             :widget-id="primary.widget.id" :data="asPeriod(primary)"
             :show-prev-year="showPrevYear" :hover-index="hoverIndex"
+            :show-value-label="showValueLabel"
             @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
           />
           <DualAxisMetricWidget
@@ -64,14 +74,14 @@
         </AnalyticsCard>
       </section>
 
-      <section v-if="table" class="bp__table" data-blueprint-slot="table_12">
+      <section v-if="tableNode" class="bp__table" data-blueprint-slot="table_12">
         <AnalyticsCard
-          :chart-key="table.widget.id" :title="tableTitle"
-          :meta="tableMeta" :loading="loading" :empty="isEmpty(table)" :height="240"
+          :chart-key="tableNode.widget.id" :title="tableTitle"
+          :meta="tableMeta" :loading="loading" :empty="isEmpty(tableNode)" :height="240"
         >
           <LinkedCompareTableWidget
-            :data="asTable(table)" :mode="tableModeOf(table)" :hover-index="hoverIndex"
-            :dimension="table.widget.dimension || ''"
+            :data="asTable(tableNode)" :mode="tableModeOf(tableNode)" :hover-index="hoverIndex"
+            :dimension="tableNode.widget.dimension || ''"
             @hover="onHover" @leave="emit('leave')" @open-row="onOpenRow"
           />
         </AnalyticsCard>
@@ -174,7 +184,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import AnalyticsCard from './AnalyticsCard.vue'
 import type {
   AnalyticsDrillRecord,
@@ -207,6 +217,8 @@ const props = withDefaults(defineProps<{
   granularity?: string
   /** 当前视角分类名（双轴图标题按计量语义映射）。 */
   category?: string
+  /** 当前视角是否「只有 1 个子分类」（决定是否隐藏单行分类对比表）。 */
+  singleCategory?: boolean
 }>(), {
   loading: false,
   showPrevYear: true,
@@ -217,6 +229,7 @@ const props = withDefaults(defineProps<{
   pinnedViews: () => [],
   granularity: 'month',
   category: '',
+  singleCategory: false,
 })
 
 const emit = defineEmits<{
@@ -248,9 +261,25 @@ const usableViews = computed(() =>
 const primary = computed(
   () => usableViews.value.find((v) => v.widget.slot === 'primary_12') || null,
 )
-const table = computed(
-  () => usableViews.value.find((v) => v.widget.type === 'linked_compare_table') || null,
-)
+
+/**
+ * 联动表（第 117-B4 轮：单分类视角不渲染）。
+ *
+ * 单分类视角（例如「办公费」只有自己一个子分类）下，后端仍会下发一张
+ * `table_mode=category` 的对比表 —— 但它只有 1 行数据 + 1 行合计，
+ * 两行数字完全相同。它既不能做对比，又占掉主图右侧一半宽度。
+ * 这种视角改为让主图铺满整行（`.bp__main.is-single`）。
+ */
+const table = computed(() => {
+  const hit = usableViews.value.find((v) => v.widget.type === 'linked_compare_table') || null
+  if (!hit) return null
+  if (props.singleCategory && (hit.widget.table_mode || 'period') === 'category') {
+    const rows = hit.data?.table_rows || []
+    if (rows.length <= 1) return null
+  }
+  return hit
+})
+const tableNode = computed(() => table.value)
 const auxLeft = computed(
   () => usableViews.value.find((v) => v.widget.slot === 'aux_left_6') || null,
 )
@@ -403,11 +432,16 @@ function asRank(view: AnalyticsWidgetView): { rank_items?: AnalyticsRankItem[]; 
 function asBreakdown(view: AnalyticsWidgetView): { breakdown?: AnalyticsRankItem[] } {
   return view.data ? { breakdown: view.data.breakdown } : {}
 }
-function asTable(view: AnalyticsWidgetView): {
-  table_rows?: AnalyticsTableRow[]
-  table_total?: AnalyticsTableRow | null
-} {
-  return view.data ? { table_rows: view.data.table_rows, table_total: view.data.table_total } : {}
+/**
+ * 联动表数据（第 117-B4 轮：必须带上动态列声明）。
+ *
+ * 曾经这里只挑 `table_rows` / `table_total` 两个字段，于是后端算好的
+ * `breakdown_columns` 与 `period_columns` 在**这一层被丢掉** ——
+ * 真机表现就是「后端明明返回了拆分列，前端表格还是 4 列」。
+ * 现在整份 data 透传（表格组件自己按需取字段），新增列不会再被中间层吃掉。
+ */
+function asTable(view: AnalyticsWidgetView): AnalyticsWidgetData {
+  return view.data || { ...EMPTY_DATA, id: view.widget.id, type: view.widget.type }
 }
 
 function tableModeOf(view: AnalyticsWidgetView): 'period' | 'category' | 'dimension_matrix' {
@@ -439,6 +473,18 @@ const excludeLabel = computed(() => {
 /** 空态判定：与固定卡片、问数卡片共用同一份判据。 */
 function isEmpty(view: AnalyticsWidgetView): boolean {
   return isWidgetEmpty(view.widget, view.data)
+}
+
+/**
+ * 柱顶数值标签开关（第 117-B4 轮）。
+ *
+ * 状态放在本组件而不是工作台：它是**纯展示偏好**，不参与取数，
+ * 也不需要跨视角持久化（切视角后仍保留当前开关，符合「用户刚设过的偏好」直觉）。
+ */
+const showValueLabel = ref(true)
+
+function onToggleValueLabel(v: any) {
+  showValueLabel.value = !!v
 }
 
 /** 固定卡片的顺序调整与移除（向上抛给工作台持久化）。 */
@@ -502,6 +548,8 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
   gap: 12px;
   align-items: stretch;
 }
+/* 无联动表时主图铺满整行（单分类视角 / 表被判定无对比价值） */
+.bp__main.is-single { grid-template-columns: minmax(0, 1fr); }
 .bp__primary,
 .bp__table {
   min-width: 0;
@@ -528,6 +576,19 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
   cursor: pointer;
 }
 .bp__exclude-label {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  white-space: nowrap;
+}
+
+/* 柱顶数值开关：与「不含电费」同款轻量形态，避免卡片头出现两种控件风格 */
+.bp__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.bp__toggle-label {
   font-size: 12px;
   color: var(--td-text-color-secondary);
   white-space: nowrap;

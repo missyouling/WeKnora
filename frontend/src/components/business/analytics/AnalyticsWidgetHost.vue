@@ -11,39 +11,42 @@
   保证「图表 ↔ 表格」联动始终只有一份真相。
 -->
 <template>
-  <PeriodCompareWidget
-    v-if="widget.type === 'period_compare'"
-    :widget-id="widget.id" :data="data" :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-    @hover="(i) => emit('hover', i)" @leave="emit('leave')" @select="(i) => emit('select-index', i)"
-  />
-  <MultiSeriesTrendWidget
-    v-else-if="widget.type === 'multi_series_trend'"
-    :widget-id="widget.id" :data="data" :hover-index="hoverIndex"
-    @hover="(i) => emit('hover', i)" @leave="emit('leave')"
-  />
-  <DualAxisMetricWidget
-    v-else-if="widget.type === 'dual_axis_metric'"
-    :widget-id="widget.id" :data="data" :right-metric="rightMetric" :hover-index="hoverIndex"
-    @hover="(i) => emit('hover', i)" @leave="emit('leave')"
-  />
-  <DimensionRankWidget
-    v-else-if="widget.type === 'dimension_rank'"
-    :data="data" @select="(i) => emit('select-rank', i)"
-  />
-  <BreakdownDonutWidget
-    v-else-if="widget.type === 'breakdown_donut'"
-    :widget-id="widget.id" :data="data" @select="(i) => emit('select-rank', i)"
-  />
-  <LinkedCompareTableWidget
-    v-else-if="widget.type === 'linked_compare_table'"
-    :data="data" :mode="widget.table_mode || 'period'" :hover-index="hoverIndex"
-    :dimension="widget.dimension || ''"
-    @hover="(i: number) => emit('hover', i)" @leave="emit('leave')"
-    @open-row="(row: AnalyticsTableRow) => emit('open-row', row)"
-  />
+  <template v-if="ready">
+    <PeriodCompareWidget
+      v-if="spec.type === 'period_compare'"
+      :widget-id="spec.id" :data="payload" :show-prev-year="showPrevYear" :hover-index="hoverIndex"
+      @hover="(i) => emit('hover', i)" @leave="emit('leave')" @select="(i) => emit('select-index', i)"
+    />
+    <MultiSeriesTrendWidget
+      v-else-if="spec.type === 'multi_series_trend'"
+      :widget-id="spec.id" :data="payload" :hover-index="hoverIndex"
+      @hover="(i) => emit('hover', i)" @leave="emit('leave')"
+    />
+    <DualAxisMetricWidget
+      v-else-if="spec.type === 'dual_axis_metric'"
+      :widget-id="spec.id" :data="payload" :right-metric="rightMetric" :hover-index="hoverIndex"
+      @hover="(i) => emit('hover', i)" @leave="emit('leave')"
+    />
+    <DimensionRankWidget
+      v-else-if="spec.type === 'dimension_rank'"
+      :data="payload" @select="(i) => emit('select-rank', i)"
+    />
+    <BreakdownDonutWidget
+      v-else-if="spec.type === 'breakdown_donut'"
+      :widget-id="spec.id" :data="payload" @select="(i) => emit('select-rank', i)"
+    />
+    <LinkedCompareTableWidget
+      v-else-if="spec.type === 'linked_compare_table'"
+      :data="payload" :mode="spec.table_mode || 'period'" :hover-index="hoverIndex"
+      :dimension="spec.dimension || ''"
+      @hover="(i: number) => emit('hover', i)" @leave="emit('leave')"
+      @open-row="(row: AnalyticsTableRow) => emit('open-row', row)"
+    />
+  </template>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type {
   AnalyticsDrillRecord,
   AnalyticsTableRow,
@@ -57,9 +60,16 @@ import DimensionRankWidget from './widgets/DimensionRankWidget.vue'
 import BreakdownDonutWidget from './widgets/BreakdownDonutWidget.vue'
 import LinkedCompareTableWidget from './widgets/LinkedCompareTableWidget.vue'
 
-withDefaults(defineProps<{
-  widget: BlueprintWidget
-  data: AnalyticsWidgetData
+const props = withDefaults(defineProps<{
+  /**
+   * 积木声明。
+   *
+   * 第 117-B4 轮起允许为 null：AI 问数被门禁拦截时后端返回 `supported=false`
+   * 且 `widget_spec=null`。此时本组件不渲染任何图表（模板里已判空），
+   * 由 `AnalyticsAiBar` 展示引导文案 —— 画一个空图框会被误读成「有数据没画出来」。
+   */
+  widget: BlueprintWidget | null
+  data: AnalyticsWidgetData | null
   showPrevYear?: boolean
   hoverIndex?: number
   rightMetric?: 'quantity' | 'avg_unit_price' | 'count'
@@ -81,4 +91,17 @@ const emit = defineEmits<{
   (e: 'open-row', row: AnalyticsTableRow): void
   (e: 'open-detail', record: AnalyticsDrillRecord): void
 }>()
+
+/**
+ * 可渲染判据：声明与数据都必须在。
+ *
+ * 两者缺一都不能画：没有声明不知道画什么类型；没有数据画出来是空轴
+ * （ECharts 会画出坐标轴与图例，看起来像「金额全是 0」）。
+ * 用 `v-if` 包住整条分发链，比在每个分支里判空更不容易漏。
+ */
+const ready = computed(() => !!props.widget && !!props.data)
+
+/** 模板里用的非空别名（`ready` 为真时二者必然存在）。 */
+const spec = computed<BlueprintWidget>(() => props.widget as BlueprintWidget)
+const payload = computed<AnalyticsWidgetData>(() => props.data as AnalyticsWidgetData)
 </script>

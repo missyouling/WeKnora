@@ -68,6 +68,13 @@ export interface AnalyticsScopeTree {
   basis: string
   total: number
   count: number
+  /**
+   * 库内真实有发票数据的年份（降序）。
+   *
+   * 第 117-B4 轮新增：年份下拉必须只用它，不能写死「今年 + 前 5 年」——
+   * 否则用户能选到没有数据的年份，选完看到一屏空图。
+   */
+  available_years?: number[]
   scopes: AnalyticsScopeNode[]
 }
 
@@ -160,6 +167,26 @@ export interface AnalyticsTableRow {
   count: number
   quantity?: number
   avg_unit_price?: number
+  /** 本行金额占当前视角总计的百分比（0~100，后端算，前端不重算）。 */
+  share_pct?: number
+  /** 动态拆分列的行内取值（与 breakdown_columns 同序）。 */
+  cells?: AnalyticsTableCell[]
+}
+
+/** 动态拆分列的一个格子。 */
+export interface AnalyticsTableCell {
+  value: number
+  /** 该格占**本行**金额的百分比（0~100）。 */
+  share_pct: number
+  count: number
+}
+
+/** 动态拆分列的声明。 */
+export interface AnalyticsTableColumn {
+  key: string
+  label: string
+  /** card=一级卡片 / category=子分类 / plate=车牌。 */
+  kind: string
 }
 
 /** 一条多序列折线。 */
@@ -186,6 +213,19 @@ export interface AnalyticsWidgetData {
   breakdown?: AnalyticsRankItem[]
   table_rows?: AnalyticsTableRow[]
   table_total?: AnalyticsTableRow
+  /**
+   * 动态拆分列的声明（第 117-B4 轮）。
+   *
+   * 只有 `period` 模式的联动表会带它：全局视角拆一级卡片、多子分类卡拆子分类、
+   * 通行费拆车牌。前端按它渲染中间那组列，`AnalyticsTableRow.cells` 按同一下标取值。
+   */
+  breakdown_columns?: AnalyticsTableColumn[]
+  /**
+   * 分类模式下的期间列名（按月 1~12 / 按季 Q1~Q4 / 半年 H1~H2 / 按年）。
+   *
+   * 与 `breakdown_columns` 互斥：有拆分列时不叠加期间列，否则表格横向无限长。
+   */
+  period_columns?: string[]
 }
 
 /** 异常条目（4 类共用）。 */
@@ -275,10 +315,17 @@ export interface AnalyticsAskResult {
   suggested_title: string
   /** 1–2 句基于精确数值的中文结论（可能来自 LLM 组织，数字一定来自库内聚合）。 */
   answer_summary: string
-  /** ai=模型规划了积木，rule=关键词规则兜底。 */
-  source: 'ai' | 'rule'
-  widget_spec: BlueprintWidget
-  widget_data: AnalyticsWidgetData
+  /** ai=模型规划了积木，rule=确定性解析/规则兜底，guard=无关输入被拦截。 */
+  source: 'ai' | 'rule' | 'guard'
+  /**
+   * 问题是否与发票分析相关。
+   *
+   * false 时 `widget_spec` 为 null、`widget_data` 为 null —— 前端**不得画图**，
+   * 只展示 `answer_summary` 里的引导提示。
+   */
+  supported?: boolean
+  widget_spec: BlueprintWidget | null
+  widget_data: AnalyticsWidgetData | null
 }
 
 /** `POST /invoices/analytics/report-summary` 响应体。 */

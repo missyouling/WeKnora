@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -49,11 +50,18 @@ type AnalyticsScope struct {
 
 // AnalyticsScopeTree 是 scopes 接口的返回体。
 type AnalyticsScopeTree struct {
-	Year   int              `json:"year"`
-	Basis  string           `json:"basis"`
-	Total  float64          `json:"total"`
-	Count  int              `json:"count"`
-	Scopes []AnalyticsScope `json:"scopes"`
+	Year  int     `json:"year"`
+	Basis string  `json:"basis"`
+	Total float64 `json:"total"`
+	Count int     `json:"count"`
+	// AvailableYears 库内真实有发票数据的年份（降序）。
+	//
+	// 第 117-B4 轮新增：前端年份下拉原先写死「今年 + 前 5 年」，
+	// 用户能选到根本没有数据的年份，选完看到一屏空图。
+	// 这里由 SQL 从真实发票日期去重提取 —— 只要某年有 ≥1 张发票就包含，
+	// 无数据的年份绝不返回。
+	AvailableYears []int            `json:"available_years"`
+	Scopes         []AnalyticsScope `json:"scopes"`
 }
 
 // 视角键前缀。
@@ -119,6 +127,21 @@ FROM flat
 GROUP BY 1
 ORDER BY 3 DESC, 1 ASC`
 
+// analyticsYearsSQLPostgres 提取库内真实有数据的年份（降序）。
+//
+// 只看「有发票日期」的记录：没有日期的票无法归入任何年份，
+// 让它参与年份列表只会产生一个点了什么都没有的选项。
+const analyticsYearsSQLPostgres = `
+SELECT DISTINCT substring(inv->>'invoice_date', 1, 4) AS y
+FROM knowledges k
+CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
+WHERE k.deleted_at IS NULL
+  AND k.knowledge_base_id = $1
+  AND k.tenant_id = $2
+  AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
+  AND COALESCE(inv->>'invoice_date','') ~ '^[0-9]{4}'
+ORDER BY 1 DESC`
+
 // analyticsScopesRow 是 scopes SQL 的单行。
 type analyticsScopesRow struct {
 	Category   string  `gorm:"column:category"`
@@ -168,6 +191,24 @@ func (s *InvoiceAnalyticsService) BuildScopeTree(
 	tree.Total = grand
 	tree.Count = grandCount
 
+	// 真实有数据的年份（第 117-B4 轮）。失败不阻断：前端会退化为「只显示当前年份」。
+	if s.db != nil && s.db.Dialector != nil && s.db.Dialector.Name() == "postgres" {
+		var years []string
+		if err := s.db.WithContext(ctx).
+			Raw(analyticsYearsSQLPostgres, kbID, tenantID).
+			Scan(&years).Error; err == nil {
+			for _, y := range years {
+				if n, e := strconv.Atoi(strings.TrimSpace(y)); e == nil && n > 0 {
+					tree.AvailableYears = append(tree.AvailableYears, n)
+				}
+			}
+		}
+	}
+	if len(tree.AvailableYears) == 0 {
+		// 兜底：至少包含当前查询年份，避免下拉为空。
+		tree.AvailableYears = []int{year}
+	}
+
 	allNode := AnalyticsScope{
 		Key: scopeKeyModuleAll, Type: "module", Label: "全局总览",
 		TotalAmount: grand, InvoiceCount: grandCount, Ratio: 1,
@@ -204,10 +245,13 @@ func (s *InvoiceAnalyticsService) BuildScopeTree(
 			node.InvoiceCount += child.InvoiceCount
 			children = append(children, child)
 		}
-		// 子分类按金额降序（金额大的更值得先看）。
-		sort.SliceStable(children, func(i, j int) bool {
-			return children[i].TotalAmount > children[j].TotalAmount
-		})
+		// 子分类**保持字典顺序**（第 117-B4 轮修复）。
+		//
+		// 旧实现这里按金额降序重排，于是能耗卡下变成「电费 → 油费 → 水费 → 气费」，
+		// 而业务页的二级方块标签是 fleet_categories.sort_order 的顺序
+		// （电费 → 水费 → 气费 → 油费）。同一组分类在两页顺序不同，
+		// 用户从分析页点回列表时会觉得「标签位置跳了」。
+		// 字典 SQL 已按 sort_order 排好，这里绝不能再重排。
 		node.Children = children
 		if grand > 0 {
 			node.Ratio = node.TotalAmount / grand
@@ -257,13 +301,26 @@ func (s *InvoiceAnalyticsService) BuildScopeTree(
 		cardNodes = append(cardNodes, orphanNode)
 	}
 
-	// 卡片按金额降序。
-	sort.SliceStable(cardNodes, func(i, j int) bool {
-		return cardNodes[i].TotalAmount > cardNodes[j].TotalAmount
-	})
+	// 卡片**保持字典顺序**（第 117-B4 轮修复）。
+	//
+	// 旧实现按金额降序，于是「通行费发票」（1619 张）会排到「能耗发票」前面，
+	// 而顶部大卡与业务页是 fleet_cert_groups.sort_order 的顺序
+	// （能耗发票 → 通行费发票 → 其它票据）。字典 SQL 已按 sort_order 排好。
+	//
+	// 唯一的例外是「未归类」兜底节点：它不是业务卡片，必须沉到最后。
+	if len(cardNodes) > 1 {
+		sort.SliceStable(cardNodes, func(i, j int) bool {
+			return isUnassignedCard(cardNodes[i]) == false && isUnassignedCard(cardNodes[j]) == true
+		})
+	}
 	allNode.Children = cardNodes
 	tree.Scopes = []AnalyticsScope{allNode}
 	return tree, nil
+}
+
+// isUnassignedCard 判断是否是「未归类」兜底节点（必须排在所有业务卡片之后）。
+func isUnassignedCard(n AnalyticsScope) bool {
+	return n.CardID == "unassigned"
 }
 
 // resolveScope 把视角键解析成完整描述（供 Profiler / 蓝图使用）。

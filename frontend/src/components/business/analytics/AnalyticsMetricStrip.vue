@@ -153,14 +153,19 @@ function toneClass(v: number | null | undefined): string {
 .ms {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  /* 左右内边距必须与画布（.ssa__scroll）完全一致：画布是 16px，
-     指标条不加的话它的 4 格会顶到容器边缘，与下方卡片的左右边界
-     错开 16px（实测 1920 下差 31px = 16 内边距 + 15 滚动条槽位）。
-     条带底色仍铺满整宽，只有格子在内容区内。 */
-  padding: 0 16px;
-  /* 与画布同宽：画布用 scrollbar-gutter:stable 预留了滚动条槽位，
-     指标条不预留的话右边缘还会再差一条滚动条的宽度。 */
-  scrollbar-gutter: stable;
+  /*
+    左右内边距必须与画布（.ssa__scroll）完全一致：画布是 16px，
+    指标条不加的话它的 4 格会顶到容器边缘，与下方卡片的左右边界
+    错开 16px（实测 1920 下差 31px = 16 内边距 + 15 滚动条槽位）。
+
+    第 117-B4 轮：右侧补上画布的滚动条槽位宽（`--ssa-gutter`，父级实测下发）。
+    上一版这里写的是 `scrollbar-gutter: stable` —— 但本组件是 grid、不是滚动
+    容器，Chrome 仍会对 `overflow:hidden` 的盒子应用该属性，于是在**没有滚动条**
+    的指标条右侧硬留出 15px 空白，看起来就是一块白台阶。
+    现在改为显式 padding 补偿：gutter 为 0（浮动滚动条）时不留，非 0 时精确对齐。
+  */
+  padding-left: 16px;
+  padding-right: calc(16px + var(--ssa-gutter, 0px));
   height: 60px;
   min-height: 60px;
   flex-shrink: 0;
@@ -243,7 +248,10 @@ function toneClass(v: number | null | undefined): string {
 }
 
 @media (max-width: 1440px) {
-  .ms { padding: 0 12px; }
+  .ms {
+    padding-left: 12px;
+    padding-right: calc(12px + var(--ssa-gutter, 0px));
+  }
   .ms__cell { padding: 0 12px; }
   .ms__value { font-size: 18px; }
   /* 窄屏隐藏装饰性徽标，只保留异常构成（它是可操作信息） */
