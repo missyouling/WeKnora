@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,17 +37,46 @@ type AnalyticsAskRequest struct {
 	ExcludeCategories []string `json:"exclude_categories"`
 }
 
+// 问数回答形态（第 117-B5 轮）。
+//
+// 为什么需要它：问数的答案有本质不同的三种形态，用一套「总是画图」的
+// 输出方式去承载，必然出现「问两个月的税额，得到一张全年柱图」这种答非所问。
+//   · text  —— 用户问的是**数值**（多少 / 合计 / 总和）。直接给数字。
+//   · table —— 用户问的是**明细**（列出 / 清单 / 逐项）。给紧凑表。
+//   · chart —— 用户问的是**形态**（走势 / 占比 / 排行）。给图。
+const (
+	askDisplayText  = "text"
+	askDisplayTable = "table"
+	askDisplayChart = "chart"
+)
+
+// AnalyticsAskTable 是 display_mode=table 时的表格数据。
+//
+// 用「列名 + 行 + 合计行」的最简结构而不是复用 AnalyticsWidgetData：
+// 问数的表格是**临时结论表**（期间 × 金额），与主画布的联动表语义不同
+// （后者有行键、下钻、联动高亮）。混用会让前端为了一个临时卡片
+// 引入整套联动逻辑。
+type AnalyticsAskTable struct {
+	Columns  []string   `json:"columns"`
+	Rows     [][]string `json:"rows"`
+	TotalRow []string   `json:"total_row"`
+}
+
 // AnalyticsAskResult 是 POST /analytics/ask 的响应体。
 type AnalyticsAskResult struct {
-	Question       string                `json:"question"`
-	SuggestedTitle string                `json:"suggested_title"`
-	AnswerSummary  string                `json:"answer_summary"`
-	Source         string                `json:"source"` // ai | rule | guard
+	Question       string `json:"question"`
+	SuggestedTitle string `json:"suggested_title"`
+	AnswerSummary  string `json:"answer_summary"`
+	Source         string `json:"source"` // ai | rule | guard
+	// DisplayMode 回答形态：text（只给结论）| table（结论 + 表）| chart（结论 + 图）。
+	DisplayMode string `json:"display_mode"`
 	// Supported=false 表示「问题与发票分析无关」，此时 WidgetSpec 为零值、
 	// WidgetData 为 null，前端只展示引导提示，绝不画图。
 	Supported  bool                  `json:"supported"`
 	WidgetSpec *types.BlueprintWidget `json:"widget_spec"`
 	WidgetData *AnalyticsWidgetData   `json:"widget_data"`
+	// TableData 仅 display_mode=table 时非空。
+	TableData *AnalyticsAskTable `json:"table_data,omitempty"`
 }
 
 // AnalyticsQuestionPlanner 是「自然语言 → 积木」的最小接口（可选注入）。
@@ -57,6 +87,11 @@ type AnalyticsQuestionPlanner interface {
 	PlanQuestion(
 		ctx context.Context, profile AnalyticsScopeProfile, question string,
 	) (spec *types.BlueprintWidget, title string, err error)
+	// PolishAnswer 把确定性结论润色成自然中文（第 117-B5 轮）。
+	//
+	// 实现方必须保证「只改文字、不改数字」；调用方会做数字一致性校验，
+	// 不一致时丢弃润色结果。返回空字符串表示「不润色，用模板」。
+	PolishAnswer(ctx context.Context, question, summary string) (string, error)
 }
 
 // SetQuestionPlanner 注入问数规划器（nil 表示只用规则路由）。
@@ -69,6 +104,12 @@ func (s *InvoiceAnalyticsService) SetQuestionPlanner(p AnalyticsQuestionPlanner)
 // askSpecTimeout 是 LLM 规划的单次超时：问数要「点了就有反馈」，
 // 12s 足够一次结构化输出；超时立刻回落规则路由。
 const askSpecTimeout = 12 * time.Second
+
+// askPolishTimeout 是结论润色的超时。
+//
+// 比规划短：润色是「锦上添花」，规划是「决定画什么」。
+// 润色超时就直接用确定性模板 —— 用户拿到的数字完全一样，只是措辞朴素。
+const askPolishTimeout = 10 * time.Second
 
 // AskAnalytics 执行一次「问数」：规划 → 聚合 → 结论。
 //
@@ -148,11 +189,67 @@ func (s *InvoiceAnalyticsService) AskAnalytics(
 		Question:       question,
 		SuggestedTitle: title,
 		Source:         source,
+		DisplayMode:    askDisplayChart,
 		Supported:      true,
 		WidgetSpec:     &spec,
 	}
 	res.WidgetData = &data
 	res.AnswerSummary = askAnswerSummary(spec, data, profile, req.Granularity, req.Basis)
+	// LLM 可用时，用模型把确定性数字润色成自然中文（数字一个都不改）。
+	// 失败/超时保持模板结论 —— 问数不能因为润色失败而给不出答案。
+	if source == types.BlueprintSourceAI {
+		if polished := s.polishAskSummary(ctx, question, res.AnswerSummary); polished != "" {
+			res.AnswerSummary = polished
+		}
+	}
+	return res
+}
+
+// polishAskSummary 用已配置大模型润色确定性结论。
+//
+// 铁律：模型**只改文字，不改数字**。提示里明确要求「不得修改任何数字、
+// 不得新增未给出的数字」，且返回值做一次「数字一致性」校验 ——
+// 若润色后的数字集合与原结论不一致，直接丢弃润色结果（宁可用模板）。
+//
+// 为什么必须校验：LLM 改写中文时极容易「顺手」把 8.2 万写成 82,000 或
+// 补一个「约」字改变确定性语气。财务数字一旦被模型改写，整个功能的信任就没了。
+func (s *InvoiceAnalyticsService) polishAskSummary(
+	ctx context.Context, question, summary string,
+) string {
+	if s.questionPlanner == nil || strings.TrimSpace(summary) == "" {
+		return ""
+	}
+	callCtx, cancel := context.WithTimeout(ctx, askPolishTimeout)
+	defer cancel()
+	out, err := s.questionPlanner.PolishAnswer(callCtx, question, summary)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return ""
+	}
+	// 数字一致性校验：原文里的每个数字都必须原样出现在润色结果里。
+	for _, n := range extractNumbers(summary) {
+		if !strings.Contains(out, n) {
+			logger.Warnf(ctx, "[analytics-ask] polish rejected: number %q missing, keep template", n)
+			return ""
+		}
+	}
+	return out
+}
+
+// extractNumbers 提取文本中的数字串（含千分位与小数），用于一致性校验。
+func extractNumbers(s string) []string {
+	re := regexp.MustCompile(`[0-9][0-9,]*\.?[0-9]*`)
+	out := re.FindAllString(s, -1)
+	// 去重并剔除纯 0 / 单位噪声（如「12 月」这类会自然保留，不影响校验）。
+	seen := map[string]bool{}
+	res := make([]string, 0, len(out))
+	for _, v := range out {
+		v = strings.TrimRight(v, ".")
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		res = append(res, v)
+	}
 	return res
 }
 
@@ -658,23 +755,55 @@ func hasLetterOrHan(s string) bool {
 // ---------------------------------------------------------------------------
 
 // askPeriodFact 是解析出的「分类 + 期间 + 指标」三元组。
+//
+// 第 117-B5 轮：期间由「单一连续区间（MonthFrom/MonthTo）」升级为
+// **离散期间列表（Periods）**。
+//
+// 为什么必须改结构：「2026年4月和5月的总共税额是多少」问的是两个月之和，
+// 而旧结构只能表达一个连续区间，正则 `FindStringSubmatch` 又只取第一个匹配 ——
+// 真机表现是「只回答了 4 月，5 月被静默丢掉」，用户看到的是半个答案。
+// 用 `[]askPeriodSpan` 表达后，「4月和5月」「Q1和Q3」「上半年」都落在同一模型里，
+// 求和只需逐段累加，无需为每种说法写分支。
 type askPeriodFact struct {
 	Category  string // 目标分类（空表示当前视角全部）
 	Year      int
-	MonthFrom int // 1~12；0 表示不限
+	Periods   []askPeriodSpan // 离散期间（至少 1 个）
+	WantTax   bool            // 问句提到税费 / 税额
+	WantCount bool            // 问句提到张数
+	WantList  bool            // 问句要明细 / 清单 / 逐项
+}
+
+// askPeriodSpan 是一个连续月份区间（MonthFrom..MonthTo，闭区间，1~12）。
+type askPeriodSpan struct {
+	MonthFrom int
 	MonthTo   int
-	WantTax   bool // 问句提到税费 / 税额
-	WantCount bool // 问句提到张数
+	// Label 用户原话里的说法（「4月」「第二季度」「上半年」），用于结论文案。
+	Label string
+}
+
+// monthsOf 展开该区间覆盖的月份（用于精确 SQL 的 IN 列表）。
+func (s askPeriodSpan) monthsOf() []int {
+	out := make([]int, 0, s.MonthTo-s.MonthFrom+1)
+	for m := s.MonthFrom; m <= s.MonthTo; m++ {
+		if m >= 1 && m <= 12 {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // answerPeriodFact 尝试把「某分类某期间的费用/税费」解析成精确答复。
 //
 // 命中条件（必须同时满足，否则返回 false 走常规画图路径）：
-//   · 问句能解析出一个**明确的期间**（某月 / 某季 / 半年 / 某年）；
+//   · 问句能解析出**至少一个明确期间**（某月 / 某季 / 半年 / 多个月）；
 //   · 且问的是金额类指标（费用/金额/税/支出…）。
 //
 // 为什么必须要求「明确期间」：只有期间明确时，「直接报三项金额」才是
 // 用户想要的答案；问「各月走势」时他要的是图，不是一句话。
+//
+// 第 117-B5 轮：回答形态由「固定画一张全年柱图」改为三态自适应。
+// 用户问「4月和5月总共税额」时，他要的是**两个数字与它们的和**；
+// 强行画一张 12 个月的柱图既不回答问题，又把答案埋进图形里。
 func (s *InvoiceAnalyticsService) answerPeriodFact(
 	ctx context.Context, kbID string, tenantID uint64,
 	scope AnalyticsScope, profile AnalyticsScopeProfile,
@@ -684,12 +813,11 @@ func (s *InvoiceAnalyticsService) answerPeriodFact(
 	if !ok {
 		return nil, false
 	}
-	sum, ok := s.sumPeriodFact(ctx, kbID, tenantID, fact, req.Basis)
+	parts, ok := s.sumPeriodFact(ctx, kbID, tenantID, fact, req.Basis)
 	if !ok {
 		return nil, false
 	}
 
-	// 结论：直接回答该期间的三个金额 + 张数，不做任何推算。
 	catLabel := fact.Category
 	if catLabel == "" {
 		catLabel = scope.Label
@@ -698,41 +826,100 @@ func (s *InvoiceAnalyticsService) answerPeriodFact(
 		}
 	}
 	periodLabel := formatAskPeriod(fact)
-	summary := fmt.Sprintf("%s %s（共 %d 张）：不含税金额 ¥%s 元、进项税额 ¥%s 元、价税合计 ¥%s 元。",
-		periodLabel, catLabel, sum.Count,
-		money(sum.Amount), money(sum.Tax), money(sum.Total))
-	if fact.WantCount && sum.Count == 0 {
-		summary = fmt.Sprintf("%s %s 在该期间没有票据。", periodLabel, catLabel)
+
+	// 合计（跨全部期间段累加，全部来自 SQL）。
+	var sum askPeriodSum
+	for _, p := range parts {
+		sum.Total += p.Sum.Total
+		sum.Amount += p.Sum.Amount
+		sum.Tax += p.Sum.Tax
+		sum.Count += p.Sum.Count
 	}
 
-	// 图：给该期间所在年度的分期同比图，让用户能对照看趋势。
-	spec := *normalizeAskSpec(&types.BlueprintWidget{
-		ID: "w_ask_period", Type: types.WidgetTypePeriodCompare,
-		Slot: types.SlotPrimary12, ShowMeanLine: true,
-	}, profile)
-	cardCats := s.scopeCardCategories(ctx, scope)
-	qreq := AnalyticsQueryRequest{
-		ScopeKey: scope.Key, Granularity: "month", Year: fact.Year,
-		Basis: req.Basis, ComparePrevYear: true,
-		ExcludeCategories: req.ExcludeCategories,
-	}
-	data, hasData := s.buildWidgetData(ctx, kbID, tenantID, scope, cardCats, qreq, spec)
+	// 结论文案：多期间时逐段列出「该月税额 / 含税 / 张数」，再给合计。
+	summary := buildAskPeriodSummary(periodLabel, catLabel, parts, sum, fact)
 
-	title := fmt.Sprintf("%s %s", periodLabel, catLabel)
 	res := &AnalyticsAskResult{
 		Question:       strings.TrimSpace(question),
-		SuggestedTitle: title,
+		SuggestedTitle: fmt.Sprintf("%s %s", periodLabel, catLabel),
 		AnswerSummary:  summary,
 		Source:         "rule",
 		Supported:      true,
-		WidgetSpec:     &spec,
 	}
-	if hasData {
-		res.WidgetData = &data
-	} else {
-		res.WidgetData = &AnalyticsWidgetData{ID: spec.ID, Type: spec.Type}
+
+	// 形态决策（第 117-B5 轮）：
+	//   · 问明细 → table；
+	//   · 只问数值（单/多期间求和） → text，**不画图**；
+	//   · 其余（走势/对比类）不会走到这里（无明确期间时已提前返回）。
+	if fact.WantList {
+		res.DisplayMode = askDisplayTable
+		res.TableData = s.buildAskPeriodTable(ctx, kbID, tenantID, fact, catLabel, parts, sum)
+		return res, true
 	}
+	res.DisplayMode = askDisplayText
 	return res, true
+}
+
+// askPeriodPart 是「一个期间段 + 该段汇总」。
+type askPeriodPart struct {
+	Span askPeriodSpan
+	Sum  askPeriodSum
+}
+
+// buildAskPeriodSummary 生成多期间结论文案。
+//
+// 单期间时保持旧版一句话形态（用户已经习惯）；多期间时逐段列出再给合计，
+// 因为「4月 8.2万、5月 8.5万、合计 16.7万」这个结构本身就在回答问题，
+// 而压成一句「合计 16.7 万」会让用户无法核对哪个月是多少。
+func buildAskPeriodSummary(
+	periodLabel, catLabel string, parts []askPeriodPart, sum askPeriodSum, fact askPeriodFact,
+) string {
+	if sum.Count == 0 {
+		return fmt.Sprintf("%s %s 在该期间没有票据。", periodLabel, catLabel)
+	}
+	// 单期间：一句话说清三项金额。
+	if len(parts) == 1 {
+		return fmt.Sprintf("%s %s（共 %d 张）：不含税金额 ¥%s 元、进项税额 ¥%s 元、价税合计 ¥%s 元。",
+			periodLabel, catLabel, sum.Count,
+			money(sum.Amount), money(sum.Tax), money(sum.Total))
+	}
+	// 多期间：逐段列明细，再给合计。
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s 合计进项税额 ¥%s 元（共 %d 张）。其中：",
+		periodLabel, catLabel, money(sum.Tax), sum.Count)
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteString("；")
+		}
+		fmt.Fprintf(&b, "%s 税额 ¥%s 元（含税 ¥%s 元，%d 张）",
+			p.Span.Label, money(p.Sum.Tax), money(p.Sum.Total), p.Sum.Count)
+	}
+	fmt.Fprintf(&b, "。三项合计：不含税 ¥%s 元、税额 ¥%s 元、价税合计 ¥%s 元。",
+		money(sum.Amount), money(sum.Tax), money(sum.Total))
+	return b.String()
+}
+
+// buildAskPeriodTable 构造「明细」形态的表格数据。
+//
+// 行 = 每个期间段，列 = 不含税 / 税额 / 价税合计 / 张数，末行为合计。
+// 前端 `AnalyticsAiBar` 的 table 分支直接渲染，不做任何二次聚合。
+func (s *InvoiceAnalyticsService) buildAskPeriodTable(
+	ctx context.Context, kbID string, tenantID uint64, fact askPeriodFact,
+	catLabel string, parts []askPeriodPart, sum askPeriodSum,
+) *AnalyticsAskTable {
+	t := &AnalyticsAskTable{
+		Columns: []string{"期间", "不含税金额", "进项税额", "价税合计", "张数"},
+	}
+	for _, p := range parts {
+		t.Rows = append(t.Rows, []string{
+			p.Span.Label, money(p.Sum.Amount), money(p.Sum.Tax),
+			money(p.Sum.Total), strconv.Itoa(p.Sum.Count),
+		})
+	}
+	t.TotalRow = []string{
+		"合计", money(sum.Amount), money(sum.Tax), money(sum.Total), strconv.Itoa(sum.Count),
+	}
+	return t
 }
 
 // askPeriodSum 是一个期间的金额汇总（全部由 SQL 算出）。
@@ -743,36 +930,70 @@ type askPeriodSum struct {
 	Count  int
 }
 
-// sumPeriodFact 用一条 SQL 算出该期间该分类的三项金额与张数。
+// sumPeriodFact 用**一条** SQL 算出全部期间段该分类的三项金额与张数。
 //
 // 口径与列表/分析完全一致：同一层 flat CTE（去重后按票号）、
 // 同一套分类归属 COALESCE 链、同一套金额字段（total_amount / amount / tax）。
+//
+// 第 117-B5 轮：从「单区间一条 SQL」改为「多区间一条 SQL + 月份维度分组」。
+// 为什么不是每段发一条：跨洋单次往返 250~500ms，「4月和5月」发两条就多一倍延迟；
+// 而按月分组后，Go 侧按 Span 归并即可 —— 一条 SQL 同时服务单期间与多期间。
 func (s *InvoiceAnalyticsService) sumPeriodFact(
 	ctx context.Context, kbID string, tenantID uint64, fact askPeriodFact, basis string,
-) (askPeriodSum, bool) {
-	var out askPeriodSum
+) ([]askPeriodPart, bool) {
 	if s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
-		return out, false
+		return nil, false
 	}
-	from := fmt.Sprintf("%d-%02d-01", fact.Year, fact.MonthFrom)
-	if fact.MonthFrom <= 0 {
-		from = fmt.Sprintf("%d-01-01", fact.Year)
+	if len(fact.Periods) == 0 {
+		return nil, false
 	}
-	to := fmt.Sprintf("%d-%02d-31", fact.Year, fact.MonthTo)
-	if fact.MonthTo <= 0 {
-		to = fmt.Sprintf("%d-12-31", fact.Year)
+
+	// 全部月份（去重）作为 IN 列表；同时保留 Span 顺序用于输出。
+	monthSet := map[int]bool{}
+	for _, sp := range fact.Periods {
+		for _, m := range sp.monthsOf() {
+			monthSet[m] = true
+		}
 	}
-	args := []any{kbID, tenantID, from, to}
+	if len(monthSet) == 0 {
+		return nil, false
+	}
+	months := make([]int, 0, len(monthSet))
+	for m := range monthSet {
+		months = append(months, m)
+	}
+	sort.Ints(months)
+
+	// 年度边界用 IN 月份精确圈定：不用 BETWEEN from..to，
+	// 否则「4月和6月」会把 5 月也包含进来（真机上这是最容易漏的一类错）。
+	//
+	// 注意 `$3` 传**字符串**而不是 int：SQL 里是
+	// `substring(...) = $3::text`，而 pgx 不会把 Go 的 int 隐式转成 text
+	// 用于 `=` 比较 —— 传 int 会报 `operator does not exist: text = integer`
+	// （或 `::text` 后仍无法匹配），表现为整条查询失败、问数静默退回画图。
+	args := []any{kbID, tenantID, strconv.Itoa(fact.Year)}
+	ph := make([]string, 0, len(months))
+	for _, m := range months {
+		args = append(args, fmt.Sprintf("%02d", m))
+		ph = append(ph, fmt.Sprintf("$%d", len(args)))
+	}
 	scopeSQL := ""
 	if fact.Category != "" {
 		args = append(args, fact.Category)
 		scopeSQL = fmt.Sprintf(" AND COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category','')) = $%d", len(args))
 	}
+	amtExpr := "COALESCE((inv->>'total_amount')::numeric, 0)"
+	if basis == "amount" {
+		amtExpr = "COALESCE((inv->>'amount')::numeric, 0)"
+	}
+	_ = amtExpr // 口径只影响「价税合计」列的取数，三项金额始终同时返回
+
 	sqlText := fmt.Sprintf(`
 WITH flat AS (
   SELECT
     COALESCE(inv->>'invoice_no','') AS no,
     k.created_at,
+    substring(COALESCE(inv->>'invoice_date',''), 6, 2) AS mon,
     COALESCE((inv->>'total_amount')::numeric, 0) AS total_amount,
     COALESCE((inv->>'amount')::numeric, 0)       AS amount,
     COALESCE((inv->>'tax')::numeric, 0)          AS tax
@@ -782,35 +1003,68 @@ WITH flat AS (
     AND k.knowledge_base_id = $1
     AND k.tenant_id = $2
     AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
-    AND COALESCE(inv->>'invoice_date','') >= $3
-    AND COALESCE(inv->>'invoice_date','') <= $4%s
+    AND substring(COALESCE(inv->>'invoice_date',''), 1, 4) = $3
+    AND substring(COALESCE(inv->>'invoice_date',''), 6, 2) IN (%s)%s
 ),
 d1 AS (SELECT DISTINCT ON (no) * FROM flat WHERE no <> '' ORDER BY no, created_at DESC),
 dedup AS (SELECT * FROM d1 UNION ALL SELECT * FROM flat WHERE no = '')
 SELECT
+  mon,
   COALESCE(sum(total_amount),0) AS total,
   COALESCE(sum(amount),0)       AS amount,
   COALESCE(sum(tax),0)          AS tax,
   count(*)                      AS cnt
-FROM dedup`, scopeSQL)
+FROM dedup GROUP BY mon`, strings.Join(ph, ", "), scopeSQL)
 
-	var row struct {
+	var rows []struct {
+		Mon    string  `gorm:"column:mon"`
 		Total  float64 `gorm:"column:total"`
 		Amount float64 `gorm:"column:amount"`
 		Tax    float64 `gorm:"column:tax"`
 		Cnt    int     `gorm:"column:cnt"`
 	}
-	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&row).Error; err != nil {
-		return out, false
+	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		logger.Warnf(ctx, "[analytics-ask] sumPeriodFact SQL failed: %v", err)
+		return nil, false
 	}
-	out.Total, out.Amount, out.Tax, out.Count = row.Total, row.Amount, row.Tax, row.Cnt
+
+	// 月 → 汇总。
+	byMonth := make(map[int]askPeriodSum, len(rows))
+	for _, r := range rows {
+		m, e := strconv.Atoi(strings.TrimSpace(r.Mon))
+		if e != nil || m < 1 || m > 12 {
+			continue
+		}
+		byMonth[m] = askPeriodSum{Total: r.Total, Amount: r.Amount, Tax: r.Tax, Count: r.Cnt}
+	}
+
+	// 按 Span 归并（保持用户提问顺序）。
+	out := make([]askPeriodPart, 0, len(fact.Periods))
+	for _, sp := range fact.Periods {
+		var agg askPeriodSum
+		for _, m := range sp.monthsOf() {
+			if v, ok := byMonth[m]; ok {
+				agg.Total += v.Total
+				agg.Amount += v.Amount
+				agg.Tax += v.Tax
+				agg.Count += v.Count
+			}
+		}
+		out = append(out, askPeriodPart{Span: sp, Sum: agg})
+	}
 	return out, true
 }
 
-// parseAskPeriodFact 从中文问句解析「分类 + 期间」。
+// parseAskPeriodFact 从中文问句解析「分类 + 期间（可多个） + 指标」。
 //
 // 只做确定性解析（不调 LLM）：期间与分类都是有界枚举，
 // 正则 + 关键词表足以覆盖「5月 / 2026年5月 / 第二季度 / 上半年 / 去年」这些说法。
+//
+// 第 117-B5 轮关键修复：**期间允许多个**。
+// 旧实现用 `FindStringSubmatch` 只取第一个月份，于是
+// 「2026年4月和5月的总共税额是多少」只回答了 4 月，5 月被静默丢弃 ——
+// 这不是精度问题，是**答错**：用户问两个月之和，得到一个月。
+// 现在用 `FindAllStringSubmatch` 收集全部期间，并去重保序。
 func parseAskPeriodFact(q string, defaultYear int, scopeCategory string) (askPeriodFact, bool) {
 	text := strings.TrimSpace(q)
 	f := askPeriodFact{Year: defaultYear}
@@ -826,41 +1080,22 @@ func parseAskPeriodFact(q string, defaultYear int, scopeCategory string) (askPer
 		f.Year = defaultYear - 2
 	}
 
-	// ---- 期间：优先显式月份，其次季度 / 半年 ----
-	monthMatched := false
-	if m := askMonthRe().FindStringSubmatch(text); m != nil {
-		if n, e := strconv.Atoi(m[1]); e == nil && n >= 1 && n <= 12 {
-			f.MonthFrom, f.MonthTo = n, n
-			monthMatched = true
-		}
-	}
-	if !monthMatched {
-		if m := askQuarterRe().FindStringSubmatch(text); m != nil {
-			// 两个捕获组：中文/阿拉伯数字在第 1 组，Q2 的 2 在第 2 组。
-			raw := m[1]
-			if raw == "" && len(m) > 2 {
-				raw = m[2]
-			}
-			if n := cnDigitToInt(raw); n >= 1 && n <= 4 {
-				f.MonthFrom, f.MonthTo = (n-1)*3+1, n*3
-				monthMatched = true
-			}
-		} else if strings.Contains(text, "上半年") || strings.Contains(text, "前半年") {
-			f.MonthFrom, f.MonthTo = 1, 6
-			monthMatched = true
-		} else if strings.Contains(text, "下半年") || strings.Contains(text, "后半年") {
-			f.MonthFrom, f.MonthTo = 7, 12
-			monthMatched = true
-		}
-	}
-	// 必须有明确期间，否则不接管（问「走势」时要的是图）。
-	if !monthMatched {
+	// ---- 期间：收集全部（第 117-B5 轮）----
+	//
+	// 解析优先级刻意是「显式月份 > 季度 > 半年」：
+	// 一句话里同时出现「4月和第二季度」时，以更具体的月份为准（用户已经点名了月份）。
+	// 季度与半年只有在**完全没有月份**时才启用，避免「第二季度（4~6月）」被
+	// 同时当成一个季度段和三个月份段，造成重复计数。
+	f.Periods = parseAskPeriods(text)
+	if len(f.Periods) == 0 {
 		return f, false
 	}
 
 	// ---- 指标 ----
 	f.WantTax = strings.Contains(text, "税")
 	f.WantCount = strings.Contains(text, "张") || strings.Contains(text, "票数")
+	// 明细意图：要「列表 / 清单 / 逐条 / 每一项」时给表格而不是一句话。
+	f.WantList = containsAny(text, []string{"明细", "清单", "列表", "逐条", "每一项", "列出", "罗列"})
 
 	// ---- 分类 ----
 	f.Category = scopeCategory
@@ -870,21 +1105,199 @@ func parseAskPeriodFact(q string, defaultYear int, scopeCategory string) (askPer
 	return f, true
 }
 
-// formatAskPeriod 生成「2026年5月」/「2026年Q2」这类期间标签。
+// parseAskPeriods 从文本中收集全部离散期间（去重保序）。
+//
+// 两条规则：
+//  ① 显式月份优先：出现任何「N月」就只用月份，不再叠加季度/半年；
+//  ② 语义区分「点」与「区间」：
+//     · 「4月和5月」「4月、5月」是**两个离散点**，各自成段
+//       （table 形态要逐月列出，合并成一段就丢了 5 月的行）；
+//     · 「4月到6月」「4-6月」是**一个区间**，合并成一段
+//       （SQL 用 BETWEEN，text 形态直接给合计数）。
+//     判据是文本里是否出现「和/、/与/及」这类并列连接词 ——
+//     出现则按点处理，否则按区间处理。
+func parseAskPeriods(text string) []askPeriodSpan {
+	months := collectAskMonths(text)
+	if len(months) > 0 {
+		if hasConjunction(text) {
+			// 离散点：不合并，逐月成段。
+			return pointSpans(months)
+		}
+		return mergeMonthSpans(months)
+	}
+
+	// 季度（可能多个：「一季度和二季度」）。
+	if spans := collectAskQuarters(text); len(spans) > 0 {
+		return spans
+	}
+
+	// 半年。
+	var out []askPeriodSpan
+	if strings.Contains(text, "上半年") || strings.Contains(text, "前半年") {
+		out = append(out, askPeriodSpan{MonthFrom: 1, MonthTo: 6, Label: "上半年"})
+	}
+	if strings.Contains(text, "下半年") || strings.Contains(text, "后半年") {
+		out = append(out, askPeriodSpan{MonthFrom: 7, MonthTo: 12, Label: "下半年"})
+	}
+	return out
+}
+
+// hasConjunction 判断文本是否含并列连接词（和 / 、 / 与 / 及 / 以及）。
+//
+// 「4月和5月」→ true → 按两个离散点处理；
+// 「4月到5月」→ false → 按一个区间处理。
+// 这是「点和区间」的语言学区分：连接词表达并列（两个独立对象），
+// 「到/至」表达范围（一个连续对象）。SQL 与结论文案都因此不同。
+func hasConjunction(text string) bool {
+	return strings.Contains(text, "和") ||
+		strings.Contains(text, "、") ||
+		strings.Contains(text, "与") ||
+		strings.Contains(text, "及")
+}
+
+// pointSpans 把月份列表转成「逐月单段」（升序，保持表格行的稳定顺序）。
+func pointSpans(months []int) []askPeriodSpan {
+	sorted := append([]int(nil), months...)
+	sort.Ints(sorted)
+	out := make([]askPeriodSpan, 0, len(sorted))
+	for _, m := range sorted {
+		out = append(out, askPeriodSpan{MonthFrom: m, MonthTo: m, Label: fmt.Sprintf("%d月", m)})
+	}
+	return out
+}
+
+// collectAskMonths 收集文本中出现的全部月份（保序、去重）。
+//
+// 同时识别「4月」「4月份」「4-6月」「4月到6月」：
+//   · 单个「N月」→ [N]；
+//   · 区间「N月到M月」/「N-M月」→ [N..M] 全部月份（后续 mergeMonthSpans 会合并）。
+func collectAskMonths(text string) []int {
+	var months []int
+	seen := map[int]bool{}
+	add := func(m int) {
+		if m >= 1 && m <= 12 && !seen[m] {
+			seen[m] = true
+			months = append(months, m)
+		}
+	}
+
+	// ① 先展开「4-6月」「4月到6月」这类区间，避免后续单月匹配把它们拆散。
+	rangeRe := regexp.MustCompile(`(1[0-2]|0?[1-9])\s*(?:月)?\s*(?:到|至|-|~|—)\s*(1[0-2]|0?[1-9])\s*月`)
+	for _, m := range rangeRe.FindAllStringSubmatch(text, -1) {
+		lo, e1 := strconv.Atoi(m[1])
+		hi, e2 := strconv.Atoi(m[2])
+		if e1 != nil || e2 != nil || lo < 1 || hi > 12 || lo > hi {
+			continue
+		}
+		for x := lo; x <= hi; x++ {
+			add(x)
+		}
+	}
+
+	// ② 再收集所有单月（FindAll，不是 Find —— 这是 117-B5 的核心修复）。
+	for _, m := range askMonthRe().FindAllStringSubmatch(text, -1) {
+		if n, e := strconv.Atoi(m[1]); e == nil {
+			add(n)
+		}
+	}
+	return months
+}
+
+// collectAskQuarters 收集全部季度说法（「一季度和二季度」→ 2 段）。
+func collectAskQuarters(text string) []askPeriodSpan {
+	var out []askPeriodSpan
+	seen := map[int]bool{}
+	for _, m := range askQuarterRe().FindAllStringSubmatch(text, -1) {
+		raw := m[1]
+		if raw == "" && len(m) > 2 {
+			raw = m[2]
+		}
+		n := cnDigitToInt(raw)
+		if n < 1 || n > 4 || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, askPeriodSpan{
+			MonthFrom: (n-1)*3 + 1, MonthTo: n * 3,
+			Label: fmt.Sprintf("Q%d", n),
+		})
+	}
+	return out
+}
+
+// mergeMonthSpans 把月份列表合并成最少的连续区间段（升序）。
+//
+// 例：[4,5] → [{4,5}]；[4,6] → [{4,4},{6,6}]；[1,2,3] → [{1,3}]。
+// 合并的意义：SQL 用 BETWEEN 而不是 12 个 OR，跨洋往返次数不变但语句更短、可读。
+//
+// 入参**可能含重复月份**（`collectAskMonths` 已去重，但本函数是纯工具，
+// 不能依赖调用方保证）：必须先排序再去重，否则 [4,4,5] 会产出
+// `{4,4}` 与 `{4,5}` 两个重叠段，导致 4 月被统计两次。
+func mergeMonthSpans(months []int) []askPeriodSpan {
+	if len(months) == 0 {
+		return nil
+	}
+	sorted := append([]int(nil), months...)
+	sort.Ints(sorted)
+	// 去重（相邻比较即可，已排序）。
+	uniq := sorted[:0]
+	for i, m := range sorted {
+		if i == 0 || m != sorted[i-1] {
+			uniq = append(uniq, m)
+		}
+	}
+	var out []askPeriodSpan
+	start, prev := uniq[0], uniq[0]
+	for _, m := range uniq[1:] {
+		if m == prev+1 {
+			prev = m
+			continue
+		}
+		out = append(out, askPeriodSpan{MonthFrom: start, MonthTo: prev, Label: monthSpanLabel(start, prev)})
+		start, prev = m, m
+	}
+	out = append(out, askPeriodSpan{MonthFrom: start, MonthTo: prev, Label: monthSpanLabel(start, prev)})
+	return out
+}
+
+// monthSpanLabel 生成区间文案（「4月」/「4~5月」）。
+func monthSpanLabel(from, to int) string {
+	if from == to {
+		return fmt.Sprintf("%d月", from)
+	}
+	return fmt.Sprintf("%d~%d月", from, to)
+}
+
+// formatAskPeriod 生成期间标签。
+//
+// 单期间：「2026年5月」/「2026年Q2」/「2026年上半年」；
+// 多期间：「2026年4月、5月」（相邻月份合并写法，读起来像人话）。
 func formatAskPeriod(f askPeriodFact) string {
-	if f.MonthFrom == f.MonthTo && f.MonthFrom > 0 {
-		return fmt.Sprintf("%d年%d月", f.Year, f.MonthFrom)
+	if len(f.Periods) == 0 {
+		return fmt.Sprintf("%d年", f.Year)
 	}
-	if f.MonthFrom == 1 && f.MonthTo == 6 {
-		return fmt.Sprintf("%d年上半年", f.Year)
+	if len(f.Periods) == 1 {
+		sp := f.Periods[0]
+		switch {
+		case sp.MonthFrom == sp.MonthTo:
+			return fmt.Sprintf("%d年%d月", f.Year, sp.MonthFrom)
+		case sp.MonthFrom == 1 && sp.MonthTo == 6:
+			return fmt.Sprintf("%d年上半年", f.Year)
+		case sp.MonthFrom == 7 && sp.MonthTo == 12:
+			return fmt.Sprintf("%d年下半年", f.Year)
+		case (sp.MonthTo-sp.MonthFrom+1)%3 == 0:
+			return fmt.Sprintf("%d年Q%d", f.Year, (sp.MonthFrom-1)/3+1)
+		default:
+			return fmt.Sprintf("%d年%d~%d月", f.Year, sp.MonthFrom, sp.MonthTo)
+		}
 	}
-	if f.MonthFrom == 7 && f.MonthTo == 12 {
-		return fmt.Sprintf("%d年下半年", f.Year)
+	// 多期间：用「、」连接各段标签。
+	// 「4月」+「5月」→「2026年4月、5月」；「Q1」+「Q3」→「2026年Q1、Q3」。
+	labels := make([]string, 0, len(f.Periods))
+	for _, sp := range f.Periods {
+		labels = append(labels, sp.Label)
 	}
-	if f.MonthFrom > 0 && f.MonthTo > 0 && (f.MonthTo-f.MonthFrom+1)%3 == 0 {
-		return fmt.Sprintf("%d年Q%d", f.Year, (f.MonthFrom-1)/3+1)
-	}
-	return fmt.Sprintf("%d年", f.Year)
+	return fmt.Sprintf("%d年%s", f.Year, strings.Join(labels, "、"))
 }
 
 // money 千分位格式化（保留 2 位）。

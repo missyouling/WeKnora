@@ -39,15 +39,9 @@
       :on-row-mouseleave="onRowLeave"
       :on-row-click="onRowClick"
     >
-      <!-- 首列：吸左（sticky），带行内占比的细进度条 -->
+      <!-- 首列：只放名称（第 117-B5 轮：移除占比细条与粗竖条） -->
       <template #label="{ row }">
-        <div class="lt-first">
-          <span class="lt-first-text" :title="row.label">{{ row.label }}</span>
-          <span
-            v-if="row.sharePct !== null" class="lt-first-bar"
-            :style="{ width: barWidth(row.sharePct) }" aria-hidden="true"
-          />
-        </div>
+        <span class="lt-first-text" :title="row.label">{{ row.label }}</span>
       </template>
 
       <template #current="{ row }">
@@ -269,13 +263,6 @@ const totalAmount = computed(() => {
   return rows.reduce((s, r) => s + (Number(r.current) || 0), 0)
 })
 
-/** 首列细进度条宽度（share_pct 已由后端算好，缺失时按合计兜底）。 */
-function barWidth(pct: number): string {
-  const v = Math.max(0, Math.min(100, Number(pct) || 0))
-  // 最小 2%：占比极小的行也留一条可见的痕迹，否则看起来像没渲染
-  return `${Math.max(2, v)}%`
-}
-
 /** 把一行的 cells 数组按列 key 索引并格式化。 */
 function buildCellMap(
   cells: AnalyticsTableCell[] | undefined,
@@ -331,6 +318,33 @@ const displayRows = computed<DisplayRow[]>(() => {
 
   const t = props.data.table_total
   if (t) {
+    // 合计行的动态列 / 期间列必须逐列累加（第 117-B5 轮）。
+    //
+    // 为什么不能直接用后端 table_total.cells：后端只为「数据行」填了 cells，
+    // 合计行只给了 current/previous/count。直接读 `t.cells[i]` 会得到 undefined
+    // → 整行变成 `--`，这正是真机上「合计行每个分类列都是 --」的成因。
+    // 这里在前端按列累加各数据行（金额与张数都是可加的），保证有数据列绝不为空。
+    const sumCells = cols.map((_, i) => {
+      let amt = 0
+      let cnt = 0
+      for (const r of rows) {
+        const c = r.cells?.[i]
+        if (!c) continue
+        amt += Number(c.value) || 0
+        cnt += Number(c.count) || 0
+      }
+      return { amt, cnt }
+    })
+    const sumPeriods = pCols.map((_, i) => {
+      let amt = 0
+      for (const r of rows) {
+        const c = r.cells?.[i]
+        if (!c) continue
+        amt += Number(c.value) || 0
+      }
+      return amt
+    })
+
     out.push({
       rowKey: '__total__',
       label: props.mode === 'category' ? '合计' : `合计（${rows.length} 期）`,
@@ -340,11 +354,14 @@ const displayRows = computed<DisplayRow[]>(() => {
       count: String(t.count ?? 0),
       yoy: growthText(t.yoy_pct),
       sharePct: 100,
-      cellMap: buildCellMap(t.cells, cols),
-      periods: pCols.map((_, i) => {
-        const c = t.cells?.[i]
-        return c ? money(c.value) : '--'
-      }),
+      cellMap: cols.reduce<Record<string, { amount: string; share: string }>>((acc, c, i) => {
+        const v = sumCells[i].amt
+        // 合计行的「行内占比」是 100%（该列合计 / 该列合计），显示出来没有信息，
+        // 因此留空 —— 只给金额。
+        acc[c.key] = { amount: v > 0 ? money(v) : '0.00', share: '' }
+        return acc
+      }, {}),
+      periods: sumPeriods.map((v) => money(v)),
       isTotal: true,
       raw: t,
     })
@@ -388,29 +405,12 @@ function onRowClick(ctx: { row: DisplayRow }) {
 .lt-num.is-down { color: var(--td-text-color-secondary); }
 .lt-num.is-flat { color: var(--td-text-color-placeholder); }
 
-/* 首列：名称 + 行内占比细条（条压在文字下方 2px，不占行高） */
-.lt-first {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  height: 100%;
-  padding-bottom: 1px;
-}
+/* 首列：只放名称，不再有占比细条 */
 .lt-first-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.lt-first-bar {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  border-radius: var(--app-radius-xs);
-  background: var(--td-brand-color);
-  opacity: 0.45;
 }
 
 /* 拆分格：金额在上、行内占比在下（两行 22px，仍能塞进 34px 行高） */
@@ -460,7 +460,10 @@ function onRowClick(ctx: { row: DisplayRow }) {
 :deep(.lt-hover-row) { background: var(--td-brand-color-light); }
 
 /* 吸左首列：t-table 的 fixed 会生成 .t-table__cell--fixed-left，
-   这里补一层底色与右侧分隔阴影 —— 否则滚动时下方列会从首列底部透出来。 */
+   这里补一层底色（否则滚动时下方列会从首列底部透出来）。
+   第 117-B5 轮：**移除**了上一版的 6px 渐变阴影 —— 它在浅色表格里
+   看起来就是「期间/分类 右侧那道突兀的宽灰竖条」，而吸左本身靠底色
+   与 1px 边框已经能表达层级，不需要额外阴影。 */
 :deep(.t-table__cell--fixed-left) {
   background: var(--td-bg-color-container);
 }
@@ -469,16 +472,5 @@ function onRowClick(ctx: { row: DisplayRow }) {
 }
 :deep(.lt-hover-row .t-table__cell--fixed-left) {
   background: var(--td-brand-color-light);
-}
-:deep(.t-table__cell--fixed-left::after) {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 6px;
-  transform: translateX(100%);
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.06), transparent);
-  pointer-events: none;
 }
 </style>

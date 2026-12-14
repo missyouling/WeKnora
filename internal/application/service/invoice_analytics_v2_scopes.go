@@ -259,16 +259,24 @@ func (s *InvoiceAnalyticsService) BuildScopeTree(
 		cardNodes = append(cardNodes, node)
 	}
 
-	// 4. 兜底：库里有数据、但分类不在任何卡片下的（历史脏数据 / 卡片被删）。
-	//    绝不能让这些金额从树上消失 —— 否则「树上各卡片金额之和 != 全局」，
-	//    用户会以为统计漏了。
-	var orphans []AnalyticsScope
-	names := make([]string, 0, len(catStats))
-	for name := range catStats {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	// 4. 兜底：库里有数据、但分类不在任何卡片下的（历史脏数据 / 已删分类）。
+	//
+	// 第 117-B5 轮：**不再新建「未归类」胶囊**，改为并入「其它票据」卡片。
+	//
+	// 真库取证（2026 年）：9 个分类值不在 fleet_categories 字典里 ——
+	// 「其它发票」65 张 / 181,266.35 元、「水电发票」8 张 / 1,393,316.66 元、
+	// 「租赁费」335,415.92 元、「通行费」28,469.89 元等。它们是历史遗留的分类值
+	// （字典里只有 10 个启用分类，而库里出现过 18 个值）。
+	//
+	// 旧实现把这些金额全塞进 `card:unassigned`「未归类」节点，于是顶部多出一个
+	// **顶部大卡里根本没有的胶囊**「未归类 18.1万」：用户点它能看到数据，
+	// 但在业务页找不到对应卡片，只能怀疑「是不是多算了一笔」。
+	//
+	// 现在的归属规则与 `cardCaseExpr` 的 SQL 兜底完全一致（都归「其它票据」），
+	// 保证「视角树上的卡片金额」与「按卡片拆分的表格列」是同一套口径。
+	orphanTotal := 0.0
+	orphanCount := 0
+	for _, name := range sortedCategoryNames(catStats) {
 		if _, ok := assigned[name]; ok {
 			continue
 		}
@@ -276,51 +284,63 @@ func (s *InvoiceAnalyticsService) BuildScopeTree(
 		if st.Count == 0 {
 			continue
 		}
-		child := AnalyticsScope{
-			Key: scopeKeyCatPfx + name, Type: "category",
-			Label: name, Category: name,
-			TotalAmount: st.SumTotal, InvoiceCount: st.Count,
-		}
-		if grand > 0 {
-			child.Ratio = st.SumTotal / grand
-		}
-		orphans = append(orphans, child)
+		orphanTotal += st.SumTotal
+		orphanCount += st.Count
 	}
-	if len(orphans) > 0 {
-		orphanNode := AnalyticsScope{
-			Key: scopeKeyCardPfx + "unassigned", Type: "card", Label: "未归类",
+	if orphanCount > 0 {
+		if i := indexOfFallbackCard(cardNodes); i >= 0 {
+			// 并入「其它票据」：金额与张数都加上，占比随之更新。
+			cardNodes[i].TotalAmount += orphanTotal
+			cardNodes[i].InvoiceCount += orphanCount
+			if grand > 0 {
+				cardNodes[i].Ratio = cardNodes[i].TotalAmount / grand
+			}
+		} else {
+			// 极端情况：字典里一张卡片都没有（空库/字典损坏）。
+			// 此时仍要给金额一个落点，否则「全局总额 != 各卡片之和」。
+			cardNodes = append(cardNodes, AnalyticsScope{
+				Key: scopeKeyCardPfx + "unassigned", Type: "card", Label: "其它票据",
+				TotalAmount: orphanTotal, InvoiceCount: orphanCount,
+			})
+			if grand > 0 {
+				cardNodes[len(cardNodes)-1].Ratio = orphanTotal / grand
+			}
 		}
-		for _, o := range orphans {
-			orphanNode.TotalAmount += o.TotalAmount
-			orphanNode.InvoiceCount += o.InvoiceCount
-		}
-		orphanNode.Children = orphans
-		if grand > 0 {
-			orphanNode.Ratio = orphanNode.TotalAmount / grand
-		}
-		cardNodes = append(cardNodes, orphanNode)
 	}
 
-	// 卡片**保持字典顺序**（第 117-B4 轮修复）。
-	//
-	// 旧实现按金额降序，于是「通行费发票」（1619 张）会排到「能耗发票」前面，
-	// 而顶部大卡与业务页是 fleet_cert_groups.sort_order 的顺序
-	// （能耗发票 → 通行费发票 → 其它票据）。字典 SQL 已按 sort_order 排好。
-	//
-	// 唯一的例外是「未归类」兜底节点：它不是业务卡片，必须沉到最后。
-	if len(cardNodes) > 1 {
-		sort.SliceStable(cardNodes, func(i, j int) bool {
-			return isUnassignedCard(cardNodes[i]) == false && isUnassignedCard(cardNodes[j]) == true
-		})
-	}
 	allNode.Children = cardNodes
 	tree.Scopes = []AnalyticsScope{allNode}
 	return tree, nil
 }
 
-// isUnassignedCard 判断是否是「未归类」兜底节点（必须排在所有业务卡片之后）。
-func isUnassignedCard(n AnalyticsScope) bool {
-	return n.CardID == "unassigned"
+// sortedCategoryNames 返回排序后的分类名（稳定输出，便于调试与快照对比）。
+func sortedCategoryNames(m map[string]analyticsScopesRow) []string {
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// indexOfFallbackCard 找「其它票据」卡片的索引（找不到返回 -1）。
+//
+// 匹配顺序：先按名字含「其它 / 其他」，再退到最后一个非「历史记录」卡片。
+// 为什么不写死 key：卡片 id 是租户数据（`invoice-card-misc`），
+// 换个租户/重建字典就可能变；按语义匹配更稳。
+func indexOfFallbackCard(nodes []AnalyticsScope) int {
+	for i, n := range nodes {
+		if strings.Contains(n.Label, "其它") || strings.Contains(n.Label, "其他") {
+			return i
+		}
+	}
+	// 退路：最后一个不是「历史记录」的卡片。
+	for i := len(nodes) - 1; i >= 0; i-- {
+		if !strings.Contains(nodes[i].Label, "历史") {
+			return i
+		}
+	}
+	return -1
 }
 
 // resolveScope 把视角键解析成完整描述（供 Profiler / 蓝图使用）。

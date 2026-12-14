@@ -40,9 +40,8 @@ func TestRound117B4_ScopeTreeKeepsDictionaryOrder(t *testing.T) {
 	if strings.Contains(src, "cardNodes[i].TotalAmount > cardNodes[j].TotalAmount") {
 		t.Fatal("一级卡片不得按金额重排（必须保持 fleet_cert_groups.sort_order 字典序）")
 	}
-	if !strings.Contains(src, "isUnassignedCard") {
-		t.Fatal("必须有「未归类沉底」的排序判据")
-	}
+	// 第 117-B5 轮：不再有「未归类」兜底节点，因此也不再需要 isUnassignedCard
+	// 沉底排序；孤儿分类改为并入「其它票据」（见 B5 的 TestRound117B5_NoUnassignedPill）。
 	// 字典 SQL 必须按 sort_order 取数。
 	dictSrc := mustReadFile(t, "invoice_analytics.go")
 	if !strings.Contains(dictSrc, "ORDER BY g.sort_order ASC") {
@@ -172,12 +171,15 @@ func TestRound117B4_AskRejectsIrrelevantInput(t *testing.T) {
 
 func TestRound117B4_AskParsesPeriodFact(t *testing.T) {
 	// 关键用例：指令里明确点名的问句必须解析出「5 月 + 办公费」。
+	//
+	// 第 117-B5 轮：期间字段由 MonthFrom/MonthTo 改为 Periods 切片
+	// （支持「4月和5月」这类离散多期间），断言跟着改成读首段。
 	f, ok := parseAskPeriodFact("办公费5月份费用税费一共是多少", 2026, "")
 	if !ok {
 		t.Fatal("「办公费5月份费用税费一共是多少」必须解析成功（含明确期间）")
 	}
-	if f.MonthFrom != 5 || f.MonthTo != 5 {
-		t.Errorf("期间解析错误：期望 5 月，实际 %d~%d", f.MonthFrom, f.MonthTo)
+	if len(f.Periods) != 1 || f.Periods[0].MonthFrom != 5 || f.Periods[0].MonthTo != 5 {
+		t.Errorf("期间解析错误：期望 5 月单段，实际 %+v", f.Periods)
 	}
 	if f.Year != 2026 {
 		t.Errorf("年份应默认当前年 2026，实际 %d", f.Year)
@@ -194,8 +196,9 @@ func TestRound117B4_AskParsesPeriodFact(t *testing.T) {
 	if !ok2 {
 		t.Fatal("季度问句必须解析成功")
 	}
-	if f2.Year != 2025 || f2.MonthFrom != 4 || f2.MonthTo != 6 {
-		t.Errorf("季度解析错误：year=%d range=%d~%d", f2.Year, f2.MonthFrom, f2.MonthTo)
+	if f2.Year != 2025 || len(f2.Periods) != 1 ||
+		f2.Periods[0].MonthFrom != 4 || f2.Periods[0].MonthTo != 6 {
+		t.Errorf("季度解析错误：year=%d periods=%+v", f2.Year, f2.Periods)
 	}
 	if f2.Category != "电费发票" {
 		t.Errorf("分类规范化错误：期望 电费发票，实际 %q", f2.Category)

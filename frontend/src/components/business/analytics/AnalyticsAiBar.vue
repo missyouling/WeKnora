@@ -66,24 +66,58 @@
         </span>
         <span class="aib__card-question" :title="result.question">{{ result.question }}</span>
         <div class="aib__card-actions">
-          <t-button
-            size="small" variant="text" :loading="pinning" :disabled="pinned"
-            data-ask-pin @click="emit('pin')"
-          >{{ pinned ? '已固定' : '固定到当前视角' }}</t-button>
-          <t-button size="small" variant="text" data-ask-export @click="emit('export')">导出</t-button>
+          <!--
+            第 117-B5 轮：只保留「关闭」。
+            移除「固定到当前视角」与「导出」的理由：
+              · 固定：主画布已经有完整的蓝图 + 联动表，再钉一张临时卡
+                会让画布底部多出一块来源不明的图；而且固定的卡片
+                无法跟随问句语义（「4月和5月」钉成常驻卡没有意义）。
+              · 导出：问数的结论只有一两句话 + 一张小图，
+                导出价值远低于主画布的「导出对比表」；两个出口并存
+                反而让用户犹豫「该用哪个」。
+          -->
           <t-button size="small" variant="text" data-ask-close @click="emit('close')">关闭</t-button>
         </div>
       </header>
 
       <p class="aib__summary" data-ask-summary>{{ result.answer_summary }}</p>
 
-      <div class="aib__chart" data-ask-chart>
+      <!--
+        按 display_mode 自适应渲染（第 117-B5 轮）：
+          · text  —— 只给结论，不画图（问「4月和5月总税额」时用户要的是数字）；
+          · table —— 结论 + 紧凑对比表（问「明细/清单」时）；
+          · chart —— 结论 + 图表（问「走势/占比/排行」时）。
+      -->
+      <div v-if="displayMode === 'chart'" class="aib__chart" data-ask-chart>
         <AnalyticsWidgetHost
           :widget="result.widget_spec" :data="result.widget_data"
           :show-prev-year="showPrevYear" :hover-index="hoverIndex"
           :right-metric="rightMetric"
           @hover="(i: number) => emit('hover', i)" @leave="emit('leave')"
         />
+      </div>
+
+      <div v-else-if="displayMode === 'table' && result.table_data" class="aib__table" data-ask-table>
+        <table class="aib__tbl">
+          <thead>
+            <tr>
+              <th v-for="(c, i) in result.table_data.columns" :key="`h-${i}`"
+                :class="{ 'is-num': i > 0 }">{{ c }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, ri) in result.table_data.rows" :key="`r-${ri}`">
+              <td v-for="(cell, ci) in row" :key="`c-${ri}-${ci}`"
+                :class="{ 'is-num': ci > 0 }">{{ cell }}</td>
+            </tr>
+          </tbody>
+          <tfoot v-if="result.table_data.total_row?.length">
+            <tr>
+              <td v-for="(cell, ci) in result.table_data.total_row" :key="`t-${ci}`"
+                :class="{ 'is-num': ci > 0 }">{{ cell }}</td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
     </section>
 
@@ -103,15 +137,11 @@ const props = withDefaults(defineProps<{
   result: AnalyticsAskResult | null
   asking?: boolean
   error?: string
-  pinned?: boolean
-  pinning?: boolean
   showPrevYear?: boolean
   hoverIndex?: number
 }>(), {
   asking: false,
   error: '',
-  pinned: false,
-  pinning: false,
   showPrevYear: true,
   hoverIndex: -1,
 })
@@ -119,8 +149,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'ask', question: string): void
   (e: 'close'): void
-  (e: 'pin'): void
-  (e: 'export'): void
   (e: 'hover', index: number): void
   (e: 'leave'): void
 }>()
@@ -141,16 +169,37 @@ const rightMetric = computed<'quantity' | 'avg_unit_price'>(() => {
 })
 
 /**
+ * 回答形态（第 117-B5 轮）。
+ *
+ * 后端 `display_mode` 决定渲染哪一块：
+ *   · text  —— 只有结论（问数值）；
+ *   · table —— 结论 + 明细表（问清单）；
+ *   · chart —— 结论 + 图表（问走势/占比/排行）。
+ * 缺省回落 chart：老响应没有该字段时保持旧行为（有图就画）。
+ */
+const displayMode = computed<'text' | 'table' | 'chart'>(() => {
+  const m = props.result?.display_mode
+  if (m === 'text' || m === 'table') return m
+  return 'chart'
+})
+
+/**
  * 是否能渲染临时卡片。
  *
  * 三个条件缺一不可：有结果、未被门禁拦截、且声明与数据都在。
  * 拦截态走独立的引导区块（`.aib__guard`），绝不落进卡片分支 ——
  * 否则卡片头会显示一个标题、下面是一块空白图区，比不显示更让人困惑。
+ *
+ * 第 117-B5 轮：text / table 形态**不需要** widget_spec 与 widget_data
+ * （用户问的是数字或清单，本来就没有图），因此判据按形态分支。
  */
 const canRenderCard = computed(() => {
   const r = props.result
   if (!r) return false
   if (r.supported === false) return false
+  const mode = r.display_mode
+  if (mode === 'text') return true
+  if (mode === 'table') return !!r.table_data
   return !!r.widget_spec && !!r.widget_data
 })
 
@@ -285,6 +334,39 @@ function askQuestion(q: string) {
   color: var(--td-text-color-secondary);
 }
 .aib__chart { height: 220px; min-height: 220px; }
+
+/* 明细表（display_mode=table）：紧凑三线表，不引入 t-table 的整套联动 */
+.aib__table { max-height: 260px; overflow: auto; }
+.aib__tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--app-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.aib__tbl th,
+.aib__tbl td {
+  height: 30px;
+  padding: 0 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--td-component-stroke);
+}
+.aib__tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 500;
+  color: var(--td-text-color-secondary);
+  background: var(--td-bg-color-container);
+}
+.aib__tbl td { color: var(--td-text-color-primary); }
+.aib__tbl .is-num { text-align: right; }
+.aib__tbl tfoot td {
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+  background: var(--td-bg-color-secondarycontainer);
+  border-bottom: 0;
+}
 .aib__error {
   margin: 0;
   font-size: 12px;

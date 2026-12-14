@@ -165,15 +165,16 @@
       </section>
     </div>
 
-    <!-- ③ 区块 D：用户固定的分析卡（0 条时整块不渲染） -->
-    <AnalyticsPinnedSection
-      v-if="pinnedViews.length" :views="pinnedViews"
-      :loading="loading" :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-      :drill-loading="drillLoading"
-      @hover="onHover" @leave="emit('leave')"
-      @move="onMovePin" @remove="onRemovePin"
-      @open-row="onOpenRow" @select-category="onSelectCategory" @open-detail="onOpenDetailRow"
-    />
+    <!--
+      第 117-B5 轮：移除「用户固定的分析卡」区块。
+
+      固定卡原本用于把 AI 问数的临时结论钉到主画布底部。但它的存在
+      带来两个问题：① 主画布本已有完整蓝图（主图 + 联动表 + 两张辅助图），
+      底部再挂几张来源不明的卡片，读者无法判断它们与上方是什么关系；
+      ② 固定卡不跟随问句语义 —— 「4月和5月的税额」被钉成常驻卡后，
+      下个月再看这张卡已经没有任何意义。
+      因此问数卡片只保留「关闭」，主画布保持纯粹。
+    -->
 
     <!-- 蓝图为空（接口抖动且无聚合结果）：给一句可执行的说明，而不是空白 -->
     <div v-if="!primary && !table && !auxLeft && !auxRight" class="bp__empty" data-blueprint-empty>
@@ -201,18 +202,14 @@ import DualAxisMetricWidget from './widgets/DualAxisMetricWidget.vue'
 import DimensionRankWidget from './widgets/DimensionRankWidget.vue'
 import BreakdownDonutWidget from './widgets/BreakdownDonutWidget.vue'
 import LinkedCompareTableWidget from './widgets/LinkedCompareTableWidget.vue'
-import AnalyticsPinnedSection from './AnalyticsPinnedSection.vue'
 
 const props = withDefaults(defineProps<{
   views: AnalyticsWidgetView[]
   loading?: boolean
   showPrevYear?: boolean
   hoverIndex?: number
-  drillLoading?: boolean
   excludeOption?: ExcludeTopOption | null
   excludeActive?: boolean
-  /** 已固定分析卡（与蓝图积木共用同一份聚合数据）。 */
-  pinnedViews?: AnalyticsWidgetView[]
   /** 当前粒度（主图标题随粒度变化）。 */
   granularity?: string
   /** 当前视角分类名（双轴图标题按计量语义映射）。 */
@@ -223,10 +220,8 @@ const props = withDefaults(defineProps<{
   loading: false,
   showPrevYear: true,
   hoverIndex: -1,
-  drillLoading: false,
   excludeOption: null,
   excludeActive: false,
-  pinnedViews: () => [],
   granularity: 'month',
   category: '',
   singleCategory: false,
@@ -241,8 +236,6 @@ const emit = defineEmits<{
   (e: 'drill-seller', name: string): void
   (e: 'toggle-exclude'): void
   (e: 'open-detail', record: AnalyticsDrillRecord): void
-  (e: 'move-pin', id: string, dir: -1 | 1): void
-  (e: 'remove-pin', id: string): void
 }>()
 
 /** 空结构常量：数据缺失时也保持组件挂载（ECharts 实例不能因 v-if 被销毁）。 */
@@ -485,23 +478,6 @@ const showValueLabel = ref(true)
 
 function onToggleValueLabel(v: any) {
   showValueLabel.value = !!v
-}
-
-/** 固定卡片的顺序调整与移除（向上抛给工作台持久化）。 */
-function onMovePin(id: string, dir: -1 | 1) {
-  emit('move-pin', id, dir)
-}
-
-function onRemovePin(id: string) {
-  emit('remove-pin', id)
-}
-
-function onOpenDetailRow(rec: AnalyticsDrillRecord) {
-  emit('open-detail', rec)
-}
-
-function onSelectCategory(name: string) {
-  emit('select-category', name)
 }
 
 function onHover(index: number) {

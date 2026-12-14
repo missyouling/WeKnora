@@ -88,16 +88,20 @@ test('R117B3-3 主区与次级洞察同为 6:6（共用一条中缝）', () => {
   assert.ok((code.match(/gap:\s*12px/g) || []).length >= 2, '两行间距必须都是 12px')
 })
 
-test('R117B3-4 画布预留滚动条槽位，指标条与卡片右边界齐平', () => {
+test('R117B3-4 画布预留滚动条槽位，卡片右边界与画布内容区齐平', () => {
   assert.match(SHELL, /scrollbar-gutter:\s*stable/, '画布必须预留滚动条槽位')
-  assert.match(STRIP, /scrollbar-gutter:\s*stable/, '指标条必须同样预留（否则右边缘差一条滚动条）')
+  // 第 117-B4 轮起：指标区不再对自身用 scrollbar-gutter（它不是滚动容器，
+  // 用该属性会在无滚动条时硬留白）；改为按父级实测的 --ssa-gutter 精确补偿。
+  assert.match(STRIP, /padding-right:\s*calc\(16px \+ var\(--ssa-gutter, 0px\)\)/, '卡片区右侧必须按实测 gutter 补偿')
+  assert.doesNotMatch(stripComments(STRIP), /scrollbar-gutter/, '卡片区不得再用 scrollbar-gutter')
 })
 
-test('R117B3-5 指标条 60px 双行：标签行 16px + 数值行 24px', () => {
-  assert.match(STRIP, /height:\s*60px/, '指标条必须 60px')
+test('R117B3-5 指标卡片 62px 双行：标签行 16px + 数值行 24px', () => {
+  // 第 117-B5 轮：通栏 60px 条 → 4 张独立卡片（每张 62px）。
+  assert.match(STRIP, /height:\s*62px/, '每张卡片必须 62px')
   assert.match(STRIP, /\.ms__row--top\s*\{[\s\S]{0,80}height:\s*16px/, '标签行固定 16px')
   assert.match(STRIP, /\.ms__row--value\s*\{[\s\S]{0,80}height:\s*24px/, '数值行固定 24px')
-  // 两行都不得换行（换行会把 60px 撑破）
+  // 两行都不得换行（换行会把卡片撑破）
   assert.match(STRIP, /\.ms__row\s*\{[\s\S]{0,160}white-space:\s*nowrap/, '两行都必须禁止换行')
   // 数值必须加粗 + 等宽数字
   assert.match(STRIP, /\.ms__value\s*\{[\s\S]{0,200}font-weight:\s*600/, '主数值必须半粗')

@@ -309,6 +309,14 @@ export interface AnalyticsReportSummary {
   series_values: number[]
 }
 
+/** `display_mode=table` 时的明细表（第 117-B5 轮）。 */
+export interface AnalyticsAskTable {
+  columns: string[]
+  rows: string[][]
+  /** 合计行（与 columns 同序）。 */
+  total_row: string[]
+}
+
 /** `POST /invoices/analytics/ask` 响应体（AI 问数）。 */
 export interface AnalyticsAskResult {
   question: string
@@ -318,6 +326,15 @@ export interface AnalyticsAskResult {
   /** ai=模型规划了积木，rule=确定性解析/规则兜底，guard=无关输入被拦截。 */
   source: 'ai' | 'rule' | 'guard'
   /**
+   * 回答形态（第 117-B5 轮）：
+   *  · text  —— 只给结论（用户问「多少 / 合计」）；
+   *  · table —— 结论 + 明细表（用户问「列出 / 清单」）；
+   *  · chart —— 结论 + 图表（用户问「走势 / 占比 / 排行」）。
+   *
+   * 缺省视为 chart（兼容没有该字段的旧响应）。
+   */
+  display_mode?: 'text' | 'table' | 'chart'
+  /**
    * 问题是否与发票分析相关。
    *
    * false 时 `widget_spec` 为 null、`widget_data` 为 null —— 前端**不得画图**，
@@ -326,6 +343,8 @@ export interface AnalyticsAskResult {
   supported?: boolean
   widget_spec: BlueprintWidget | null
   widget_data: AnalyticsWidgetData | null
+  /** 仅 display_mode=table 时非空。 */
+  table_data?: AnalyticsAskTable
 }
 
 /** `POST /invoices/analytics/report-summary` 响应体。 */

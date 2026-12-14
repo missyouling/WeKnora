@@ -45,7 +45,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { EChartsCoreOption } from 'echarts'
 import type { AnalyticsRankItem } from '@/api/invoice-analytics'
 import { categoricalColor, chartPalette } from '@/views/dailyAffairs/chartTheme'
-import { useChartHost } from '../useChartHost'
+import { useChartHost, axisMoney } from '../useChartHost'
 
 const props = defineProps<{
   widgetId: string
@@ -94,6 +94,13 @@ function buildOption(): EChartsCoreOption {
     legend: { show: false },
     tooltip: {
       trigger: 'item',
+      // confine: true 把提示框限制在画布边界内（第 117-B5 轮）。
+      //
+      // 真机问题：悬浮右侧列表最下面几行（如「气费发票」）时，ECharts 默认
+      // 把 tooltip 放在指针下方，而指针已接近卡片底边 —— 提示框被卡片
+      // `overflow:hidden` 裁掉一半，用户只看到一行残字。
+      // confine 让 ECharts 自动翻转/夹取到画布内，任何位置都完整可见。
+      confine: true,
       formatter: (params: any) => {
         const v = Number(params?.value) || 0
         const pct = Number(params?.percent) || 0
@@ -103,19 +110,44 @@ function buildOption(): EChartsCoreOption {
     series: [
       {
         type: 'pie',
-        radius: ['56%', '86%'],
+        radius: ['52%', '78%'],
         center: ['50%', '50%'],
         avoidLabelOverlap: true,
+        // 引导线标签（第 117-B5 轮）：
+        //
+        // 旧版 label 全关，读者只能靠右侧列表的色块去对应扇区 ——
+        // 8 个扇区里认错一个就是读错数据。现在给**激活扇区**引出
+        // 「名称 + 金额 + 占比」，平时不显示（避免 8 条线糊成一圈）。
+        //
+        // 为什么用 emphasis.label 而不是常显 label：常显 8 条引线在
+        // 300px 高的卡片里会互相压字；只在悬浮/高亮时引一条，既清晰又不吵。
         label: { show: false },
         labelLine: { show: false },
-        // 扇区之间留 1px 白缝：多色相邻时靠缝隙切分，不靠描边色（描边会脏）
-        itemStyle: { borderColor: p.canvas, borderWidth: 1 },
         emphasis: {
-          // scaleSize 从 4 提到 8：右侧行悬停时，扇区要能明显「跳出来」，
-          // 4px 在 86% 半径下几乎看不出差别。
           scaleSize: 8,
           itemStyle: { shadowBlur: 0 },
+          label: {
+            show: true,
+            position: 'outside',
+            formatter: (params: any) => {
+              const v = Number(params?.value) || 0
+              const pct = Number(params?.percent) || 0
+              return `${params?.name || ''}\n${axisMoney(v)} (${pct.toFixed(1)}%)`
+            },
+            fontSize: 11,
+            lineHeight: 15,
+            color: p.text,
+            fontWeight: 500,
+          },
+          labelLine: {
+            show: true,
+            length: 8,
+            length2: 10,
+            lineStyle: { color: p.axis, width: 1 },
+          },
         },
+        // 扇区之间留 1px 白缝：多色相邻时靠缝隙切分，不靠描边色（描边会脏）
+        itemStyle: { borderColor: p.canvas, borderWidth: 1 },
         data,
       },
     ],
@@ -217,10 +249,23 @@ function fmtPct(v: number): string {
   cursor: pointer;
   transition: background-color var(--app-motion-fast);
 }
-.bd-row:hover,
-.bd-row.is-active { background: var(--td-bg-color-secondarycontainer); }
-/* 联动高亮：左侧 2px 品牌色标，比纯底色更明确（浅底在密集行里几乎看不出） */
-.bd-row.is-active { box-shadow: inset 2px 0 0 var(--td-brand-color); }
+.bd-row:hover { background: var(--td-bg-color-secondarycontainer); }
+
+/*
+  联动高亮（第 117-B5 轮改用背景色阶 + 字重，不再用左侧竖条）。
+
+  上一版用 `inset 2px` 品牌色竖条标出当前行 —— 那是典型的 side-tab 反模式：
+  在圆角行上贴一条竖边，看起来像「标签页选中态」，而这里表达的其实是
+  「鼠标正悬停在这一项」。现在改为：
+    · 背景换成品牌浅底（与卡片形成层级）；
+    · 名称加粗并转品牌色；
+  两者叠加在密集的 9 行列表里足够醒目，且不与「选中」的视觉语言混淆。
+*/
+.bd-row.is-active { background: var(--td-brand-color-light); }
+.bd-row.is-active .bd-name {
+  font-weight: 600;
+  color: var(--td-brand-color);
+}
 .bd-dot { width: 8px; height: 8px; border-radius: var(--app-radius-xs); }
 .bd-name {
   font-size: 12px;

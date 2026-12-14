@@ -72,7 +72,9 @@ test('R117B4-1 控制头下滚收起 / 上滚恢复，且不卸载 DOM', () => {
 test('R117B4-2 收起具备滞回阈值与冷却锁（防惯性滚动抖动）', () => {
   assert.match(SHELL, /Math\.abs\(delta\) < 12/, '方向判定必须有 12px 滞回')
   assert.match(SHELL, /headLockUntil = now \+ 320/, '必须有 320ms 冷却锁')
-  assert.match(SHELL, /if \(top <= 64\)/, '顶部 64px 内必须强制展开')
+  // 第 117-B5 轮：折叠区扩到三层（含 4 张小卡），阈值从 64 提到 80 ——
+  // 收起带来的高度变化更大，阈值过低会有「刚滚一点整片消失」的跳动感。
+  assert.match(SHELL, /if \(top <= 80\)/, '顶部 80px 内必须强制展开')
   assert.match(SHELL, /pointer-events:\s*none/, '收起后必须屏蔽点击（防键盘焦点落进不可见控件）')
 })
 
@@ -179,12 +181,13 @@ test('R117B4-13 拆分格渲染「金额 + 行内占比」', () => {
   assert.match(TABLE, /share: v > 0 \? `\$\{\(Number\(c\.share_pct\) \|\| 0\)\.toFixed\(0\)\}%` : ''/, '占比必须来自后端 share_pct')
 })
 
-test('R117B4-14 首列吸左固定 + 行占比细条', () => {
+test('R117B4-14 首列吸左固定（第 117-B5 轮移除占比细条与粗竖条）', () => {
   assert.match(TABLE, /fixed: 'left' as const/, '首列必须吸左')
-  assert.match(TABLE, /\.lt-first-bar/, '首列必须有占比细条')
   assert.match(TABLE, /t-table__cell--fixed-left/, '必须为吸左列补底色（防下层透出）')
   assert.match(API, /share_pct\?: number/, 'TableRow 必须含 share_pct')
-  assert.match(TABLE, /Number\(r\.share_pct\) > 0/, '必须优先用后端占比')
+  // 第 117-B5 轮有意移除：细条与文字争视觉、粗竖条在浅色表格里像脏边。
+  assert.doesNotMatch(stripComments(TABLE), /lt-first-bar/, '占比细条已在 117-B5 移除')
+  assert.doesNotMatch(stripComments(TABLE), /cell--fixed-left::after/, '吸左列的渐变竖条已在 117-B5 移除')
 })
 
 // ---------------------------------------------------------------------------
@@ -236,9 +239,11 @@ test('R117B4-18 拦截态不画图，只给引导与推荐问句', () => {
   assert.match(AI_BAR, /data-ai-guard-chip/, '拦截态必须给可点的推荐问句')
 })
 
-test('R117B4-19 拦截态下导出/固定被安全拦下', () => {
-  assert.match(SHELL, /if \(ask\.supported === false \|\| !ask\.widget_spec \|\| !ask\.widget_data\)/, '无图可导时必须早退')
-  assert.match(WORKSPACE, /if \(!spec\) return false/, '无声明时不得固定')
+test('R117B4-19 拦截态下不渲染图表（第 117-B5 轮：导出/固定入口已移除）', () => {
+  // 导出与固定两个入口在 117-B5 被删除，因此这里改为锁定「拦截态不画图」这条真正的不变量。
+  assert.match(AI_BAR, /v-if="result && result\.supported === false"/, '拦截态分支必须先于卡片分支')
+  assert.match(AI_BAR, /if \(r\.supported === false\) return false/, '拦截态不得进入卡片分支')
+  assert.match(WORKSPACE, /if \(!spec\) return false/, '无声明时不得固定（固定能力仍存在于蓝图抽屉）')
   assert.match(HOST, /const ready = computed\(\(\) => !!props\.widget && !!props\.data\)/, '分发器必须判空才渲染')
 })
 

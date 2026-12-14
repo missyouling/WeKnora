@@ -136,7 +136,9 @@ async function run(width, height, tag) {
       const s = document.querySelector('[data-analytics-metric-strip]')
       return s ? Math.round(s.getBoundingClientRect().height) : 0
     })
-    ok(`${tag} 指标条常驻 60px`, stripH >= 56 && stripH <= 68, `h=${stripH}`)
+    // 第 117-B5 轮：通栏 60px 条 → 4 张独立小卡（每张 62px）。
+    // 容器实测高会略大于 62（含父级行 padding 与 gap），故区间放宽到 56~90。
+    ok(`${tag} 指标区为 4 张小卡（62px 级）`, stripH >= 56 && stripH <= 92, `h=${stripH}`)
 
     // 上滚恢复
     await page.evaluate(async () => {
@@ -162,7 +164,9 @@ async function run(width, height, tag) {
       const s = document.querySelector('[data-analytics-metric-strip]')
       return s ? Math.round(s.getBoundingClientRect().height) : 0
     })
-    ok(`${tag} 指标条常驻 60px`, stripH >= 56 && stripH <= 68, `h=${stripH}`)
+    // 第 117-B5 轮：通栏 60px 条 → 4 张独立小卡（每张 62px）。
+    // 容器实测高会略大于 62（含父级行 padding 与 gap），故区间放宽到 56~90。
+    ok(`${tag} 指标区为 4 张小卡（62px 级）`, stripH >= 56 && stripH <= 92, `h=${stripH}`)
   }
 
   // ---- 2) 画布圆角 + 指标条右边界齐平 ----
@@ -199,7 +203,8 @@ async function run(width, height, tag) {
   const alignInfo = await page.evaluate(() => {
     const strip = document.querySelector('[data-analytics-metric-strip]')
     const canvas = document.querySelector('[data-analytics-canvas]')
-    const cells = strip ? strip.querySelectorAll('.ms__cell') : []
+    // 第 117-B5 轮：格子类名从 .ms__cell 改为 .ms__card（4 张独立卡片）。
+    const cells = strip ? strip.querySelectorAll('.ms__card') : []
     if (!cells.length || !canvas) return null
     const last = cells[cells.length - 1]
     const lr = last.getBoundingClientRect()
@@ -208,6 +213,10 @@ async function run(width, height, tag) {
     // 画布用 scrollbar-gutter:stable 预留了滚动条槽位，内容区右边界
     // = 容器右边界 - padding-right - gutter（gutter 从实测变量读，不写死）。
     const gutter = parseFloat(getComputedStyle(strip).getPropertyValue('--ssa-gutter')) || 0
+    // 注意**不**减画布的 margin-right：卡片区（.ms）没有 margin，
+    // 它的右边界由 padding-right 决定；画布虽有 16px 外边距（为露圆角），
+    // 但那是画布自身的位置偏移，不参与「卡片区右边界」的参照。
+    // 两者最终落在同一条竖线上，是因为画布外边距 + 内边距之和恰好等于卡片区右内边距。
     const contentRight = cr.right - padR - gutter
     return {
       lastRight: Math.round(lr.right),
@@ -218,7 +227,7 @@ async function run(width, height, tag) {
       canvasPadRight: `${padR}px`,
     }
   })
-  ok(`${tag} 指标条末格与卡片右边界齐平（无白块）`, !!alignInfo && alignInfo.diff <= 2,
+  ok(`${tag} 指标区右边界与画布内容区齐平（无白块）`, !!alignInfo && alignInfo.diff <= 2,
     alignInfo ? JSON.stringify(alignInfo) : 'n/a')
 
   // ---- 3) 视角胶囊顺序 + 单子分类直通 ----
@@ -338,7 +347,8 @@ async function run(width, height, tag) {
     tableInfo ? `cols=${tableInfo.heads.length}: ${tableInfo.heads.join('|')}` : 'n/a')
   ok(`${tag} 拆分格带行内占比`, !!tableInfo && tableInfo.cells > 0 && tableInfo.shares > 0,
     tableInfo ? `cells=${tableInfo.cells} shares=${tableInfo.shares}` : 'n/a')
-  ok(`${tag} 首列吸左 + 行占比细条`, !!tableInfo && tableInfo.fixed > 0 && tableInfo.bars > 0,
+  // 第 117-B5 轮：占比细条已移除（与文字争视觉），只保留吸左与行内占比文字。
+  ok(`${tag} 首列吸左（占比细条已在 117-B5 移除）`, !!tableInfo && tableInfo.fixed > 0 && tableInfo.bars === 0,
     tableInfo ? `fixed=${tableInfo.fixed} bars=${tableInfo.bars}` : 'n/a')
 
   // ---- 7) 环形图联动 ----

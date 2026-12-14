@@ -74,27 +74,49 @@ func NewLazyQuestionPlanner(resolve ChatModelResolver) AnalyticsQuestionPlanner 
 func (p *lazyQuestionPlanner) PlanQuestion(
 	ctx context.Context, profile AnalyticsScopeProfile, question string,
 ) (*types.BlueprintWidget, string, error) {
+	model, err := p.resolveModel(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	inner := &chatQuestionPlanner{model: model}
+	return inner.PlanQuestion(ctx, profile, question)
+}
+
+// resolveModel 取出（必要时解析并缓存）chat 模型。
+//
+// 抽出来给 PlanQuestion 与 PolishAnswer 共用：两者都需要「首次调用时
+// 用请求上下文解析模型」，逻辑一致，复制会漂移。
+func (p *lazyQuestionPlanner) resolveModel(ctx context.Context) (chat.Chat, error) {
 	p.mu.Lock()
 	model := p.model
 	p.mu.Unlock()
-
-	if model == nil {
-		// 解析必须在**请求上下文**里做：这里才有租户键。
-		m, err := p.resolve(ctx)
-		if err != nil || m == nil {
-			if err != nil {
-				logger.Warnf(ctx, "[analytics-ask] chat model resolve failed: %v", err)
-			}
-			return nil, "", fmt.Errorf("chat model unavailable")
-		}
-		p.mu.Lock()
-		p.model = m
-		p.mu.Unlock()
-		model = m
+	if model != nil {
+		return model, nil
 	}
+	// 解析必须在**请求上下文**里做：这里才有租户键。
+	m, err := p.resolve(ctx)
+	if err != nil || m == nil {
+		if err != nil {
+			logger.Warnf(ctx, "[analytics-ask] chat model resolve failed: %v", err)
+		}
+		return nil, fmt.Errorf("chat model unavailable")
+	}
+	p.mu.Lock()
+	p.model = m
+	p.mu.Unlock()
+	return m, nil
+}
 
+// PolishAnswer 实现 AnalyticsQuestionPlanner.PolishAnswer。
+func (p *lazyQuestionPlanner) PolishAnswer(
+	ctx context.Context, question, summary string,
+) (string, error) {
+	model, err := p.resolveModel(ctx)
+	if err != nil {
+		return "", err
+	}
 	inner := &chatQuestionPlanner{model: model}
-	return inner.PlanQuestion(ctx, profile, question)
+	return inner.PolishAnswer(ctx, question, summary)
 }
 
 // askPlanPrompt 是给模型的系统提示。
@@ -167,6 +189,47 @@ func askAllowedDims(profile AnalyticsScopeProfile) []string {
 	}
 	return dims
 }
+
+// askPolishPrompt 是结论润色的系统提示。
+//
+// 三条硬约束（代码侧还会做数字一致性校验，双重保险）：
+//  1. 只改措辞，**不得修改任何数字**，不得新增原结论里没有的数字；
+//  2. 不得添加推测、评价、建议（财务结论只陈述事实）；
+//  3. 一到三句话，中文，不要 markdown、不要列表符号。
+const askPolishPrompt = `你是财务数据分析助手。用户会给你「问题」和「已由数据库精确算出的结论」。
+请把这个结论改写得更自然、更易读，但必须严格遵守：
+
+1. 绝对不能修改任何数字（金额、张数、百分比、年月），也不能新增原结论里没有的数字。
+2. 不要添加推测、评价、建议、寒暄。只陈述结论本身。
+3. 输出一到三句中文，不要 markdown、不要列表符号、不要重复问题。
+4. 只输出改写后的文字，不要任何解释。`
+
+// PolishAnswer 用模型润色确定性结论（只改文字，不改数字）。
+//
+// 返回空字符串表示「不润色」：调用方会保留模板结论。
+// 这里不做数字校验 —— 校验在调用方（`polishAskSummary`）统一做，
+// 因为那是「是否采用」的决策点，放在决策处更不容易漏。
+func (p *chatQuestionPlanner) PolishAnswer(
+	ctx context.Context, question, summary string,
+) (string, error) {
+	if p == nil || p.model == nil {
+		return "", fmt.Errorf("question planner not configured")
+	}
+	user := fmt.Sprintf("问题：%s\n已算出的结论：%s", question, summary)
+	resp, err := p.model.Chat(ctx, []chat.Message{
+		{Role: "system", Content: askPolishPrompt},
+		{Role: "user", Content: user},
+	}, &chat.ChatOptions{Temperature: 0, MaxTokens: 300})
+	if err != nil {
+		return "", err
+	}
+	if resp == nil {
+		return "", fmt.Errorf("empty completion")
+	}
+	return strings.TrimSpace(resp.Content), nil
+}
+
+// PlanQuestion 实现 AnalyticsQuestionPlanner。
 
 // parseAskPlanJSON 解析模型输出。
 //

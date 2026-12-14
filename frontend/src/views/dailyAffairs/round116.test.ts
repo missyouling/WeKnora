@@ -156,15 +156,21 @@ test('R116-10 提供金额口径切换（默认价税合计）+ 年份选择', (
   assert.match(CONTROL_BAR, /clearable|:clearable="false"/, '年份下拉必须禁清空（clearable:false）')
 })
 
-test('R116-11 指标条为 4 格紧凑条，不再用 4 张巨型 KPI 卡', () => {
+test('R116-11 指标区为 4 格紧凑卡片，不再用巨型 KPI 卡', () => {
   const cells = (METRIC_STRIP.match(/data-metric-cell="/g) || []).length
-  assert.equal(cells, 4, `指标条必须是 4 格，实际 ${cells}`)
+  assert.equal(cells, 4, `指标区必须是 4 格，实际 ${cells}`)
   assert.equal(
     (PANEL.match(/<StandardAnalyticsKpiCard/g) || []).length, 0,
-    '适配层不得再渲染 KPI 卡（已由指标条承接）',
+    '适配层不得再渲染 KPI 卡（已由指标区承接）',
   )
-  // 第 117-B3 轮：50px 单行 → 60px 精致双行（标签行 + 数值行，四格基线对齐）
-  assert.match(METRIC_STRIP, /height:\s*60px/, '指标条高度必须是 60px')
+  // 第 117-B5 轮：60px 通栏扁平条 → 4 张独立小卡片（每张 62px）。
+  //
+  // 注意本条断言的**原意**是「不要 4 张 140px 的巨型 KPI 卡」——
+  // 本轮改的恰恰是把它拆成 4 张 62px 的小卡片，仍然远低于 140px 的巨型卡，
+  // 且比通栏条更符合「同屏容器都是卡片」的视觉一致性。因此语义不变，
+  // 只是把「通栏条」这个具体形态更新为「独立小卡」。
+  assert.match(METRIC_STRIP, /height:\s*62px/, '每张卡片高度必须是 62px（远低于 140px 巨型卡）')
+  assert.doesNotMatch(METRIC_STRIP, /height:\s*1[0-9]{2}px/, '不得出现 140px 级巨型卡高度')
 })
 
 test('R116-12 分析中台零硬编码色值（配色必须来自 chartTheme / --td-* 令牌）', () => {

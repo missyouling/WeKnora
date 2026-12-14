@@ -185,15 +185,19 @@ test('R117B2-9 排行单行 28px + 环形图紧凑（辅助卡 190px 内不出�
   assert.match(DONUT, /legend:\s*\{\s*show:\s*false\s*\}/, '必须继续关闭内置 legend')
 })
 
-test('R117B2-10 指标条 60px 双行：无圆角外框、上下 1px 细边、4 格竖线分隔', () => {
-  assert.match(STRIP, /height:\s*60px/, '指标条必须 60px')
-  assert.match(STRIP, /border-top:\s*1px solid var\(--td-component-stroke\)/, '上边必须 1px 细线')
-  assert.match(STRIP, /border-bottom:\s*1px solid var\(--td-component-stroke\)/, '下边必须 1px 细线')
-  assert.ok(!/border-radius/.test(stripComments(STRIP)), '扁平条不得有圆角（去掉卡片框感）')
-  assert.match(STRIP, /border-left:\s*1px solid var\(--td-component-stroke\)/, '4 格之间必须 1px 竖线')
+test('R117B2-10 指标区 4 张独立卡片（第 117-B5 轮：通栏条 → 独立卡）', () => {
+  // 第 117-B5 轮有意推翻本轮的「无圆角通栏条」形态：
+  // 同一屏其它容器都是独立卡片，唯独指标区是无圆角通栏条，视觉上像裁来的一条；
+  // 且 4 个数字间的竖线在 1920 下显得空洞。改为 4 张独立卡片后：
+  //   · 每张 62px 高、1px 描边、10px 圆角、12px 间距；
+  //   · 竖线与上下通栏细边随条带一起废弃。
+  assert.match(STRIP, /height:\s*62px/, '每张卡片必须 62px')
+  assert.match(STRIP, /border:\s*1px solid var\(--td-component-stroke\)/, '每张卡片必须有 1px 描边')
+  assert.match(STRIP, /border-radius:\s*var\(--app-radius-lg\)/, '每张卡片必须有 10px 圆角')
+  assert.match(STRIP, /gap:\s*12px/, '卡片间距必须 12px')
   assert.equal((STRIP.match(/data-metric-cell="/g) || []).length, 4, '必须 4 格')
-  // 第 117-B3 轮：每格两行（标签行 16px + 数值行 24px），四格各自基线对齐
-  assert.match(STRIP, /\.ms__cell\s*\{[\s\S]{0,260}flex-direction:\s*column/, '格内必须是两行纵向排列')
+  // 保留：每格两行（标签行 16px + 数值行 24px），四格各自基线对齐。
+  assert.match(STRIP, /\.ms__card\s*\{[\s\S]{0,300}flex-direction:\s*column/, '格内必须是两行纵向排列')
   assert.match(STRIP, /\.ms__row--top\s*\{[\s\S]{0,80}height:\s*16px/, '标签行必须固定 16px')
   assert.match(STRIP, /\.ms__row--value\s*\{[\s\S]{0,80}height:\s*24px/, '数值行必须固定 24px')
 })
@@ -362,8 +366,11 @@ test('R117B2-23 AI 问数条压到 40px，临时卡片头同款 28px 单行', ()
   assert.match(AI_BAR, /height:\s*40px/, '问数条必须 40px（≤56 门槛留余量）')
   assert.match(AI_BAR, /\.aib__card-head\s*\{[\s\S]{0,220}height:\s*28px/, '临时卡片头必须 28px 单行')
   assert.match(AI_BAR, /padding:\s*12px 16px/, '临时卡片内边距必须 12px 16px')
-  // 临时卡片仍保留三个动作与结论
-  for (const anchor of ['data-ask-pin', 'data-ask-export', 'data-ask-close', 'data-ask-summary']) {
-    assert.ok(AI_BAR.includes(anchor), `临时卡片必须有 ${anchor}`)
-  }
+  // 第 117-B5 轮：动作从「固定 + 导出 + 关闭」收敛为「只有关闭」。
+  // 理由见 AnalyticsAiBar 卡片头注释：固定卡与主画布蓝图重复且不跟随问句语义，
+  // 导出对一两句结论价值极低。结论区仍必须在。
+  assert.ok(AI_BAR.includes('data-ask-close'), '临时卡片必须有 data-ask-close')
+  assert.ok(AI_BAR.includes('data-ask-summary'), '临时卡片必须有 data-ask-summary')
+  assert.ok(!stripComments(AI_BAR).includes('data-ask-pin'), '固定按钮已在 117-B5 移除')
+  assert.ok(!stripComments(AI_BAR).includes('data-ask-export'), '导出按钮已在 117-B5 移除')
 })

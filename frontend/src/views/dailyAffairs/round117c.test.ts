@@ -77,18 +77,18 @@ test('R117C-2 推荐胶囊最多 3 条且文本截断（完整问句进 title）
   assert.match(AI_BAR, /slice\(0, 14\)/, '胶囊文本必须截断')
 })
 
-test('R117C-3 临时分析卡片：标题 / 来源徽标 / 结论 / 三个动作', () => {
+test('R117C-3 临时分析卡片：标题 / 来源徽标 / 结论 / 关闭（第 117-B5 轮收敛动作）', () => {
   assert.match(AI_BAR, /data-ask-card/, '必须有临时卡片锚点')
   assert.match(AI_BAR, /data-ask-title/, '必须展示建议标题')
   assert.match(AI_BAR, /data-ask-source/, '必须展示来源徽标')
   assert.match(AI_BAR, /AI 生成[\s\S]{0,40}规则生成|规则生成/, '徽标必须区分 AI / 规则')
   assert.match(AI_BAR, /data-ask-summary/, '必须展示确定性结论')
-  assert.match(AI_BAR, /data-ask-pin/, '必须有「固定到当前视角」')
-  assert.match(AI_BAR, /data-ask-export/, '必须有「导出」')
   assert.match(AI_BAR, /data-ask-close/, '必须有「关闭」')
-  // 已固定后按钮必须转成「已固定」并禁用，防重复钉
-  assert.match(AI_BAR, /\{\{ pinned \? '已固定' : '固定到当前视角' \}\}/, '已固定文案/禁用缺失')
-  assert.match(AI_BAR, /:disabled="pinned"/, '已固定后必须禁用')
+  // 第 117-B5 轮：固定与导出两个动作被移除，只保留关闭。
+  // 固定卡与主画布蓝图重复且不跟随问句语义；导出对一两句结论价值极低。
+  const clean = stripComments(AI_BAR)
+  assert.ok(!clean.includes('data-ask-pin'), '固定按钮已在 117-B5 移除')
+  assert.ok(!clean.includes('data-ask-export'), '导出按钮已在 117-B5 移除')
 })
 
 test('R117C-4 临时卡片复用积木分发器（不自己画图）', () => {
@@ -109,11 +109,13 @@ test('R117C-4 临时卡片复用积木分发器（不自己画图）', () => {
 // ② 固定看板
 // ---------------------------------------------------------------------------
 
-test('R117C-5 固定区 2 列网格且 0 条时整块不渲染', () => {
-  assert.match(PINNED, /data-analytics-pinned-section/, '必须有固定区锚点')
+test('R117C-5 固定区组件本身仍是 2 列网格（第 117-B5 轮：主画布不再挂载它）', () => {
+  // 组件文件保留（蓝图抽屉等处仍可复用），但主画布不再渲染固定卡区块。
+  assert.match(PINNED, /data-analytics-pinned-section/, '固定区组件必须有锚点')
   assert.match(PINNED, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, '必须是 2 列对称网格')
   assert.match(PINNED, /v-if="views\.length"/, '0 条时必须整块不渲染')
-  assert.match(RENDERER, /v-if="pinnedViews\.length"/, '渲染器也必须在 0 条时不占位')
+  assert.doesNotMatch(RENDERER, /AnalyticsPinnedSection/, '主画布已在 117-B5 移除固定卡区块')
+  assert.doesNotMatch(SHELL, /pinned-views/, '工作台已在 117-B5 不再传 pinnedViews')
 })
 
 test('R117C-6 固定卡片的悬浮操作：上移 / 下移 / 取消固定', () => {

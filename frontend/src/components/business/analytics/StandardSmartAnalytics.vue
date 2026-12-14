@@ -26,44 +26,62 @@
     :style="{ '--ssa-gutter': `${gutterW}px` }"
   >
     <!--
-      顶部双行控制头（吸顶）：第 1 行视角胶囊，第 2 行筛选与输出。
+      折叠头部（第 117-B5 轮：三层一起收起）。
 
-      第 117-B4 轮：下滚自动收起。收的是「操作层」而不是「数据层」——
-      指标条（60px）常驻，因为滚动时用户仍需要看到总额 / 张数 / 异常数；
-      控制头是操作工具，读图时不需要它。
+      层级顺序（严格自上而下）：
+        ① 视角胶囊行（32px）
+        ② 4 张独立小卡片（62px）
+        ③ 筛选与输出控制栏（32px）
+
+      为什么把 4 张卡片也纳入折叠：滚动时用户要看的是「两行图表」，
+      而小卡片与筛选栏都是「读图前先确定口径」的工具 —— 口径定了就不用再看。
+      收起的收益是 62+32+8 = 102px 画布高度，足以让主图与次级洞察
+      在一屏内完整呈现（这正是本轮指令的诉求）。
+
       实现刻意用 max-height + opacity 过渡而**不是 v-if**：
-      控制头里挂着视角树与年份下拉，卸载会丢展开态、并触发一次视角重算。
+      折叠区里挂着视角树与年份下拉，卸载会丢展开态、并触发一次视角重算。
     -->
     <div class="ssa__head" :class="{ 'is-tucked': headTucked }" data-analytics-head>
-      <AnalyticsControlBar
-        :scope-root="ws.scopeRoot.value"
-        :active-key="ws.activeScopeKey.value"
-        :granularity="ws.granularity.value"
-        :year="ws.year.value"
-        :year-options="ws.yearOptions.value"
-        :basis="ws.basis.value"
-        :compare-prev-year="ws.comparePrevYear.value"
-        :scopes-loading="ws.scopesLoading.value"
-        :blueprint-loading="ws.blueprintLoading.value"
-        :exporting="exporting"
-        :reporting="reporting"
-        @select-scope="onSelectScope"
-        @change-granularity="onGranularity"
-        @change-year="onYear"
-        @change-basis="onBasis"
-        @change-compare="ws.setComparePrevYear"
-        @open-blueprint="blueprintVisible = true"
-        @export="onExport"
-        @print="onPrint"
-        @report="onReport"
-      />
+      <!-- ① 视角胶囊行 -->
+      <div class="ssa__scope-row">
+        <AnalyticsScopeBar
+          :root="ws.scopeRoot.value" :active-key="ws.activeScopeKey.value"
+          :loading="ws.scopesLoading.value" :show-amount="true"
+          @select="onSelectScope"
+        />
+      </div>
+
+      <!-- ② 4 张独立小卡片 -->
+      <div class="ssa__cards-row">
+        <AnalyticsMetricStrip
+          :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
+          @open-exceptions="exceptionVisible = true"
+        />
+      </div>
+
+      <!-- ③ 筛选与输出控制栏 -->
+      <div class="ssa__filter-row">
+        <AnalyticsFilterBar
+          :granularity="ws.granularity.value"
+          :year="ws.year.value"
+          :year-options="ws.yearOptions.value"
+          :basis="ws.basis.value"
+          :compare-prev-year="ws.comparePrevYear.value"
+          :blueprint-loading="ws.blueprintLoading.value"
+          :exporting="exporting"
+          :reporting="reporting"
+          @change-granularity="onGranularity"
+          @change-year="onYear"
+          @change-basis="onBasis"
+          @change-compare="ws.setComparePrevYear"
+          @open-blueprint="blueprintVisible = true"
+          @export="onExport"
+          @print="onPrint"
+          @report="onReport"
+        />
+      </div>
     </div>
 
-    <!-- 60px 双行指标条（常驻：滚动收起控制头时它仍提供关键数字） -->
-    <AnalyticsMetricStrip
-      :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
-      @open-exceptions="exceptionVisible = true"
-    />
     <p v-if="ws.errorMessage.value" class="ssa__error" data-analytics-error>
       {{ ws.errorMessage.value }}
     </p>
@@ -74,10 +92,9 @@
       <AnalyticsAiBar
         :questions="askQuestions" :result="ws.askResult.value" :asking="ws.asking.value"
         :error="ws.askError.value"
-        :pinned="ws.isPinned(ws.askResult.value?.widget_spec || null)"
-        :pinning="ws.pinning.value" :show-prev-year="ws.comparePrevYear.value"
+        :show-prev-year="ws.comparePrevYear.value"
         :hover-index="ws.hoverIndex.value"
-        @ask="onAsk" @close="ws.clearAsk" @pin="onPinAsk" @export="onExportAsk"
+        @ask="onAsk" @close="ws.clearAsk"
         @hover="ws.hoverAt" @leave="ws.clearHover"
       />
 
@@ -86,10 +103,8 @@
         :loading="ws.loading.value"
         :show-prev-year="ws.comparePrevYear.value"
         :hover-index="ws.hoverIndex.value"
-        :drill-loading="ws.expandedLoading.value"
         :exclude-option="ws.excludeOption.value"
         :exclude-active="ws.excludeActive.value"
-        :pinned-views="ws.pinnedViews.value"
         :granularity="ws.granularity.value"
         :category="ws.activeScope.value?.category || ''"
         :single-category="ws.singleCategoryScope.value"
@@ -100,8 +115,6 @@
         @drill-seller="onDrillSeller"
         @toggle-exclude="ws.toggleExclude"
         @open-detail="onOpenDetail"
-        @move-pin="onMovePin"
-        @remove-pin="onRemovePin"
       />
     </div>
 
@@ -163,7 +176,11 @@ import {
   type AnalyticsGranularity,
   type AnalyticsTableRow,
 } from '@/api/invoice-analytics'
-import AnalyticsControlBar from './AnalyticsControlBar.vue'
+// 第 117-B5 轮：控制头拆成「视角胶囊 / 4 张小卡 / 筛选栏」三层独立组件。
+// 原来的 AnalyticsControlBar 仍保留在仓库里（蓝图抽屉等处可能引用），
+// 但主页面不再使用它 —— 三层的语义不同，合在一个组件里只会让 props 膨胀。
+import AnalyticsScopeBar from './AnalyticsScopeBar.vue'
+import AnalyticsFilterBar from './AnalyticsFilterBar.vue'
 import AnalyticsAiBar from './AnalyticsAiBar.vue'
 import AnalyticsMetricStrip from './AnalyticsMetricStrip.vue'
 import BlueprintRenderer from './BlueprintRenderer.vue'
@@ -175,9 +192,7 @@ import { useAnalyticsWorkspace } from './useAnalyticsWorkspace'
 import { collectChartSnapshots, type ChartSnapshot } from './useChartHost'
 import {
   buildAnalyticsPrintHtml,
-  buildAskSheet,
   exportAnalyticsWorkbook,
-  exportSheets,
   fileBaseNameOf,
   printHtml,
   type AnalyticsMatrix,
@@ -222,13 +237,15 @@ let lastTop = 0
 let headLockUntil = 0
 
 /**
- * 滚动方向驱动的控制头收起（第 117-B4 轮）。
+ * 滚动方向驱动的折叠头部收起（第 117-B5 轮：范围扩大到三层）。
  *
  * 三条参数都是真机调出来的，不是拍的：
- *   · 收起阈值 64px：小于此值视为「在顶部」，永远展开 —— 否则轻微滚动就藏掉
- *     视角胶囊，用户想换视角还得先滚回去。
+ *   · 展开阈值 80px：小于此值视为「在顶部」，永远展开 —— 否则轻微滚动就藏掉
+ *     视角胶囊与小卡片，用户想换视角还得先滚回去。
+ *     本轮从 64 提到 80：折叠区现在含 4 张小卡（62px），收起带来的高度变化更大，
+ *     若阈值过低，用户刚滚一点就整片消失，会有「界面在跳」的错觉。
  *   · 滞回 12px：方向判定必须累计位移超过 12px 才翻转，抵消触控板/滚轮的
- *     逐帧抖动（否则一次滚动会连续翻转十几次，控制头闪成呼吸灯）。
+ *     逐帧抖动（否则一次滚动会连续翻转十几次，折叠区闪成呼吸灯）。
  *   · 320ms 冷却：CSS 过渡 200ms + 人眼反应时间；过渡期间不判方向，
  *     避免「收起动画还没走完就被下一帧判成上滚」导致卡在半收状态。
  */
@@ -239,8 +256,8 @@ function onCanvasScroll() {
   const delta = top - lastTop
   const now = Date.now()
 
-  // 顶部区域永远展开（不管方向），保证用户能立刻看到视角胶囊。
-  if (top <= 64) {
+  // 顶部区域永远展开（不管方向），保证用户能立刻看到视角胶囊与 4 张小卡。
+  if (top <= 80) {
     if (headTucked.value && now >= headLockUntil) {
       headTucked.value = false
       headLockUntil = now + 320
@@ -486,44 +503,17 @@ function onAsk(question: string) {
   void ws.ask(question)
 }
 
-/** 固定到当前视角：写 pinned_widgets 并重查（服务端返回的蓝图覆盖本地）。 */
-async function onPinAsk() {
-  const ok = await ws.pinAskResult()
-  if (ok) MessagePlugin.success('已固定到当前视角')
-  else MessagePlugin.error('固定失败，请稍后重试')
-}
+// 第 117-B5 轮：删除 `onPinAsk` / `onExportAsk`。
+//
+// 问数卡片只保留「关闭」——固定到视角与单独导出这两个出口已移除：
+//   · 固定：主画布已有完整蓝图 + 联动表，钉一张临时卡只会让底部多出
+//     一块来源不明的图，且固定卡无法跟随问句语义（「4月和5月」钉成常驻无意义）；
+//   · 导出：问数结论只有一两句话，导出价值远低于主画布的「导出对比表」。
 
-async function onMovePin(id: string, dir: -1 | 1) {
-  await ws.movePinned(id, dir)
-}
-
+/** 取消固定（蓝图抽屉里仍在使用；顺序调整已随主画布固定区一起下线）。 */
 async function onRemovePin(id: string) {
   const ok = await ws.unpinWidget(id)
   if (ok) MessagePlugin.success('已取消固定')
-}
-
-/** 导出问数临时卡片：只导出这一张图的数据，不掺页面其它内容。 */
-function onExportAsk() {
-  const ask = ws.askResult.value
-  if (!ask) return
-  // 拦截态没有图可导（widget_spec / widget_data 均为 null）。
-  if (ask.supported === false || !ask.widget_spec || !ask.widget_data) {
-    MessagePlugin.warning('该问题未生成分析结果，无可导出的图表')
-    return
-  }
-  try {
-    const sheet = buildAskSheet(
-      { type: ask.widget_spec.type, title: ask.suggested_title, dimension: ask.widget_spec.dimension },
-      ask.widget_data,
-    )
-    exportSheets(
-      `${fileBaseNameOf(ws.scopeTitle.value, ws.year.value, ws.granularity.value)}_问数`,
-      [sheet],
-    )
-    MessagePlugin.success('已导出该分析结果')
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || '导出失败')
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -646,7 +636,10 @@ function nowText(): string {
 </script>
 
 <style scoped>
-/* 单列纵向：控制头 → 指标条 → 可滚动画布（不再有左侧竖栏） */
+/*
+  单列纵向（第 117-B5 轮）：
+    折叠头部（胶囊 / 4 张小卡 / 筛选栏） → 灰底圆角画布
+*/
 .ssa {
   display: flex;
   flex-direction: column;
@@ -656,52 +649,84 @@ function nowText(): string {
 }
 
 /*
-  控制头包裹层（第 117-B4 轮）。
-  max-height 过渡而不是 height: 内容高度由两行 32px + padding 决定（74px），
-  写死 max-height 会在窄屏换行时裁掉第 2 行；这里给一个足够大的上界，
+  折叠头部包裹层（第 117-B5 轮：容纳三层）。
+
+  max-height 过渡而不是 height：内容高度 = 胶囊 32 + 小卡 62 + 筛选 32 + 间距 12×2
+  = 150px。写死 max-height 会在窄屏换行时裁掉最后一行；这里给 200px 上界，
   收起时归 0 —— 过渡期间 overflow:hidden 保证不露出半行控件。
 */
 .ssa__head {
   flex-shrink: 0;
-  max-height: 120px;
+  max-height: 200px;
   opacity: 1;
   overflow: hidden;
+  padding: 8px 0 10px;
+  background: var(--td-bg-color-page);
   transition: max-height var(--app-motion-base) ease, opacity var(--app-motion-fast) ease;
   will-change: max-height, opacity;
 }
 .ssa__head.is-tucked {
   max-height: 0;
   opacity: 0;
+  padding-top: 0;
+  padding-bottom: 0;
   /* 收起后不再接收点击/焦点，避免键盘 Tab 落进看不见的控件里 */
   pointer-events: none;
 }
 
+/* 三层的行容器：统一左右内边距，与画布内容区对齐 */
+.ssa__scope-row,
+.ssa__cards-row,
+.ssa__filter-row {
+  padding: 0 16px;
+}
+.ssa__scope-row { height: 32px; }
+.ssa__cards-row { margin-top: 8px; }
+.ssa__filter-row { margin-top: 10px; height: 32px; }
+
 .ssa__error {
   margin: 0;
   padding: 4px 16px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-error-color);
   background: var(--td-bg-color-container);
   border-bottom: 1px solid var(--td-component-stroke);
 }
+
+/*
+  灰底圆角画布（第 117-B5 轮修正四角）。
+
+  上一版只给了 `border-radius` 而没有把左右外边距留出来 ——
+  画布是 flex 子项、宽度铺满，圆角半径 12px 只作用在**自己**的盒子上，
+  但容器左右紧贴父级边缘，视觉上左右两个角被父级背景「顶平」了，
+  只剩上下圆角可见（真机截图里左上/右上仍是直角）。
+
+  现在给画布留 16px 左右外边距 + 浅灰底色：
+  四个角都完整露出，且与上方三层控制区之间有清晰的分隔间距。
+*/
 .ssa__scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  margin: 0 16px 16px;
   padding: 12px 16px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  /* 四角圆角（第 117-B4 轮）：滚动内容裁在圆角内。
+  background: var(--td-bg-color-page);
+  /* 四角圆角：滚动内容裁在圆角内。
      半径取 xl(12px) 略大于卡片自身的 lg(10px)，卡片贴边滚动时圆角不会被切成直角。 */
   border-radius: var(--app-radius-xl);
-  /* 始终预留滚动条槽位（第 117-B3 轮）：
+  /* 始终预留滚动条槽位：
      否则内容不足一屏时没有滚动条、超出时突然多出 8~15px，
-     画布内卡片的右边界会与上方指标条右边界错开一条缝。
-     stable 让槽位恒在，指标条与卡片右边缘因此像素级齐平。 */
+     画布内卡片的右边界会与上方小卡片右边界错开一条缝。
+     stable 让槽位恒在，小卡片与卡片右边缘因此像素级齐平。 */
   scrollbar-gutter: stable;
 }
 @media (max-width: 1320px) {
-  .ssa__scroll { padding: 12px 12px 20px; }
+  .ssa__scope-row,
+  .ssa__cards-row,
+  .ssa__filter-row { padding: 0 12px; }
+  .ssa__scroll { margin: 0 12px 12px; padding: 12px 12px 20px; }
 }
 </style>

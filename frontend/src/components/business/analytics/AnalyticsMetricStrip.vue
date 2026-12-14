@@ -1,26 +1,31 @@
 <!--
-  60px 精致双行指标条（第 117-B3 轮重做）。
+  4 张独立小卡片（第 117-B5 轮：由「一整条扁平框」改为独立卡片）。
 
-  ============================ 为什么推翻上一版 ============================
+  ============================ 为什么推翻 60px 扁平条 ============================
 
-  上一版是「标签 + 主数值 + 徽标全部塞一行、baseline 对齐」的 50px 扁条。
-  真机截图暴露两个问题：
-    · 四格内容长度差异大（`¥423.4万` vs `1,086张`），baseline 对齐后
-      徽标位置参差，视觉上像「四个不同组件硬拼」；
-    · 只有一行，标签与数值靠字号区分，信息层级弱 —— 数字没有成为主角。
+  上一版是一条 60px 高的整条带：4 格等分、1px 竖线分隔、条带底色铺满整宽。
+  它的优点是省高度，但真机截图暴露两个问题：
 
-  本轮改为**每格两行、内部左对齐**：
-    第 1 行：12px 浅灰标签（左） + 11px 轻量徽标（右，如 `同比 +38.4%`）
-    第 2 行：20px 半粗等宽主数值（tabular-nums）
-  四格的标签行与数值行各自严格同一基线（靠固定行高 + 整格垂直居中实现），
-  扫视时数字连成一条水平带。
+    ① **它不是卡片，而是一条「条带」**。同一屏里主图、联动表、环形图都是有
+       描边、有圆角、有 12px 间距的独立卡片，唯独最上面这一条是无圆角、
+       通栏、用竖线切分的异类 —— 视觉上像「从别处裁过来的一条」。
+    ② **竖线切分在 1920 下显得空洞**。4 个数字之间的竖线长约 36px，
+       而两侧留白各 16px，读者看到的是一条细线悬在两个数字中间，
+       既没有分组语义，也没有容器的完整感。
 
-  高度 60px = 标签行 16 + 间隙 4 + 数值行 24 + 上下内边距。
+  本轮改为 4 张独立小卡片：`repeat(4, 1fr)` + `gap: 12px`，
+  白底 + 1px 描边 + 10px 圆角 + 62px 高度。
+  卡片间距 12px 与主画布栅格完全一致 —— 上下两组卡片的竖缝落在同一条线上。
+
+  ============================ 高度为什么是 62px ============================
+
+  内部仍是两行（标签行 16 + 间隙 4 + 数值行 24 = 44），加卡片上下内边距 8×2
+  = 60，再取 62 给描边与行高留 2px 余量。
 -->
 <template>
   <section class="ms" data-analytics-metric-strip>
     <!-- ① 总支出 -->
-    <div class="ms__cell" data-metric-cell="total">
+    <div class="ms__card" data-metric-cell="total">
       <div class="ms__row ms__row--top">
         <span class="ms__label">总支出</span>
         <span v-if="metric.yoy_pct !== null" class="ms__badge" :class="toneClass(metric.yoy_pct)">
@@ -33,7 +38,7 @@
     </div>
 
     <!-- ② 进项税额 -->
-    <div class="ms__cell" data-metric-cell="tax">
+    <div class="ms__card" data-metric-cell="tax">
       <div class="ms__row ms__row--top">
         <span class="ms__label">进项税额</span>
         <span v-if="metric.effective_tax_rate !== null" class="ms__badge">
@@ -46,7 +51,7 @@
     </div>
 
     <!-- ③ 发票张数 -->
-    <div class="ms__cell" data-metric-cell="count">
+    <div class="ms__card" data-metric-cell="count">
       <div class="ms__row ms__row--top">
         <span class="ms__label">发票张数</span>
         <span v-if="metric.avg_amount !== null" class="ms__badge">
@@ -60,7 +65,7 @@
 
     <!-- ④ 异常核查 -->
     <button
-      type="button" class="ms__cell ms__cell--check"
+      type="button" class="ms__card ms__card--check"
       :class="{ 'is-clean': count === 0, 'is-warn': count > 0 }"
       :disabled="count === 0"
       data-metric-cell="exception" data-analytics-exception-entry
@@ -150,52 +155,43 @@ function toneClass(v: number | null | undefined): string {
 </script>
 
 <style scoped>
+/*
+  4 张独立卡片：`gap: 12px` 与主画布栅格完全一致，
+  上下两组卡片的竖缝落在同一条垂直线上。
+*/
 .ms {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  /*
-    左右内边距必须与画布（.ssa__scroll）完全一致：画布是 16px，
-    指标条不加的话它的 4 格会顶到容器边缘，与下方卡片的左右边界
-    错开 16px（实测 1920 下差 31px = 16 内边距 + 15 滚动条槽位）。
-
-    第 117-B4 轮：右侧补上画布的滚动条槽位宽（`--ssa-gutter`，父级实测下发）。
-    上一版这里写的是 `scrollbar-gutter: stable` —— 但本组件是 grid、不是滚动
-    容器，Chrome 仍会对 `overflow:hidden` 的盒子应用该属性，于是在**没有滚动条**
-    的指标条右侧硬留出 15px 空白，看起来就是一块白台阶。
-    现在改为显式 padding 补偿：gutter 为 0（浮动滚动条）时不留，非 0 时精确对齐。
-  */
+  gap: 12px;
+  /* 左右内边距与画布内容区对齐（画布是 16px + 实测滚动条槽位，
+     由父级下发的 --ssa-gutter 精确补偿，避免右侧多出一条白缝）。 */
   padding-left: 16px;
   padding-right: calc(16px + var(--ssa-gutter, 0px));
-  height: 60px;
-  min-height: 60px;
   flex-shrink: 0;
-  background: var(--td-bg-color-container);
-  border-top: 1px solid var(--td-component-stroke);
-  border-bottom: 1px solid var(--td-component-stroke);
-  overflow: hidden;
 }
 
-/* 每格两行：标签行 16px + 数值行 24px，整格垂直居中 */
-.ms__cell {
+/* 单张卡片：白底 + 1px 描边 + 10px 圆角 + 62px 高度 */
+.ms__card {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 4px;
   min-width: 0;
-  padding: 0 16px;
-  border: 0;
-  border-left: 1px solid var(--td-component-stroke);
-  background: none;
+  height: 62px;
+  padding: 8px 16px;
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-lg);
   text-align: left;
   font: inherit;
   overflow: hidden;
 }
-.ms__cell:first-child { border-left: 0; }
-.ms__cell--check { cursor: pointer; transition: background-color 0.15s; }
-.ms__cell--check:disabled { cursor: default; }
-.ms__cell--check.is-warn:hover { background: var(--td-bg-color-secondarycontainer); }
+/* 第 4 张是可点卡片：hover 才给底色，其余三张保持静态（避免「都能点」的错觉） */
+.ms__card--check { cursor: pointer; transition: background-color var(--app-motion-fast); }
+.ms__card--check:disabled { cursor: default; }
+.ms__card--check.is-warn:hover { background: var(--td-bg-color-secondarycontainer); }
 
-/* 两行都强制单行 + 固定行高：四格标签基线、数值基线才能各自对齐 */
+/* 两行都强制单行 + 固定行高：四张卡片的标签基线、数值基线各自对齐 */
 .ms__row {
   display: flex;
   align-items: center;
@@ -207,13 +203,13 @@ function toneClass(v: number | null | undefined): string {
 
 .ms__label {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   line-height: 16px;
   color: var(--td-text-color-placeholder);
 }
 .ms__badge {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--app-text-xs);
   line-height: 16px;
   color: var(--td-text-color-placeholder);
   font-variant-numeric: tabular-nums;
@@ -225,7 +221,7 @@ function toneClass(v: number | null | undefined): string {
 .ms__badge.is-warn-text { color: var(--td-warning-color); }
 
 .ms__value {
-  font-size: 20px;
+  font-size: var(--app-text-3xl);
   line-height: 24px;
   font-weight: 600;
   color: var(--td-text-color-primary);
@@ -251,11 +247,12 @@ function toneClass(v: number | null | undefined): string {
   .ms {
     padding-left: 12px;
     padding-right: calc(12px + var(--ssa-gutter, 0px));
+    gap: 10px;
   }
-  .ms__cell { padding: 0 12px; }
-  .ms__value { font-size: 18px; }
+  .ms__card { padding: 8px 12px; }
+  .ms__value { font-size: var(--app-text-2xl); }
   /* 窄屏隐藏装饰性徽标，只保留异常构成（它是可操作信息） */
   .ms__badge { display: none; }
-  .ms__cell--check .ms__badge { display: block; }
+  .ms__card--check .ms__badge { display: block; }
 }
 </style>
