@@ -191,7 +191,7 @@ test('R117B2-10 指标区 4 张独立卡片（第 117-B5 轮：通栏条 → 独
   // 且 4 个数字间的竖线在 1920 下显得空洞。改为 4 张独立卡片后：
   //   · 每张 62px 高、1px 描边、10px 圆角、12px 间距；
   //   · 竖线与上下通栏细边随条带一起废弃。
-  assert.match(STRIP, /height:\s*62px/, '每张卡片必须 62px')
+  assert.match(STRIP, /height:\s*56px/, '每张卡片必须 56px')
   assert.match(STRIP, /border:\s*1px solid var\(--td-component-stroke\)/, '每张卡片必须有 1px 描边')
   assert.match(STRIP, /border-radius:\s*var\(--app-radius-lg\)/, '每张卡片必须有 10px 圆角')
   assert.match(STRIP, /gap:\s*12px/, '卡片间距必须 12px')

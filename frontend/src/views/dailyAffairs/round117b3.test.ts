@@ -96,9 +96,10 @@ test('R117B3-4 画布预留滚动条槽位，卡片右边界与画布内容区�
   assert.doesNotMatch(stripComments(STRIP), /scrollbar-gutter/, '卡片区不得再用 scrollbar-gutter')
 })
 
-test('R117B3-5 指标卡片 62px 双行：标签行 16px + 数值行 24px', () => {
-  // 第 117-B5 轮：通栏 60px 条 → 4 张独立卡片（每张 62px）。
-  assert.match(STRIP, /height:\s*62px/, '每张卡片必须 62px')
+test('R117B3-5 指标卡片 56px 双行：标签行 16px + 数值行 24px', () => {
+  // 第 117-B5 轮：通栏 60px 条 → 4 张独立卡片。
+  // 第 117-B6 轮：62px → 56px（44px 内容 + 6px×2 内边距刚好贴合，不再空一圈）。
+  assert.match(STRIP, /height:\s*56px/, '每张卡片必须 56px')
   assert.match(STRIP, /\.ms__row--top\s*\{[\s\S]{0,80}height:\s*16px/, '标签行固定 16px')
   assert.match(STRIP, /\.ms__row--value\s*\{[\s\S]{0,80}height:\s*24px/, '数值行固定 24px')
   // 两行都不得换行（换行会把卡片撑破）
@@ -106,9 +107,14 @@ test('R117B3-5 指标卡片 62px 双行：标签行 16px + 数值行 24px', () =
   // 数值必须加粗 + 等宽数字
   assert.match(STRIP, /\.ms__value\s*\{[\s\S]{0,200}font-weight:\s*600/, '主数值必须半粗')
   assert.match(STRIP, /\.ms__value\s*\{[\s\S]{0,240}tabular-nums/, '主数值必须等宽数字')
-  // 第 1 行左侧标签、右侧徽标
-  assert.match(STRIP, /\.ms__row--top\s*\{[\s\S]{0,120}justify-content:\s*space-between/,
-    '标签与徽标必须在同一行两端')
+  // 第 117-B6 轮：标签行不再两端对齐，徽标移到数值行与主数值紧邻。
+  //
+  // 原断言要求「标签左、徽标右、两端撑开」，真机结果就是卡片中间一大片空白
+  // （「卡片内部空洞」）。现在两行都 flex-start 聚在左侧。
+  assert.match(STRIP, /\.ms__row\s*\{[\s\S]{0,160}justify-content:\s*flex-start/,
+    '两行必须紧密左对齐（消除内部空洞）')
+  assert.doesNotMatch(STRIP, /\.ms__row--top\s*\{[^}]*justify-content:\s*space-between/,
+    '标签行不得再两端对齐')
 })
 
 // ---------------------------------------------------------------------------

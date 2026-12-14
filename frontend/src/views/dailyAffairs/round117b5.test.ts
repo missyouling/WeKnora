@@ -56,9 +56,10 @@ test('R117B5-1 指标区改为 4 张独立卡片（不再是通栏扁平条）',
   assert.match(STRIP, /grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/, '必须是 4 列等分网格')
   assert.match(STRIP, /gap:\s*12px/, '卡片间距必须是 12px（与画布栅格一致）')
   assert.match(STRIP, /class="ms__card"/, '每格必须是独立卡片')
-  assert.match(STRIP, /\.ms__card\s*\{[\s\S]{0,400}border:\s*1px solid var\(--td-component-stroke\)/, '卡片必须有 1px 描边')
-  assert.match(STRIP, /\.ms__card\s*\{[\s\S]{0,400}border-radius:\s*var\(--app-radius-lg\)/, '卡片必须有 10px 圆角')
-  assert.match(STRIP, /height:\s*62px/, '卡片高度必须 62px')
+  // 窗口给到 900：.ms__card 内含 border-box 说明注释，断言需容忍注释长度。
+  assert.match(STRIP, /\.ms__card\s*\{[\s\S]{0,900}border:\s*1px solid var\(--td-component-stroke\)/, '卡片必须有 1px 描边')
+  assert.match(STRIP, /\.ms__card\s*\{[\s\S]{0,900}border-radius:\s*var\(--app-radius-lg\)/, '卡片必须有 10px 圆角')
+  assert.match(STRIP, /height:\s*56px/, '卡片高度必须 62px')
   // 旧的通栏条带特征必须消失：不再有整条底色 + 上下描边。
   assert.doesNotMatch(stripComments(STRIP), /border-top:\s*1px solid var\(--td-component-stroke\)/, '不得再有整条上描边（那是条带不是卡片）')
   assert.doesNotMatch(stripComments(STRIP), /border-bottom:\s*1px solid var\(--td-component-stroke\)/, '不得再有整条下描边')

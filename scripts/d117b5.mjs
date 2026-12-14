@@ -198,9 +198,13 @@ async function run(width, height, tag) {
     const heads = [...t.querySelectorAll('thead th')].map((e) => (e.innerText || '').trim())
     const totalRow = t.querySelector('tr.lt-total-row') || t.querySelector('tbody tr:last-child')
     const cells = totalRow ? [...totalRow.querySelectorAll('td')].map((e) => (e.innerText || '').trim()) : []
-    // 找出「同比」列下标（该列允许 --）。
+    // 找出允许为 -- 的列：同比（基数为 0）与占比（100%/100% 无意义）。
+    // 第 117-B6 轮起每个分类多了独立「占比」列，这些列合计行本来就该留空。
+    const allowDash = new Set(
+      heads.map((h, i) => (h === '同比' || h === '占比' ? i : -1)).filter((i) => i >= 0),
+    )
     const yoyIdx = heads.findIndex((h) => h === '同比')
-    const amountCells = cells.filter((_, i) => i !== yoyIdx)
+    const amountCells = cells.filter((_, i) => !allowDash.has(i))
     return {
       hasBar: !!t.querySelector('.lt-first-bar'),
       heads, cells, yoyIdx,
@@ -223,8 +227,10 @@ async function run(width, height, tag) {
     const heads = [...t.querySelectorAll('thead th')].map((e) => (e.innerText || '').trim())
     const totalRow = t.querySelector('tr.lt-total-row') || t.querySelector('tbody tr:last-child')
     const cells = totalRow ? [...totalRow.querySelectorAll('td')].map((e) => (e.innerText || '').trim()) : []
-    const yoyIdx = heads.findIndex((h) => h === '同比')
-    const amountCells = cells.filter((_, i) => i !== yoyIdx)
+    const allowDash = new Set(
+      heads.map((h, i) => (h === '同比' || h === '占比' ? i : -1)).filter((i) => i >= 0),
+    )
+    const amountCells = cells.filter((_, i) => !allowDash.has(i))
     return { heads, cells, amountDash: amountCells.filter((c) => c === '--').length }
   })
   ok(`${tag} 分类对比表合计行金额列无 --`,

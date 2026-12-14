@@ -45,10 +45,10 @@
       </template>
 
       <template #current="{ row }">
-        <span class="lt-num">{{ row.current }}</span>
+        <span class="lt-num lt-num--amount">{{ row.current }}</span>
       </template>
       <template #previous="{ row }">
-        <span class="lt-num">{{ row.previous }}</span>
+        <span class="lt-num lt-num--amount">{{ row.previous }}</span>
       </template>
       <template #ratio="{ row }">
         <span class="lt-num">{{ row.ratio }}</span>
@@ -60,17 +60,23 @@
         <span class="lt-num" :class="growthClass(row.raw?.yoy_pct)">{{ row.yoy }}</span>
       </template>
 
-      <!-- 动态拆分列：每格「金额 + 行内占比」，占比在第二行小字 -->
+      <!--
+        动态拆分列（第 117-B6 轮：金额列与占比列分开）。
+
+        金额列只放金额（右对齐、不截断）；占比列只放百分比（定宽、次要色）。
+        两列共用同一个 cellMap，不额外算数。
+      -->
       <template
         v-for="col in breakdownColumns" :key="`cell-${col.key}`"
         #[cellSlotName(col.key)]="{ row }"
       >
-        <span class="lt-cell">
-          <span class="lt-cell-amount">{{ cellOf(row, col.key).amount }}</span>
-          <span v-if="cellOf(row, col.key).share" class="lt-cell-share">
-            {{ cellOf(row, col.key).share }}
-          </span>
-        </span>
+        <span class="lt-num lt-num--amount">{{ cellOf(row, col.key).amount }}</span>
+      </template>
+      <template
+        v-for="col in breakdownColumns" :key="`share-${col.key}`"
+        #[shareSlotName(col.key)]="{ row }"
+      >
+        <span class="lt-num lt-num--share">{{ cellOf(row, col.key).share || '--' }}</span>
       </template>
 
       <!-- 期间列（分类模式横排 12 个月） -->
@@ -185,6 +191,11 @@ function periodSlotName(i: number): string {
   return `period_${i}`
 }
 
+/** 占比列插槽名（与金额列成对出现）。 */
+function shareSlotName(key: string): string {
+  return `share_${key.replace(/[^0-9a-zA-Z]/g, '_')}`
+}
+
 /** 取某行某列的格子（找不到时给 `--`）。 */
 function cellOf(row: DisplayRow, key: string): { amount: string; share: string } {
   return row.cellMap[key] || { amount: '--', share: '' }
@@ -202,7 +213,7 @@ const columns = computed(() => {
     {
       colKey: 'label',
       title: firstColTitle.value,
-      minWidth: 132,
+      minWidth: 92,
       // 首列吸左：横向滚动时它不动，读者永远知道自己在看哪一行
       fixed: 'left' as const,
       ellipsis: false,
@@ -210,12 +221,42 @@ const columns = computed(() => {
   ]
 
   // ① 动态拆分列（全局拆卡片 / 多子分类拆分类 / 通行费拆车牌）
+  //
+  // 第 117-B6 轮：每个分类拆成**独立金额列 + 独立占比列**（原先金额与占比
+  // 上下叠在同一个单元格里）。
+  //
+  // 为什么必须拆开：同一格里「1,234.56」上面压着「12.3%」，两个数字共用
+  // 76px 宽，金额只能截断成「1,23…」；且读者要逐列扫读金额时，视线被
+  // 每格第二行的百分比不断打断。
+  //
+  // 列宽按**分类数自适应**（第 117-B6 轮真机实测）：
+  //   表格卡在 6:6 布局里只有约 695px 可用宽。3 个分类时若每列都给 88px，
+  //   总宽 776px 必然横向溢出、右侧「本期/同期/同比」被裁掉。
+  //   因此分类越多，单列越窄：≤3 个给 84/50，4 个给 76/46，≥5 个给 68/42。
+  const n = breakdownColumns.value.length
+  const amtW = n <= 3 ? 78 : n === 4 ? 72 : 66
+  const shareW = n <= 3 ? 46 : n === 4 ? 44 : 40
   for (const c of breakdownColumns.value) {
     cols.push({
       colKey: cellSlotName(c.key),
       title: c.label,
       align: 'right' as const,
-      width: 92,
+      width: amtW,
+      /*
+        金额列**不允许省略号**（第 117-B6 轮真机修正）。
+
+        `ellipsis: true` 会把「334,875.00」截成「334,87…」—— 一个被截断的
+        金额比没有更糟：读者无法判断它是 334,875 还是 334,870。
+        关掉 ellipsis 后由 CSS 缩字号容纳（见 .lt-num--amount 的
+        font-size + letter-spacing），宁可字小也要完整可读。
+      */
+      ellipsis: false,
+    })
+    cols.push({
+      colKey: shareSlotName(c.key),
+      title: '占比',
+      align: 'right' as const,
+      width: shareW,
       ellipsis: true,
     })
   }
@@ -236,20 +277,20 @@ const columns = computed(() => {
   // ③ 汇总列
   if (props.mode === 'category') {
     cols.push(
-      { colKey: 'current', title: '本期', align: 'right' as const, width: 124 },
-      { colKey: 'ratio', title: '占比', align: 'right' as const, width: 72 },
-      { colKey: 'yoy', title: '同比', align: 'right' as const, width: 78 },
+      { colKey: 'current', title: '本期', align: 'right' as const, width: 84, ellipsis: false },
+      { colKey: 'ratio', title: '占比', align: 'right' as const, width: 56 },
+      { colKey: 'yoy', title: '同比', align: 'right' as const, width: 56 },
     )
     return cols
   }
 
   const isPlate = firstColTitle.value === '车牌'
   cols.push(
-    { colKey: 'current', title: '本期', align: 'right' as const, width: 124 },
+    { colKey: 'current', title: '本期', align: 'right' as const, width: 84, ellipsis: false },
     isPlate
       ? { colKey: 'count', title: '次数', align: 'right' as const, width: 64 }
-      : { colKey: 'previous', title: '同期', align: 'right' as const, width: 118 },
-    { colKey: 'yoy', title: '同比', align: 'right' as const, width: 78 },
+      : { colKey: 'previous', title: '同期', align: 'right' as const, width: 84, ellipsis: false },
+    { colKey: 'yoy', title: '同比', align: 'right' as const, width: 56 },
   )
   return cols
 })
@@ -404,6 +445,29 @@ function onRowClick(ctx: { row: DisplayRow }) {
 .lt-num.is-up { color: var(--td-brand-color); }
 .lt-num.is-down { color: var(--td-text-color-secondary); }
 .lt-num.is-flat { color: var(--td-text-color-placeholder); }
+/* 占比列（第 117-B6 轮独立成列）：次要色 + 定宽右对齐，扫读时不与金额争注意力 */
+.lt-num--share {
+  color: var(--td-text-color-placeholder);
+  font-size: var(--app-text-xs);
+}
+
+/*
+  分类金额列（第 117-B6 轮）：窄列里完整显示 9 位金额。
+
+  78px 列宽在 12px 内边距后只剩 54px，而「3,385,416.74」在 13px 字号下
+  需要约 82px。三种处理方式里只有一种可接受：
+    · 省略号（原方案）→ 「3,385,4…」无法判断真实数值，**最差**；
+    · 横向滚动 → 表格永远看不全，读者要来回拖；
+    · 缩字号 + 收字距 → 数字仍完整、仍等宽对齐，只是小一号。**采用这个**。
+  11px + -0.02em 后 9 位金额约 50px，能放进 54px 可用宽。
+*/
+.lt-num--amount {
+  display: inline-block;
+  font-size: var(--app-text-xs);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: visible;
+}
 
 /* 首列：只放名称，不再有占比细条 */
 .lt-first-text {
@@ -414,25 +478,6 @@ function onRowClick(ctx: { row: DisplayRow }) {
 }
 
 /* 拆分格：金额在上、行内占比在下（两行 22px，仍能塞进 34px 行高） */
-.lt-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  line-height: 1.15;
-  min-width: 0;
-}
-.lt-cell-amount {
-  font-size: var(--app-text-sm);
-  color: var(--td-text-color-primary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.lt-cell-share {
-  font-size: var(--app-text-2xs);
-  color: var(--td-text-color-placeholder);
-  font-variant-numeric: tabular-nums;
-}
 
 /* 紧凑行高 34px + 表头吸顶（表体独立滚动时表头不跟着滚走） */
 :deep(.t-table) { background: transparent; }
@@ -453,24 +498,72 @@ function onRowClick(ctx: { row: DisplayRow }) {
   color: var(--td-text-color-primary);
 }
 :deep(.t-table__body tr) { cursor: pointer; }
-:deep(.lt-total-row) {
-  font-weight: 600;
-  background: var(--td-bg-color-secondarycontainer);
-}
-:deep(.lt-hover-row) { background: var(--td-brand-color-light); }
+/*
+  行底色统一（第 117-B6 轮重做）。
 
-/* 吸左首列：t-table 的 fixed 会生成 .t-table__cell--fixed-left，
-   这里补一层底色（否则滚动时下方列会从首列底部透出来）。
-   第 117-B5 轮：**移除**了上一版的 6px 渐变阴影 —— 它在浅色表格里
-   看起来就是「期间/分类 右侧那道突兀的宽灰竖条」，而吸左本身靠底色
-   与 1px 边框已经能表达层级，不需要额外阴影。 */
+  ============================ 为什么上一版不一致 ============================
+
+  吸左首列（`.t-table__cell--fixed-left`）为了「防止横向滚动时下层透出」，
+  被单独指定了 `background: var(--td-bg-color-container)`。而 TDesign 的
+  悬停高亮只加在 `<tr>` 上 —— `<td>` 自己有背景色时会把 `tr` 的背景**完全盖住**。
+  真机表现：鼠标悬停某行，右侧所有列变淡绿，**唯独首列仍是白底**，
+  看起来像「首列没被选中」。
+
+  ============================ 现在怎么统一 ============================
+
+  用**行级 CSS 变量**做单一真相：`tr` 上声明 `--lt-row-bg`，
+  所有 `td`（含吸左首列）统一 `background: var(--lt-row-bg)`。
+  这样无论 TDesign 加什么行类、无论单元格是否吸左，底色都来自同一个值，
+  物理上不可能再出现「某列不同步」。
+*/
+:deep(.t-table__row) {
+  --lt-row-bg: var(--td-bg-color-container);
+  background: var(--lt-row-bg);
+}
+/* 普通态悬停：TDesign 会给行加 hover 类，同时覆盖我们自己的 lt-hover-row */
+:deep(.t-table__row:hover),
+:deep(.lt-hover-row) {
+  --lt-row-bg: var(--td-brand-color-light);
+}
+/* 合计行：底色更深一档，悬停时也保持合计行的语义（不跟随普通行高亮） */
+:deep(.lt-total-row) {
+  --lt-row-bg: var(--td-bg-color-secondarycontainer);
+  font-weight: 600;
+}
+:deep(.lt-total-row:hover) {
+  --lt-row-bg: var(--td-bg-color-secondarycontainer);
+}
+
+/* 所有单元格统一吃行级变量（含吸左首列） */
+:deep(.t-table__row > td) {
+  background: var(--lt-row-bg);
+  /* 统一列内边距（第 117-B6 轮）：原先是 TDesign 默认 8px 左右，
+     金额列右对齐时数字几乎贴住列边界，视觉上「右挤左空」。 */
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+/*
+  覆盖 TDesign 自身给 td 的底色（第 117-B6 轮真机实测）。
+
+  上面的 `.t-table__row > td` 特异性是 (0,2,1)，而 TDesign 的
+  `.t-table td` / `.t-table--hover tbody tr:hover td` 等规则在
+  同一层级里特异性更高（或带 `!important`），于是普通单元格仍是白底，
+  只有首列（`.t-table__cell--fixed-left` 单独声明过）跟上了行底色 ——
+  真机表现正是「首列淡绿、其余列全白」。
+
+  这里把「行底色」提到 `.t-table` 作用域内的所有 td 上，并显式压过 hover 态。
+  不用 `!important`：只要选择器前缀带上 `.t-table` 就足以胜出。
+*/
+:deep(.t-table td),
+:deep(.t-table tbody tr td),
+:deep(.t-table--hover tbody tr:hover td) {
+  background: var(--lt-row-bg);
+  padding-left: 12px;
+  padding-right: 12px;
+}
+/* 吸左首列必须显式继承行底色（它有自己的 background 优先级） */
 :deep(.t-table__cell--fixed-left) {
-  background: var(--td-bg-color-container);
-}
-:deep(.lt-total-row .t-table__cell--fixed-left) {
-  background: var(--td-bg-color-secondarycontainer);
-}
-:deep(.lt-hover-row .t-table__cell--fixed-left) {
-  background: var(--td-brand-color-light);
+  background: var(--lt-row-bg);
 }
 </style>

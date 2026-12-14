@@ -16,11 +16,24 @@
     发票侧只留这一层薄适配 —— 任何业务模块接入都只需再写一个同样薄的适配层。
 -->
 <template>
-  <StandardSmartAnalytics
-    :kb-id="kbId" :company-name="companyName"
-    @drill="(payload) => emit('drill', payload)"
-    @open-detail="(record) => emit('open-detail', record)"
-  />
+  <!--
+    高度容器（第 117-B6 轮：消除双滚动条）。
+
+    工作台根组件 `.ssa` 用 `flex:1 + min-height:0` 填满父级剩余空间，
+    因此**必须**给它一个确定高度的 flex 父级，否则 `flex:1` 在普通文档流里
+    同样退化成内容高度，页面与画布会各出一条滚动条。
+    这里包一层 `flex:1; min-height:0; overflow:hidden`：
+      · `flex:1`  —— 吃掉业务页主区剩余高度；
+      · `min-height:0` —— flex 子项默认 `min-height:auto`，不加这条会被内容顶开；
+      · `overflow:hidden` —— 本层不滚动，唯一滚动交给工作台内的画布。
+  -->
+  <div class="ia-host" data-invoice-analytics-host>
+    <StandardSmartAnalytics
+      :kb-id="kbId" :company-name="companyName"
+      @drill="(payload) => emit('drill', payload)"
+      @open-detail="(record) => emit('open-detail', record)"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -48,3 +61,14 @@ const emit = defineEmits<{
   (e: 'open-detail', record: AnalyticsDrillRecord): void
 }>()
 </script>
+
+<style scoped>
+/* 唯一滚动容器的「宿主」：只负责给出确定高度，自己不滚动 */
+.ia-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+</style>

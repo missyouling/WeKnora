@@ -87,7 +87,11 @@
     </p>
 
     <!-- 可滚动画布（四角圆角：滚动内容被裁在圆角内，不顶到直角边缘） -->
-    <div ref="canvasRef" class="ssa__scroll" data-analytics-canvas @scroll.passive="onCanvasScroll">
+    <div
+      ref="canvasRef" class="ssa__scroll" data-analytics-canvas
+      @scroll.passive="onCanvasScroll"
+      @wheel.passive="onCanvasWheel"
+    >
       <!-- AI 问数：44px 单行，临时分析卡就地展开在它下方 -->
       <AnalyticsAiBar
         :questions="askQuestions" :result="ws.askResult.value" :asking="ws.asking.value"
@@ -273,11 +277,74 @@ function onCanvasScroll() {
   }
 
   const next = delta > 0
+  // 只在「余量充足」时才允许收起（第 117-B6 轮，防死锁）。
+  // 展开永远允许 —— 展开是安全方向，它只会让可滚距离变大。
+  if (next && !canTuckHead()) {
+    lastTop = top
+    return
+  }
   if (next !== headTucked.value) {
     headTucked.value = next
     headLockUntil = now + 320
   }
   lastTop = top
+}
+
+/**
+ * 展开头部（幂等，带冷却锁）。
+ *
+ * 抽成函数是因为它现在有两个触发点：滚到顶部、以及任意向上滚轮 ——
+ * 后者是「死锁」的兜底（见 onCanvasWheel 注释）。
+ */
+function expandHead() {
+  if (!headTucked.value) return
+  if (Date.now() < headLockUntil) return
+  headTucked.value = false
+  headLockUntil = Date.now() + 320
+}
+
+/**
+ * 上滚轮兜底恢复（第 117-B6 轮修「隐藏后无法恢复」）。
+ *
+ * ============================ 死锁是怎么发生的 ============================
+ *
+ * 收起头部后，画布可视高度变大 → `scrollHeight - clientHeight` 变小。
+ * 如果剩余可滚距离**小于**头部高度，浏览器会把 `scrollTop` 夹到新的最大值，
+ * 随后内容已到底、`scrollTop` 可能直接归 0 —— 而 `scroll` 事件只在
+ * `scrollTop` **变化**时触发，若它已经卡在 0（或卡在某个值不动），
+ * 用户再怎么向上滚都不会产生新的 `scroll` 事件，头部就永远收着。
+ *
+ * ============================ 怎么修 ============================
+ *
+ * 两件事：
+ *  ① 下滚收起前先检查「剩余可滚距离是否足够」，不足则**不收起**
+ *     （见 tryTuckHead 里的余量判据）—— 从源头避免死锁；
+ *  ② 即便发生了（例如窗口 resize 后余量变化），在根容器上监听 `wheel`：
+ *     只要方向向上（`deltaY < -4`）或已到顶（`scrollTop <= 8`），
+ *     就立即展开头部。`wheel` 不依赖 `scrollTop` 变化，因此一定能触发。
+ */
+function onCanvasWheel(e: WheelEvent) {
+  const el = canvasRef.value
+  if (!el) return
+  if (e.deltaY < -4 || el.scrollTop <= 8) {
+    expandHead()
+  }
+}
+
+/**
+ * 是否允许收起头部（余量充足才收）。
+ *
+ * 判据：`scrollHeight - clientHeight > headerHeight + 80`。
+ * 含义：收起后仍要留下「头部高度 + 80px」的可滚距离，
+ * 否则收起动作本身会把滚动空间吃光，导致上滚无事件可触发。
+ */
+function canTuckHead(): boolean {
+  const el = canvasRef.value
+  const head = rootRef.value?.querySelector('[data-analytics-head]') as HTMLElement | null
+  if (!el) return false
+  const headH = head ? head.getBoundingClientRect().height : 0
+  const room = el.scrollHeight - el.clientHeight
+  return room > headH + 80
 }
 
 // ---- 抽屉 / 弹窗 ----
@@ -640,11 +707,34 @@ function nowText(): string {
   单列纵向（第 117-B5 轮）：
     折叠头部（胶囊 / 4 张小卡 / 筛选栏） → 灰底圆角画布
 */
+/*
+  单列纵向（第 117-B6 轮：消除双滚动条）。
+    折叠头部（胶囊 / 4 张小卡 / 筛选栏） → 灰底圆角画布
+
+  ============================ 双滚动条的根因 ============================
+
+  上一版 `.ssa { height: 100% }`。但本组件挂在业务页的普通文档流里，
+  父级没有确定高度 —— `height:100%` 会退化成 `auto`（内容高度），
+  于是：① 内容把**页面**撑高，页面自己出现一条滚动条；
+  ② 画布内部 `.ssa__scroll` 又是 `overflow-y:auto`，出现第二条。
+  两条并排，右侧看起来像「双滚动条」。
+
+  ============================ 现在怎么保证只有一条 ============================
+
+  1. 本组件改为 `flex:1 + min-height:0`（在 flex 父级里填满剩余空间，
+     而不是依赖百分比高度）；同时 `overflow:hidden` 表示
+     **本组件自己永不滚动** —— 它只是一个「裁切窗口」。
+  2. 唯一的滚动交给 `.ssa__scroll`（`overflow-y:auto`）。
+  3. 父级（业务页）需要给本组件一个确定高度：`InvoiceAnalyticsPanel`
+     已包一层 `flex:1;min-height:0` 的容器（见该文件）。
+*/
 .ssa {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
   min-height: 0;
+  /* 关键：本组件自身不滚动，避免与画布形成两条并排滚动条 */
+  overflow: hidden;
   background: var(--td-bg-color-page);
 }
 

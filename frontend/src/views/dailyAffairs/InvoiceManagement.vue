@@ -134,6 +134,25 @@
         @open-detail="onAnalyticsOpenDetail" />
 
       <template v-else>
+      <!--
+        从分析页穿透进来的返回入口（第 117-B6 轮）。
+
+        真机问题：用户从「数据分析」点供应商 / 分类穿透到业务列表后，
+        想回分析页只能靠浏览器后退或重进卡片 —— 而列表页没有任何提示
+        说明「你是怎么来的」。这里在工具栏上方给一条克制的一行返回带：
+        只有一个文字按钮 + 一句来源说明，不占高度、不抢主操作。
+
+        只在 `cameFromAnalytics` 为真时出现：正常从卡片进入列表时
+        没有「返回分析」这个语义，凭空显示会让用户以为列表是分析页的子页。
+      -->
+      <div v-if="cameFromAnalytics" class="invoice-back-bar" data-invoice-back-bar>
+        <button type="button" class="invoice-back-btn" data-invoice-back-analytics @click="backToAnalytics">
+          <span class="invoice-back-arrow" aria-hidden="true" />
+          返回数据分析
+        </button>
+        <span class="invoice-back-hint">当前列表由数据分析穿透而来</span>
+      </div>
+
       <!-- 筛选工具栏（对齐车队标准中台组件） -->
           <!-- 筛选工具栏走中台 BusinessFilterBar：4 个筛选器改为 FilterFieldSpec 声明 -->
           <BusinessFilterBar v-model="filterState" :fields="filterFields" search-placeholder="搜索全部字段"
@@ -827,6 +846,21 @@ const { cards: invoiceCards, load: loadInvoiceCards, set: setInvoiceCards } = us
 /** 系统内置「数据分析」卡片 key（第 116 轮）：不可编辑/删除，恒在历史记录之后。 */
 const ANALYTICS_CARD_KEY = 'analytics'
 const activeCard = ref<string>(DEFAULT_CARD_KEY)
+
+/**
+ * 当前列表是否由「数据分析」穿透而来（第 117-B6 轮）。
+ *
+ * 只由 `onAnalyticsDrill` 置真、由 `backToAnalytics` 置假。
+ * 不用路由判断：分析页与列表页在同一个路由下（同一张卡片的两种视图），
+ * 路由上体现不出「从哪来」，只能用这个显式标记。
+ */
+const cameFromAnalytics = ref(false)
+
+/** 返回数据分析：切回分析卡片，并清掉穿透标记（避免下次进列表还显示返回带）。 */
+function backToAnalytics() {
+  cameFromAnalytics.value = false
+  switchCard(ANALYTICS_CARD_KEY)
+}
 const activeSubTab = ref<string>('')
 const subTabOptions = computed<string[]>(() => {
   const c = cardOfCards(invoiceCards.value, activeCard.value)
@@ -988,6 +1022,9 @@ function onAnalyticsDrill(payload: {
     MessagePlugin.success(payload.keyword ? `已在历史记录中搜索「${payload.keyword}」` : '已跳转至历史记录')
     return
   }
+
+  // 穿透进来即标记来源（第 117-B6 轮）：后续列表页据此显示「返回数据分析」。
+  cameFromAnalytics.value = true
 
   // ② 找到该分类所属卡片并切过去
   //
@@ -3715,6 +3752,54 @@ const listViewClass = computed(() => flatClassOf(isTableFlat.value))
 .invoice-main { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
 
 /* 子标签栏：与人事管理 .hr-subview-bar 同款（TDesign radio-button outline 方块） */
+/*
+  穿透返回带（第 117-B6 轮）。
+
+  刻意做得极轻：一行 24px、无底色、无边框，只有一个文字按钮 + 一句灰字说明。
+  理由：它是「来源提示」而不是「本页主操作」—— 主操作仍是工具栏右侧的
+  「上传发票」（唯一实心绿）。如果给它加底色或边框，视觉重量会超过工具栏，
+  读者会误以为这是本页的主要动作。
+*/
+.invoice-back-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  margin-bottom: 8px;
+}
+.invoice-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--td-text-color-secondary);
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, background-color 0.15s;
+  &:hover {
+    color: var(--td-brand-color);
+    background: var(--td-bg-color-secondarycontainer);
+  }
+}
+/* 箭头用 1px 描边旋转 45°（与视角栏的返回箭头同一画法，保持两处一致） */
+.invoice-back-arrow {
+  width: 6px;
+  height: 6px;
+  border-left: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.invoice-back-hint {
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+}
+
 .invoice-subview-bar {
   display: flex;
   align-items: center;

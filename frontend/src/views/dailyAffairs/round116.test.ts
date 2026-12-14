@@ -169,7 +169,7 @@ test('R116-11 指标区为 4 格紧凑卡片，不再用巨型 KPI 卡', () => {
   // 本轮改的恰恰是把它拆成 4 张 62px 的小卡片，仍然远低于 140px 的巨型卡，
   // 且比通栏条更符合「同屏容器都是卡片」的视觉一致性。因此语义不变，
   // 只是把「通栏条」这个具体形态更新为「独立小卡」。
-  assert.match(METRIC_STRIP, /height:\s*62px/, '每张卡片高度必须是 62px（远低于 140px 巨型卡）')
+  assert.match(METRIC_STRIP, /height:\s*56px/, '每张卡片高度必须是 56px（远低于 140px 巨型卡）')
   assert.doesNotMatch(METRIC_STRIP, /height:\s*1[0-9]{2}px/, '不得出现 140px 级巨型卡高度')
 })
 

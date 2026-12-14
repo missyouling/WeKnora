@@ -110,8 +110,17 @@ function buildOption(): EChartsCoreOption {
     series: [
       {
         type: 'pie',
-        radius: ['52%', '78%'],
-        center: ['50%', '50%'],
+        /*
+          半径与圆心（第 117-B6 轮收紧）。
+
+          上一版 `['52%','78%'] + center 50%/50%`：外径 78% 意味着环的外沿
+          距画布边缘只剩 22%，而激活扇区还要向外引出 labelLine（8+10px）——
+          顶部与底部的引线文字被卡片 `overflow:hidden` 裁掉。
+          现在外径收到 58%（留出 42% 的引线空间），圆心下移到 52%
+          （视觉重心略低于几何中心，因为引线标签在上下不对称增长）。
+        */
+        radius: ['38%', '58%'],
+        center: ['50%', '52%'],
         avoidLabelOverlap: true,
         // 引导线标签（第 117-B5 轮）：
         //
@@ -232,6 +241,22 @@ function fmtPct(v: number): string {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+  /*
+    底部渐隐（第 117-B6 轮）。
+
+    图例是 9 行 × 26px = 234px，而卡片体只有 190px —— 必然需要滚动。
+    上一版直接 overflow-y:auto：最后一行被**硬切**成半截，看起来像渲染坏了。
+    这里在容器底部叠一层 16px 渐隐（用 mask 而不是伪元素遮罩，
+    因为伪元素会盖住最后一行导致点不到），既暗示「下面还有」，
+    又让裁切边缘变柔和。mask 只在「确实溢出」时生效，短列表无副作用。
+  */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
+}
+/* 滚到底时撤掉渐隐（否则最后一行永远半透明） */
+.bd-legend.is-scrolled-end {
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 .bd-row {
   display: grid;

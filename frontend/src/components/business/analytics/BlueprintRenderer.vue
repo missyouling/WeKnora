@@ -27,10 +27,19 @@
           :meta="primaryMeta" :loading="loading" :empty="isEmpty(primary)" :height="240"
         >
           <template #actions>
-            <!-- 柱顶数值开关（第 117-B4 轮）：只在分期柱图上出现 -->
+            <!--
+              柱顶数值开关（第 117-B4 轮）：只在分期柱图上出现。
+              第 117-B6 轮：默认关闭 + 补 role/aria-checked。
+
+              为什么要补 ARIA：TDesign 的 t-switch 渲染成 `div.t-switch`
+              而不是原生 `<input type=checkbox>`，因此没有 `checked` 属性可读 ——
+              读屏软件与自动化都无法判断它当前是开还是关。这里显式声明
+              `role="switch"` 与 `aria-checked`，既修无障碍，也让真机断言可验证。
+            -->
             <label
               v-if="primary.widget.type === 'period_compare'"
               class="bp__toggle" data-analytics-value-toggle
+              role="switch" :aria-checked="showValueLabel ? 'true' : 'false'"
               title="在柱顶显示金额数值"
             >
               <t-switch :value="showValueLabel" size="small" @change="onToggleValueLabel" />
@@ -474,7 +483,15 @@ function isEmpty(view: AnalyticsWidgetView): boolean {
  * 状态放在本组件而不是工作台：它是**纯展示偏好**，不参与取数，
  * 也不需要跨视角持久化（切视角后仍保留当前开关，符合「用户刚设过的偏好」直觉）。
  */
-const showValueLabel = ref(true)
+/**
+ * 柱顶数值标签开关（第 117-B6 轮改为默认关闭）。
+ *
+ * 默认开的代价：12 个月 × 2 组柱 = 24 个数值标签挤在 240px 高的画布里，
+ * 柱顶数字互相压字、且把「看趋势」变成了「读数字」——
+ * 主图的第一职责是形状，具体数值在下方联动表里逐行可查。
+ * 用户想看数字时点一下开关即可（状态在本次会话内保持）。
+ */
+const showValueLabel = ref(false)
 
 function onToggleValueLabel(v: any) {
   showValueLabel.value = !!v

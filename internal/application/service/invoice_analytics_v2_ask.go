@@ -771,6 +771,15 @@ type askPeriodFact struct {
 	WantTax   bool            // 问句提到税费 / 税额
 	WantCount bool            // 问句提到张数
 	WantList  bool            // 问句要明细 / 清单 / 逐项
+	// Plate 问句里点名的车牌（已统一大写，空表示不限）。
+	//
+	// 第 117-B6 轮新增。真机事故：用户问「渝A75R1C 2026年10月通行费多少」，
+	// 旧解析器只认出分类「通行费发票」与月份，把 10 月全部 95 张（¥19,588.90）
+	// 当成一台车的费用输出 —— 而该车实际只有 8 张、¥282.79。
+	// 这不是精度问题，是**答错两个数量级**，且用户无法从答案里看出错在哪。
+	Plate string
+	// Seller 问句里点名的供应商关键词（如「国网」「顺丰」），空表示不限。
+	Seller string
 }
 
 // askPeriodSpan 是一个连续月份区间（MonthFrom..MonthTo，闭区间，1~12）。
@@ -825,6 +834,18 @@ func (s *InvoiceAnalyticsService) answerPeriodFact(
 			catLabel = "当前视角"
 		}
 	}
+	// 车牌与供应商必须出现在标题与结论里（第 117-B6 轮）。
+	//
+	// 真机事故的教训：答案只写「2026年10月 通行费发票（共 95 张）…」，
+	// 用户无法察觉「它把全公司的数据当成了我这台车的」。
+	// 把过滤条件显式写进文案后，即使某天过滤失效，读者也能一眼看出
+	// 「我问的是渝A75R1C，它答的却是全部」。
+	if fact.Plate != "" {
+		catLabel = fmt.Sprintf("%s · %s", fact.Plate, catLabel)
+	}
+	if fact.Seller != "" {
+		catLabel = fmt.Sprintf("%s · %s", catLabel, fact.Seller)
+	}
 	periodLabel := formatAskPeriod(fact)
 
 	// 合计（跨全部期间段累加，全部来自 SQL）。
@@ -874,13 +895,23 @@ type askPeriodPart struct {
 func buildAskPeriodSummary(
 	periodLabel, catLabel string, parts []askPeriodPart, sum askPeriodSum, fact askPeriodFact,
 ) string {
+	// 零结果必须明确回答「0 元 / 0 次」，绝不留空、也绝不拿全量数据顶替
+	// （第 117-B6 轮：问「渝A75R1C 2026年10月」而该车当月无票时，
+	// 若回落成全公司数据，用户会以为这台车花了 1.9 万）。
 	if sum.Count == 0 {
-		return fmt.Sprintf("%s %s 在该期间没有票据。", periodLabel, catLabel)
+		return fmt.Sprintf("%s %s：不含税金额 ¥0.00 元、进项税额 ¥0.00 元、价税合计 ¥0.00 元（0 张）。",
+			periodLabel, catLabel)
 	}
 	// 单期间：一句话说清三项金额。
 	if len(parts) == 1 {
-		return fmt.Sprintf("%s %s（共 %d 张）：不含税金额 ¥%s 元、进项税额 ¥%s 元、价税合计 ¥%s 元。",
-			periodLabel, catLabel, sum.Count,
+		// 车牌/供应商场景把「张数」说成「通行次数」更贴合业务语义，
+		// 但只对通行费且带车牌时这样写（其它分类的「张数」才是准确说法）。
+		unit := "张"
+		if fact.Plate != "" {
+			unit = "次"
+		}
+		return fmt.Sprintf("%s %s（共 %d %s）：不含税金额 ¥%s 元、进项税额 ¥%s 元、价税合计 ¥%s 元。",
+			periodLabel, catLabel, sum.Count, unit,
 			money(sum.Amount), money(sum.Tax), money(sum.Total))
 	}
 	// 多期间：逐段列明细，再给合计。
@@ -980,7 +1011,32 @@ func (s *InvoiceAnalyticsService) sumPeriodFact(
 	scopeSQL := ""
 	if fact.Category != "" {
 		args = append(args, fact.Category)
-		scopeSQL = fmt.Sprintf(" AND COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category','')) = $%d", len(args))
+		scopeSQL += fmt.Sprintf(" AND COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category','')) = $%d", len(args))
+	}
+	// 车牌下推过滤（第 117-B6 轮）。
+	//
+	// 车牌在真库里有三个落点（见 analyticsBaseCTE 的 plate 表达式）：
+	// `inv.fields.plate_no`、`inv.fields.车牌号`、`inv.items[].plate_no`，
+	// 以及备注里的「车牌号：渝A75R1C」。只匹配其中一个会漏票 ——
+	// 实测 2026-10 的 95 张通行费里，18 张车牌落 items、其余落 fields。
+	// 因此这里用与 CTE 完全相同的 COALESCE 链做等值比较，保证口径一致。
+	plateExpr := `upper(btrim(COALESCE(
+    NULLIF(inv->'fields'->>'plate_no',''),
+    NULLIF(inv->'fields'->>'车牌号',''),
+    (SELECT it->>'plate_no' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(inv->'items')='array' THEN inv->'items' ELSE '[]'::jsonb END) it WHERE btrim(COALESCE(it->>'plate_no',''))<>'' LIMIT 1),
+    (regexp_match(COALESCE(inv->>'remark',''), '车牌号[：:][[:space:]]*([京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Za-z][A-Za-z0-9]{4,6})'))[1]
+  )))`
+	if fact.Plate != "" {
+		args = append(args, fact.Plate)
+		scopeSQL += fmt.Sprintf(" AND %s = $%d", plateExpr, len(args))
+	}
+	// 供应商关键词下推（第 117-B6 轮）。
+	//
+	// 用 ILIKE 模糊匹配而不是等值：销售方全名很长（「国网重庆市电力公司…」），
+	// 用户只会说简称。ILIKE 的 `%kw%` 与前端列表的模糊搜索口径一致。
+	if fact.Seller != "" {
+		args = append(args, "%"+fact.Seller+"%")
+		scopeSQL += fmt.Sprintf(" AND COALESCE(inv->>'seller_name','') ILIKE $%d", len(args))
 	}
 	amtExpr := "COALESCE((inv->>'total_amount')::numeric, 0)"
 	if basis == "amount" {
@@ -1102,7 +1158,75 @@ func parseAskPeriodFact(q string, defaultYear int, scopeCategory string) (askPer
 	if c := matchAskCategory(text); c != "" {
 		f.Category = c
 	}
+
+	// ---- 实体维度（第 117-B6 轮）----
+	//
+	// 顺序有意如此：先认车牌，再认供应商。
+	// 车牌是强实体（形如「渝A75R1C」，几乎不可能误判），
+	// 供应商关键词是弱实体（「国网」可能出现在任意上下文），
+	// 因此车牌优先且一旦命中就锁定该车的全部票据。
+	f.Plate = matchAskPlate(text)
+	f.Seller = matchAskSeller(text)
+
+	// 车牌只出现在通行费票据上：问句点了车牌但没点分类时，
+	// 自动锁定「通行费发票」，否则会把能耗/办公票也算进「这台车」。
+	if f.Plate != "" && f.Category == "" {
+		f.Category = "通行费发票"
+	}
 	return f, true
+}
+
+// askPlateRe 匹配中国大陆车牌（含新能源 8 位与常规 7 位）。
+//
+// 省份简称 + 发牌机关字母 + 序号。序号部分用 `[A-Z0-9]{4,6}` 而不是严格的
+// 数字/字母组合规则：真库里存在手工录入的脏数据（如「渝A75R1C」这类
+// 5 位混合序号），严格规则会把它们漏掉。宁可宽一点、再用库内精确匹配兜底，
+// 也不要因为格式细节漏掉用户明确点名的车牌。
+//
+// 用 `(?i)` 让字母大小写都能命中，返回前统一转大写。
+func askPlateRe() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)([京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{4,6})`)
+}
+
+// matchAskPlate 从问句里提取车牌（统一大写，未命中返回空）。
+//
+// 去重取第一个：一句话里出现多个车牌时（「渝A75R1C 和 渝C87567 的费用」），
+// 当前实现只支持单实体精确问答；取第一个并让结论文案明确写出车牌，
+// 用户能立刻看出「它只回答了其中一台」，比静默求和更诚实。
+func matchAskPlate(text string) string {
+	m := askPlateRe().FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	return strings.ToUpper(strings.TrimSpace(m[1]))
+}
+
+// askSellerKeywords 是常见供应商关键词（含简称）。
+//
+// 只收「在发票销售方里高频出现、且不容易与其它词混淆」的词：
+// 「国网」（国家电网）、「中石油」「中石化」、「顺丰」「京东」「邮政」、
+// 「电信」「移动」「联通」、「燃气」「自来水」。
+// 刻意不收「中国」这种过泛前缀 —— 它几乎能匹配任何销售方名。
+var askSellerKeywords = []string{
+	"国网", "国家电网", "南方电网",
+	"中石油", "中国石油", "中石化", "中国石化",
+	"顺丰", "京东", "邮政", "EMS",
+	"中国电信", "电信", "中国移动", "移动", "中国联通", "联通",
+	"燃气", "自来水", "供电",
+}
+
+// matchAskSeller 从问句里提取供应商关键词（未命中返回空）。
+//
+// 长词优先：「中国电信」要先于「电信」匹配，否则会把「中国电信」
+// 只截成「电信」下推过滤，虽然结果通常一致，但结论文案会显得突兀。
+func matchAskSeller(text string) string {
+	best := ""
+	for _, k := range askSellerKeywords {
+		if strings.Contains(text, k) && len(k) > len(best) {
+			best = k
+		}
+	}
+	return best
 }
 
 // parseAskPeriods 从文本中收集全部离散期间（去重保序）。

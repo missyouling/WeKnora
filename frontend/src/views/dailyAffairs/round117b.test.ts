@@ -115,10 +115,12 @@ test('R117B-3 指标区为 4 张独立卡片（第 117-B5 轮推翻通栏扁平�
   // 第 117-B5 轮：通栏 60px 扁平条 → 4 张独立卡片（62px 高、12px 间距、各自描边圆角）。
   // 推翻理由：同一屏里其它容器都是独立卡片，唯独指标区是无圆角通栏条，
   // 视觉上像「从别处裁过来的一条」；且 4 个数字间的竖线在 1920 下显得空洞。
-  assert.match(STRIP, /height:\s*62px/, '每张卡片高度必须 62px')
+  assert.match(STRIP, /height:\s*56px/, '每张卡片高度必须 56px')
   assert.match(STRIP, /grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/, '必须 4 等分栅格')
   assert.match(STRIP, /gap:\s*12px/, '卡片间距必须 12px（与画布栅格一致）')
-  assert.match(STRIP, /\.ms__card\s*\{[\s\S]{0,400}border:\s*1px solid var\(--td-component-stroke\)/, '每张卡片必须有 1px 描边')
+  // 注意窗口给到 900：.ms__card 里现在有 border-box 的说明注释，
+  // 断言必须容忍注释长度，否则会因为「注释变长」而假失败。
+  assert.match(STRIP, /\.ms__card\s*\{[\s\S]{0,900}border:\s*1px solid var\(--td-component-stroke\)/, '每张卡片必须有 1px 描边')
   // 竖线分隔随通栏条一起废弃（卡片间距已表达分组）。
   assert.doesNotMatch(stripComments(STRIP), /border-left:\s*1px solid var\(--td-component-stroke\)/, '不得再用竖线分隔（卡片间距已表达分组）')
 })

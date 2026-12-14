@@ -37,6 +37,25 @@
 
       <!-- 第二段：子分类胶囊（选中一级卡片时） -->
       <template v-if="children.length">
+        <!--
+          「← 返回全局」（第 117-B6 轮）。
+
+          真机问题：用户从「全局总览」点进「通行费发票」再点某个子分类后，
+          想回全局只能去点最左边那个胶囊 —— 而它在视觉上属于「一级视角组」，
+          读者不认为它承担「返回」职责（更像「另一个同级选项」）。
+          这里在二级组最左侧放一个明确的返回入口，位置符合「面包屑回退」的直觉。
+
+          只在**二级组存在时**显示：此时用户一定处于「某个卡片内部」，
+          返回全局是他最可能的下一步动作。
+        -->
+        <button
+          type="button" class="sv__back" data-analytics-back-global
+          title="返回全局总览"
+          @click="emit('select', 'module:all')"
+        >
+          <span class="sv__back-arrow" aria-hidden="true" />
+          返回全局
+        </button>
         <button
           v-for="child in children" :key="child.key" type="button"
           class="sv__chip" :class="{ 'is-on': child.key === activeKey }"
@@ -234,6 +253,43 @@ function childTitle(node: AnalyticsScopeNode): string {
 }
 
 /* 子分类胶囊：比一级更轻（无金额、浅底），保持层级差 */
+/*
+  「← 返回全局」（第 117-B6 轮）。
+
+  视觉上刻意比子分类胶囊**更轻**：无底色、只在中性灰文字 + 悬停转品牌色。
+  理由：它是「回退」而不是「一个可选项」，如果给它和胶囊同等的填充度，
+  读者会以为它也是同级筛选条件之一。箭头用 1px 描边旋转 45° 画，
+  避免为一个小箭头引入图标组件（固定行高里图标容易撑破行盒）。
+*/
+.sv__back {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--td-text-color-placeholder);
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, background-color 0.15s;
+}
+.sv__back:hover {
+  color: var(--td-brand-color);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.sv__back-arrow {
+  width: 6px;
+  height: 6px;
+  border-left: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+
 .sv__chip {
   flex-shrink: 0;
   height: 24px;

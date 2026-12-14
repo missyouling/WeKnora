@@ -28,12 +28,12 @@
     <div class="ms__card" data-metric-cell="total">
       <div class="ms__row ms__row--top">
         <span class="ms__label">总支出</span>
-        <span v-if="metric.yoy_pct !== null" class="ms__badge" :class="toneClass(metric.yoy_pct)">
-          同比 {{ growth(metric.yoy_pct) }}
-        </span>
       </div>
       <div class="ms__row ms__row--value">
         <span class="ms__value">{{ money(metric.total_amount) }}</span>
+        <span v-if="metric.yoy_pct !== null" class="ms__badge" :class="toneClass(metric.yoy_pct)">
+          同比 {{ growth(metric.yoy_pct) }}
+        </span>
       </div>
     </div>
 
@@ -41,12 +41,12 @@
     <div class="ms__card" data-metric-cell="tax">
       <div class="ms__row ms__row--top">
         <span class="ms__label">进项税额</span>
-        <span v-if="metric.effective_tax_rate !== null" class="ms__badge">
-          税率 {{ rate(metric.effective_tax_rate) }}
-        </span>
       </div>
       <div class="ms__row ms__row--value">
         <span class="ms__value">{{ money(metric.tax) }}</span>
+        <span v-if="metric.effective_tax_rate !== null" class="ms__badge">
+          税率 {{ rate(metric.effective_tax_rate) }}
+        </span>
       </div>
     </div>
 
@@ -54,12 +54,12 @@
     <div class="ms__card" data-metric-cell="count">
       <div class="ms__row ms__row--top">
         <span class="ms__label">发票张数</span>
-        <span v-if="metric.avg_amount !== null" class="ms__badge">
-          均 {{ money(metric.avg_amount) }}
-        </span>
       </div>
       <div class="ms__row ms__row--value">
         <span class="ms__value">{{ countText }}</span>
+        <span v-if="metric.avg_amount !== null" class="ms__badge">
+          均 {{ money(metric.avg_amount) }}
+        </span>
       </div>
     </div>
 
@@ -74,7 +74,6 @@
     >
       <div class="ms__row ms__row--top">
         <span class="ms__label">异常核查</span>
-        <span v-if="count > 0" class="ms__badge is-warn-text">{{ breakdownText }}</span>
       </div>
       <div class="ms__row ms__row--value">
         <span v-if="count === 0" class="ms__value ms__value--ok" data-metric-exception-clean>
@@ -85,6 +84,7 @@
             {{ count }} 项
           </span>
           <span class="ms__arrow" aria-hidden="true" />
+          <span v-if="breakdownText" class="ms__badge is-warn-text">{{ breakdownText }}</span>
         </template>
       </div>
     </button>
@@ -170,15 +170,30 @@ function toneClass(v: number | null | undefined): string {
   flex-shrink: 0;
 }
 
-/* 单张卡片：白底 + 1px 描边 + 10px 圆角 + 62px 高度 */
+/*
+  单张卡片：白底 + 1px 描边 + 10px 圆角 + 56px 高度（第 117-B6 轮 62→56）。
+
+  为什么降到 56：62px 时上下内边距各 8px，而内容只有两行（16+4+24=44），
+  多出的 2px 落在视觉上就是「卡片里空了一圈」。56 = 44 + 6×2 刚好贴合，
+  同时给三层折叠区又省出 6px。
+*/
 .ms__card {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  height: 62px;
-  padding: 8px 16px;
+  height: 56px;
+  /*
+    border-box 是必须的（第 117-B6 轮真机实测修正）。
+
+    默认 `content-box` 下，`height:56px` 只约束**内容区**，
+    再加上 padding 6×2 与 border 1×2，实际渲染高度是 70px ——
+    真机上四张卡片比设计稿高出 14px，把三层折叠区整体顶高。
+    加上 border-box 后 56px 才是「肉眼看到的高度」。
+  */
+  box-sizing: border-box;
+  padding: 6px 16px;
   background: var(--td-bg-color-container);
   border: 1px solid var(--td-component-stroke);
   border-radius: var(--app-radius-lg);
@@ -191,15 +206,24 @@ function toneClass(v: number | null | undefined): string {
 .ms__card--check:disabled { cursor: default; }
 .ms__card--check.is-warn:hover { background: var(--td-bg-color-secondarycontainer); }
 
-/* 两行都强制单行 + 固定行高：四张卡片的标签基线、数值基线各自对齐 */
+/*
+  两行都强制单行 + 固定行高。
+
+  第 117-B6 轮：标签行改为 `flex-start`（原 `space-between`）。
+  `space-between` 把标签推到最左、徽标推到最右，中间留出一大片空白 ——
+  这正是「卡片内部空洞」的成因。现在徽标移到**数值行**与主数值紧邻，
+  标签行只放标签本身，两行都从左侧同一基线起排，视觉上聚成一团。
+*/
 .ms__row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  justify-content: flex-start;
   min-width: 0;
   white-space: nowrap;
+  gap: 6px;
 }
-.ms__row--top { height: 16px; justify-content: space-between; gap: 8px; }
-.ms__row--value { height: 24px; gap: 4px; }
+.ms__row--top { height: 16px; }
+.ms__row--value { height: 24px; }
 
 .ms__label {
   flex-shrink: 0;
@@ -215,6 +239,7 @@ function toneClass(v: number | null | undefined): string {
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* 与主数值同一基线（父级 align-items: baseline），紧邻数值右侧 */
 }
 .ms__badge.is-up { color: var(--td-brand-color); }
 .ms__badge.is-down { color: var(--td-text-color-secondary); }
