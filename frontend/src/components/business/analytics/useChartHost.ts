@@ -137,6 +137,14 @@ export function useChartHost(id: string, el: Ref<HTMLElement | null>) {
       }
       inst = echarts.init(node)
       registry.set(id, inst)
+      /*
+        把实例挂到容器节点上（第 117-B7 轮）。
+        用途有二：① 真机验收里可以直接从 DOM 读到这次渲染的 option
+        （例如确认柱图的 axisPointer 不是 cross、环形图 tooltip 已关）；
+        ② 调试时在控制台 `$0.__daChart.getOption()` 就能看当前配置，
+        不必再靠代码里打日志。
+      */
+      ;(node as unknown as { __daChart?: unknown }).__daChart = inst
     }
     return inst
   }
@@ -154,7 +162,19 @@ export function useChartHost(id: string, el: Ref<HTMLElement | null>) {
       }
       const w = node.clientWidth
       const h = node.clientHeight
-      if (w > 0 && h > 0) inst.resize()
+      if (w > 0 && h > 0) {
+        /*
+          尺寸变化前先收起悬浮提示（第 117-B7 轮）。
+
+          ECharts 的 tooltip 是绝对定位的 div，坐标按「上次鼠标位置」算死。
+          容器一变窄（视口缩小 / 切到饼图视图再切回），这个 div 仍停在旧坐标，
+          会伸到容器外 → 触发横向滚动条。真机实测：1920→1280 时页面右侧
+          多出一条 120px 的横向滚动（越界元素正是 tooltip 的 DOM）。
+          收起后再 resize，提示框不会残余。
+        */
+        try { inst.dispatchAction({ type: 'hideTip' }) } catch { /* 忽略 */ }
+        inst.resize()
+      }
     })
     ro.observe(node)
   }

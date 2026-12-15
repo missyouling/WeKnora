@@ -151,9 +151,20 @@ function buildOption(): EChartsCoreOption {
       bottom: 0,
       containLabel: true,
     },
+    /*
+      轴指示器：从 `cross` 改为 `shadow`（第 117-B7 轮）。
+
+      `cross` 会同时在 X 轴与 Y 轴画出十字虚线，并在左右 Y 轴生成一个
+      深蓝底的坐标值块（如 673,103.45）——它随鼠标上下乱跑，既遮挡刻度
+      又与 tooltip 里的数值重复。`shadow` 只在当前类目上打一条竖向阴影带，
+      鼠标停在哪根柱子上就从视觉上框住哪一组，配上 tooltip 已经足够。
+    */
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: 'cross', crossStyle: { color: p.axis } },
+      // confine: 提示框限制在图表容器内 —— 既不让它盖住旁边卡片，
+      // 也避免 ECharts 隐藏后残留的空 div 停在容器外撑出横向滚动条
+      confine: true,
+      axisPointer: { type: 'shadow' },
       valueFormatter: (v: any) => (v === null || v === undefined ? '--' : axisMoney(Number(v))),
     },
     // 图例靠左：右侧要留给右轴（同比 %）刻度，两者都放右上角会互相压字
@@ -178,12 +189,15 @@ function buildOption(): EChartsCoreOption {
         type: 'value',
         axisLabel: { color: p.text, fontSize: 11, formatter: (v: number) => axisMoney(v) },
         splitLine: { lineStyle: { color: p.grid } },
+        // 显式关掉 Y 轴指示器（含它的坐标值块）—— 见 tooltip 注释
+        axisPointer: { show: false },
       },
       {
         type: 'value',
         show: hasYoy && props.showPrevYear,
         axisLabel: { color: p.text, fontSize: 11, formatter: '{value}%' },
         splitLine: { show: false },
+        axisPointer: { show: false },
       },
     ],
     series,
@@ -233,5 +247,12 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   min-height: 200px;
+  /*
+    裁剪到容器内（第 117-B7 轮）：ECharts 的 tooltip 是绝对定位 div，
+    隐藏后（opacity:0）仍保留上次的宽度与坐标；容器变窄后它会停在
+    容器外、把页面撑出横向滚动条。tooltip 已设 confine（限制在图表内），
+    所以这里裁剪不会切掉任何可见内容。
+  */
+  overflow: hidden;
 }
 </style>

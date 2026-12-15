@@ -158,15 +158,15 @@ function toneClass(v: number | null | undefined): string {
 /*
   4 张独立卡片：`gap: 12px` 与主画布栅格完全一致，
   上下两组卡片的竖缝落在同一条垂直线上。
+
+  左右内边距为 0（第 117-B7 轮）：外层 `.ssa__head` 统一给
+  `16px` / `16px + gutter`，卡片区与工具栏共用同一份口径，
+  「工具栏比下方卡片偏窄或偏宽」在结构上就不可能发生。
 */
 .ms {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  /* 左右内边距与画布内容区对齐（画布是 16px + 实测滚动条槽位，
-     由父级下发的 --ssa-gutter 精确补偿，避免右侧多出一条白缝）。 */
-  padding-left: 16px;
-  padding-right: calc(16px + var(--ssa-gutter, 0px));
   flex-shrink: 0;
 }
 
@@ -200,10 +200,35 @@ function toneClass(v: number | null | undefined): string {
   text-align: left;
   font: inherit;
   overflow: hidden;
+  /*
+    悬停 / 聚焦反馈（第 117-B7 轮）：与顶部 5 张业务导航卡（DashboardKpiGroup）
+    完全同款 —— 边框转品牌绿 + 上浮 1px + 轻阴影，过渡 0.18s。
+
+    四张卡都给：它们是同一组「指标卡」，如果只有第 4 张有反馈，
+    其余三张会显得「像死图片」。第 4 张额外有 cursor:pointer（真的可点）。
+  */
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
 }
-/* 第 4 张是可点卡片：hover 才给底色，其余三张保持静态（避免「都能点」的错觉） */
-.ms__card--check { cursor: pointer; transition: background-color var(--app-motion-fast); }
+.ms__card:hover {
+  border-color: var(--td-brand-color);
+  transform: translateY(-1px);
+  box-shadow: var(--td-shadow-1);
+}
+/* 键盘聚焦：与悬停同款边框，外加 2px 外圈（不改变盒尺寸，避免跳动） */
+.ms__card:focus-visible {
+  outline: none;
+  border-color: var(--td-brand-color);
+  box-shadow: 0 0 0 2px var(--td-brand-color-light);
+}
+/* 第 4 张是可点卡片 */
+.ms__card--check { cursor: pointer; }
+/* 不可点（0 项）时不给上浮与高亮：它此刻不是操作入口 */
 .ms__card--check:disabled { cursor: default; }
+.ms__card--check:disabled:hover {
+  border-color: var(--td-component-stroke);
+  transform: none;
+  box-shadow: none;
+}
 .ms__card--check.is-warn:hover { background: var(--td-bg-color-secondarycontainer); }
 
 /*
@@ -269,12 +294,8 @@ function toneClass(v: number | null | undefined): string {
 }
 
 @media (max-width: 1440px) {
-  .ms {
-    padding-left: 12px;
-    padding-right: calc(12px + var(--ssa-gutter, 0px));
-    gap: 10px;
-  }
-  .ms__card { padding: 8px 12px; }
+  .ms { gap: 10px; }
+  .ms__card { padding: 6px 12px; }
   .ms__value { font-size: var(--app-text-2xl); }
   /* 窄屏隐藏装饰性徽标，只保留异常构成（它是可操作信息） */
   .ms__badge { display: none; }

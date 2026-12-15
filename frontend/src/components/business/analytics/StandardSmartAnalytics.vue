@@ -26,32 +26,28 @@
     :style="{ '--ssa-gutter': `${gutterW}px` }"
   >
     <!--
-      折叠头部（第 117-B5 轮：三层一起收起）。
+      折叠头部（第 117-B7 轮：三层压缩为两层）。
 
       层级顺序（严格自上而下）：
-        ① 视角胶囊行（32px）
-        ② 4 张独立小卡片（62px）
-        ③ 筛选与输出控制栏（32px）
+        ① 4 张独立小卡片（56px）
+        ② 一体化工具栏（36px：视角分组下拉 + 粒度 + 年份 + 同比 + 口径 | 打印 + 生成报告）
 
-      为什么把 4 张卡片也纳入折叠：滚动时用户要看的是「两行图表」，
-      而小卡片与筛选栏都是「读图前先确定口径」的工具 —— 口径定了就不用再看。
-      收起的收益是 62+32+8 = 102px 画布高度，足以让主图与次级洞察
-      在一屏内完整呈现（这正是本轮指令的诉求）。
+      为什么把视角胶囊整行删掉：
+        视角是「两级树」（业务卡 → 子分类），胶囊条把树摊平后子分类一多就横向溢出；
+        改成分组下拉既能表达层级，也把顶部从三层压到两层（省 32px + 间距）。
+        视角选择同时从「单独一行」并入工具栏最左侧 —— 它和粒度/年份一样都是
+        「看什么」的查询参数，本来就该在同一行。
+
+      为什么 AI 问数条整体下线：
+        问数条的临时卡片与主画布蓝图重复（同一批图），且问句结论与图表口径
+        需要在两套系统里保持同步，维护成本高于收益。本轮一并移除问数条、
+        临时卡片、AI 规划抽屉与「AI 规划 / 导出」两个按钮。
 
       实现刻意用 max-height + opacity 过渡而**不是 v-if**：
-      折叠区里挂着视角树与年份下拉，卸载会丢展开态、并触发一次视角重算。
+      折叠区里挂着视角下拉与年份下拉，卸载会丢展开态、并触发一次视角重算。
     -->
     <div class="ssa__head" :class="{ 'is-tucked': headTucked }" data-analytics-head>
-      <!-- ① 视角胶囊行 -->
-      <div class="ssa__scope-row">
-        <AnalyticsScopeBar
-          :root="ws.scopeRoot.value" :active-key="ws.activeScopeKey.value"
-          :loading="ws.scopesLoading.value" :show-amount="true"
-          @select="onSelectScope"
-        />
-      </div>
-
-      <!-- ② 4 张独立小卡片 -->
+      <!-- ① 4 张独立小卡片 -->
       <div class="ssa__cards-row">
         <AnalyticsMetricStrip
           :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
@@ -59,23 +55,23 @@
         />
       </div>
 
-      <!-- ③ 筛选与输出控制栏 -->
+      <!-- ② 一体化工具栏 -->
       <div class="ssa__filter-row">
         <AnalyticsFilterBar
+          :scope-root="ws.scopeRoot.value"
+          :active-scope-key="ws.activeScopeKey.value"
+          :scopes-loading="ws.scopesLoading.value"
           :granularity="ws.granularity.value"
           :year="ws.year.value"
           :year-options="ws.yearOptions.value"
           :basis="ws.basis.value"
           :compare-prev-year="ws.comparePrevYear.value"
-          :blueprint-loading="ws.blueprintLoading.value"
-          :exporting="exporting"
           :reporting="reporting"
+          @select-scope="onSelectScope"
           @change-granularity="onGranularity"
           @change-year="onYear"
           @change-basis="onBasis"
           @change-compare="ws.setComparePrevYear"
-          @open-blueprint="blueprintVisible = true"
-          @export="onExport"
           @print="onPrint"
           @report="onReport"
         />
@@ -92,16 +88,6 @@
       @scroll.passive="onCanvasScroll"
       @wheel.passive="onCanvasWheel"
     >
-      <!-- AI 问数：44px 单行，临时分析卡就地展开在它下方 -->
-      <AnalyticsAiBar
-        :questions="askQuestions" :result="ws.askResult.value" :asking="ws.asking.value"
-        :error="ws.askError.value"
-        :show-prev-year="ws.comparePrevYear.value"
-        :hover-index="ws.hoverIndex.value"
-        @ask="onAsk" @close="ws.clearAsk"
-        @hover="ws.hoverAt" @leave="ws.clearHover"
-      />
-
       <BlueprintRenderer
         :views="ws.widgetViews.value"
         :loading="ws.loading.value"
@@ -136,20 +122,6 @@
       :loading="ws.expandedLoading.value"
       @open-detail="onOpenDetail"
     />
-    <AnalyticsBlueprintDrawer
-      v-model:visible="blueprintVisible"
-      :blueprint="ws.blueprint.value"
-      :scope-label="ws.scopeTitle.value"
-      :scope-total="ws.activeScope.value?.total_amount || 0"
-      :scope-count="ws.activeScope.value?.invoice_count || 0"
-      :scope-ratio="ws.activeScope.value?.ratio || 0"
-      :loading="ws.blueprintLoading.value"
-      :regenerating="regenerating"
-      :pinned="ws.pinnedWidgets.value"
-      :pinning="ws.pinning.value"
-      @regenerate="onRegenerate"
-      @remove-pin="onRemovePin"
-    />
     <AnalyticsReportDialog
       v-model:visible="reportVisible"
       :company-name="companyName"
@@ -169,10 +141,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
-  getAnalyticsDrillRecords,
   getAnalyticsReportSummary,
   type AnalyticsBasis,
   type AnalyticsDrillRecord,
@@ -180,27 +151,17 @@ import {
   type AnalyticsGranularity,
   type AnalyticsTableRow,
 } from '@/api/invoice-analytics'
-// 第 117-B5 轮：控制头拆成「视角胶囊 / 4 张小卡 / 筛选栏」三层独立组件。
-// 原来的 AnalyticsControlBar 仍保留在仓库里（蓝图抽屉等处可能引用），
-// 但主页面不再使用它 —— 三层的语义不同，合在一个组件里只会让 props 膨胀。
-import AnalyticsScopeBar from './AnalyticsScopeBar.vue'
+// 第 117-B7 轮：顶部只剩两层 —— 4 张小卡 + 一体化工具栏（视角分组下拉已并入工具栏）。
+// 视角胶囊条（AnalyticsScopeBar）与 AI 问数条（AnalyticsAiBar）已下线并从仓库移除。
 import AnalyticsFilterBar from './AnalyticsFilterBar.vue'
-import AnalyticsAiBar from './AnalyticsAiBar.vue'
 import AnalyticsMetricStrip from './AnalyticsMetricStrip.vue'
 import BlueprintRenderer from './BlueprintRenderer.vue'
 import AnalyticsExceptionDrawer from './overlays/AnalyticsExceptionDrawer.vue'
 import AnalyticsDrillDrawer from './overlays/AnalyticsDrillDrawer.vue'
-import AnalyticsBlueprintDrawer from './overlays/AnalyticsBlueprintDrawer.vue'
 import AnalyticsReportDialog from './overlays/AnalyticsReportDialog.vue'
 import { useAnalyticsWorkspace } from './useAnalyticsWorkspace'
 import { collectChartSnapshots, type ChartSnapshot } from './useChartHost'
-import {
-  buildAnalyticsPrintHtml,
-  exportAnalyticsWorkbook,
-  fileBaseNameOf,
-  printHtml,
-  type AnalyticsMatrix,
-} from './analyticsExport'
+import { buildAnalyticsPrintHtml, printHtml } from './analyticsExport'
 
 const props = withDefaults(defineProps<{
   kbId: string
@@ -349,15 +310,12 @@ function canTuckHead(): boolean {
 
 // ---- 抽屉 / 弹窗 ----
 const exceptionVisible = ref(false)
-const blueprintVisible = ref(false)
 const reportVisible = ref(false)
 /** 明细抽屉（点联动表行 / 主图柱体打开）。 */
 const drillVisible = ref(false)
 
 // ---- 输出状态 ----
-const exporting = ref(false)
 const reporting = ref(false)
-const regenerating = ref(false)
 const reportConclusions = ref<string[]>([])
 const reportSource = ref<'llm' | 'rule' | string>('rule')
 const reportSnapshots = ref<ChartSnapshot[]>([])
@@ -547,100 +505,18 @@ async function openSpikeMonth(item: AnalyticsExceptionItem) {
   drillVisible.value = Boolean(ws.expandedRowKey.value)
 }
 
-async function onRegenerate(hint = '') {
-  regenerating.value = true
-  try {
-    await ws.regenerateBlueprint(hint)
-    MessagePlugin.success('已重新规划当前视角蓝图')
-  } catch {
-    MessagePlugin.error('重新规划失败，已保留原蓝图')
-  } finally {
-    regenerating.value = false
-  }
-}
+/*
+  第 117-B7 轮：AI 问数、蓝图规划抽屉、对比表导出整组下线。
 
-// ---------------------------------------------------------------------------
-// AI 问数（第 117-C 轮）
-// ---------------------------------------------------------------------------
+  连带删除的四个符号：
+    · `onRegenerate`      —— 蓝图抽屉的「重新规划」入口，抽屉已卸载；
+    · `askQuestions`/`onAsk` —— 问数条的推荐问句与提交，问数条已卸载；
+    · `onRemovePin`       —— 抽屉里的取消固定，同上；
+    · `matrixOf`/`drillForExport`/`onExport` —— 「导出」按钮的取数链路，
+      按钮已从工具栏移除（打印与生成报告共用同一份对比表数据，够用）。
 
-/** 推荐问句：直接取当前视角蓝图的 recommended_questions（随视角切换）。 */
-const askQuestions = computed<string[]>(() => ws.blueprint.value?.recommended_questions || [])
-
-function onAsk(question: string) {
-  void ws.ask(question)
-}
-
-// 第 117-B5 轮：删除 `onPinAsk` / `onExportAsk`。
-//
-// 问数卡片只保留「关闭」——固定到视角与单独导出这两个出口已移除：
-//   · 固定：主画布已有完整蓝图 + 联动表，钉一张临时卡只会让底部多出
-//     一块来源不明的图，且固定卡无法跟随问句语义（「4月和5月」钉成常驻无意义）；
-//   · 导出：问数结论只有一两句话，导出价值远低于主画布的「导出对比表」。
-
-/** 取消固定（蓝图抽屉里仍在使用；顺序调整已随主画布固定区一起下线）。 */
-async function onRemovePin(id: string) {
-  const ok = await ws.unpinWidget(id)
-  if (ok) MessagePlugin.success('已取消固定')
-}
-
-// ---------------------------------------------------------------------------
-// 输出
-// ---------------------------------------------------------------------------
-
-/** 从多序列积木构造维度矩阵（通行费车牌 / 电费子类）。 */
-function matrixOf(): AnalyticsMatrix | null {
-  const view = ws.widgetViews.value.find((v) => v.widget.type === 'multi_series_trend')
-  const labels = view?.data?.labels || []
-  const series = view?.data?.series || []
-  if (!labels.length || !series.length) return null
-  return {
-    title: `${view?.widget.title || '维度'}矩阵（元）`,
-    headers: ['对象', ...labels],
-    rows: series.map((s) => [s.name, ...labels.map((_, i) => Number(s.values?.[i] || 0))]),
-  }
-}
-
-/** 导出用的明细：优先用已展开缓存；为空时按当前视角取一份（≤200 条）。 */
-async function drillForExport(): Promise<AnalyticsDrillRecord[]> {
-  const cached = ws.cachedDrillRecords()
-  if (cached.length) return cached
-  try {
-    return await getAnalyticsDrillRecords(props.kbId, {
-      scopeKey: ws.activeScopeKey.value,
-      granularity: ws.granularity.value,
-      year: ws.year.value,
-      excludeCategories: ws.excludeCategories.value,
-      limit: 200,
-    })
-  } catch {
-    return []
-  }
-}
-
-async function onExport() {
-  if (exporting.value) return
-  exporting.value = true
-  try {
-    const drill = await drillForExport()
-    const sheets = exportAnalyticsWorkbook({
-      fileBaseName: fileBaseNameOf(ws.scopeTitle.value, ws.year.value, ws.granularity.value),
-      scopeLabel: ws.scopeTitle.value,
-      year: ws.year.value,
-      granularity: ws.granularity.value,
-      basisLabel: ws.basis.value === 'amount' ? '不含税金额' : '价税合计',
-      metric: ws.metricStrip.value,
-      tableRows: ws.tableRows.value,
-      tableTotal: ws.tableTotal.value,
-      drillRecords: drill,
-      matrix: matrixOf(),
-    })
-    MessagePlugin.success(`已导出对比表（${sheets} 个工作表）`)
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || '导出失败')
-  } finally {
-    exporting.value = false
-  }
-}
+  没有「保留但不用」的中间态：这些函数只被上述 UI 触发，留着就是死代码。
+*/
 
 /** 打印：抓当前画布 2x 快照 + 对比表，生成 A4 排版。 */
 function onPrint() {
@@ -736,6 +612,15 @@ function nowText(): string {
   /* 关键：本组件自身不滚动，避免与画布形成两条并排滚动条 */
   overflow: hidden;
   background: var(--td-bg-color-page);
+  /*
+    外层灰底容器四角统一圆角（第 117-B7 轮）。
+
+    此前 `.ssa` 四角是直角 —— 卡片自己有 10px 圆角，但承载它们的灰底
+    容器是尖的，页面顶角看起来被「一刀切平」。统一成 12px 后，
+    外层容器与内层卡片是同心的（12 = 10 + 2px 缝隙），四角都圆。
+  */
+  border-radius: var(--app-radius-xl);
+  box-sizing: border-box;
 }
 
 /*
@@ -747,10 +632,18 @@ function nowText(): string {
 */
 .ssa__head {
   flex-shrink: 0;
-  max-height: 200px;
+  max-height: 160px;
   opacity: 1;
   overflow: hidden;
-  padding: 8px 0 10px;
+  /*
+    左右内边距是**对齐的唯一口径**（第 117-B7 轮）。
+
+    · 左 16px：与画布（.ssa__scroll 的 margin-left 16px）同起点；
+    · 右 16px + gutter：画布右侧有滚动条槽位，顶部不补同样宽度的话，
+      4 张小卡与工具栏的右边界会比下方卡片多出 15px（真机可量出「上宽下窄」）。
+    卡片区（.ms）与工具栏（.fb）自己不再留左右内边距，全部由本层统一给。
+  */
+  padding: 12px calc(16px + var(--ssa-gutter, 0px)) 10px 16px;
   background: var(--td-bg-color-page);
   transition: max-height var(--app-motion-base) ease, opacity var(--app-motion-fast) ease;
   will-change: max-height, opacity;
@@ -764,15 +657,9 @@ function nowText(): string {
   pointer-events: none;
 }
 
-/* 三层的行容器：统一左右内边距，与画布内容区对齐 */
-.ssa__scope-row,
-.ssa__cards-row,
-.ssa__filter-row {
-  padding: 0 16px;
-}
-.ssa__scope-row { height: 32px; }
-.ssa__cards-row { margin-top: 8px; }
-.ssa__filter-row { margin-top: 10px; height: 32px; }
+/* 两层的行容器：左右内边距已由 .ssa__head 统一给，这里只管垂直节奏 */
+.ssa__cards-row { height: 56px; }
+.ssa__filter-row { margin-top: 8px; height: 36px; }
 
 .ssa__error {
   margin: 0;
@@ -799,7 +686,8 @@ function nowText(): string {
   min-height: 0;
   overflow-y: auto;
   margin: 0 16px 16px;
-  padding: 12px 16px 24px;
+  /* 左右 padding 为 0：16px 的留白已由 margin 提供，否则会比顶部卡片多缩进 16px */
+  padding: 12px 0 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -814,9 +702,7 @@ function nowText(): string {
   scrollbar-gutter: stable;
 }
 @media (max-width: 1320px) {
-  .ssa__scope-row,
-  .ssa__cards-row,
-  .ssa__filter-row { padding: 0 12px; }
-  .ssa__scroll { margin: 0 12px 12px; padding: 12px 12px 20px; }
+  .ssa__head { padding-left: 12px; padding-right: calc(12px + var(--ssa-gutter, 0px)); }
+  .ssa__scroll { margin: 0 12px 12px; padding: 12px 0 20px; }
 }
 </style>

@@ -213,7 +213,16 @@ const columns = computed(() => {
     {
       colKey: 'label',
       title: firstColTitle.value,
-      minWidth: 92,
+      /*
+        首列给 `width` 而不是 `minWidth`（第 117-B7 轮）。
+
+        宽表独占整行（1515px）后，只给 `minWidth` 的列会把**全部剩余宽度**
+        吸到自己身上 —— 真机实测「期间」列被拉到 919px，而其右边的分类列
+        仍是 78px（表头「能耗发票」被挤成两行）。
+        所有列都给明确 `width` 后，浏览器按比例分配多出来的空间，
+        整张表均匀铺满、表头也不再折行。
+      */
+      width: 88,
       // 首列吸左：横向滚动时它不动，读者永远知道自己在看哪一行
       fixed: 'left' as const,
       ellipsis: false,
@@ -234,8 +243,11 @@ const columns = computed(() => {
   //   总宽 776px 必然横向溢出、右侧「本期/同期/同比」被裁掉。
   //   因此分类越多，单列越窄：≤3 个给 84/50，4 个给 76/46，≥5 个给 68/42。
   const n = breakdownColumns.value.length
-  const amtW = n <= 3 ? 78 : n === 4 ? 72 : 66
-  const shareW = n <= 3 ? 46 : n === 4 ? 44 : 40
+  // 宽表独占整行后（1515px）每列都按比例放大：这里给「基准宽」，
+  // 多出来的空间由浏览器按比例分配 —— 基准宽决定各列的**相对权重**。
+  // 期间列基准 88（数字列 96）可避免它分到过宽（真机：120 基准下「期间」被拉到 254px）。
+  const amtW = n <= 3 ? 96 : n === 4 ? 84 : 74
+  const shareW = n <= 3 ? 56 : n === 4 ? 50 : 44
   for (const c of breakdownColumns.value) {
     cols.push({
       colKey: cellSlotName(c.key),
@@ -277,20 +289,20 @@ const columns = computed(() => {
   // ③ 汇总列
   if (props.mode === 'category') {
     cols.push(
-      { colKey: 'current', title: '本期', align: 'right' as const, width: 84, ellipsis: false },
-      { colKey: 'ratio', title: '占比', align: 'right' as const, width: 56 },
-      { colKey: 'yoy', title: '同比', align: 'right' as const, width: 56 },
+      { colKey: 'current', title: '本期', align: 'right' as const, width: 96, ellipsis: false },
+      { colKey: 'ratio', title: '占比', align: 'right' as const, width: 64 },
+      { colKey: 'yoy', title: '同比', align: 'right' as const, width: 70 },
     )
     return cols
   }
 
   const isPlate = firstColTitle.value === '车牌'
   cols.push(
-    { colKey: 'current', title: '本期', align: 'right' as const, width: 84, ellipsis: false },
+    { colKey: 'current', title: '本期', align: 'right' as const, width: 96, ellipsis: false },
     isPlate
       ? { colKey: 'count', title: '次数', align: 'right' as const, width: 64 }
-      : { colKey: 'previous', title: '同期', align: 'right' as const, width: 84, ellipsis: false },
-    { colKey: 'yoy', title: '同比', align: 'right' as const, width: 56 },
+      : { colKey: 'previous', title: '同期', align: 'right' as const, width: 96, ellipsis: false },
+    { colKey: 'yoy', title: '同比', align: 'right' as const, width: 70 },
   )
   return cols
 })
@@ -485,9 +497,13 @@ function onRowClick(ctx: { row: DisplayRow }) {
   font-size: 12px;
   font-weight: 500;
   color: var(--td-text-color-secondary);
+  /* 表头一律单行（列宽按容器比例收缩时也不折行，避免 61px 的双行表头） */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 :deep(.t-table__content) { background: transparent; }
-:deep(.t-table thead) { position: sticky; top: 0; z-index: 2; }
+:deep(.t-table thead) { position: sticky; top: 0; z-index: 4; }
 :deep(.t-table thead th) { background: var(--td-bg-color-container); }
 :deep(.t-table__body tr) { height: 34px; }
 :deep(.t-table td) {
@@ -499,71 +515,62 @@ function onRowClick(ctx: { row: DisplayRow }) {
 }
 :deep(.t-table__body tr) { cursor: pointer; }
 /*
-  行底色统一（第 117-B6 轮重做）。
+  行底色 + 吸左首列（第 117-B7 轮重做：修「首列文字与滚动内容重合」）。
 
-  ============================ 为什么上一版不一致 ============================
+  ============================ 重合是怎么发生的 ============================
 
-  吸左首列（`.t-table__cell--fixed-left`）为了「防止横向滚动时下层透出」，
-  被单独指定了 `background: var(--td-bg-color-container)`。而 TDesign 的
-  悬停高亮只加在 `<tr>` 上 —— `<td>` 自己有背景色时会把 `tr` 的背景**完全盖住**。
-  真机表现：鼠标悬停某行，右侧所有列变淡绿，**唯独首列仍是白底**，
-  看起来像「首列没被选中」。
+  吸左首列（`.t-table__cell--fixed-left`）是 `position: sticky; left: 0` 的
+  一个**贴在左边、不跟着横向滚动**的单元格。它只有在自己有**不透明背景**时
+  才会挡住从它下面滚过去的其它列 —— 否则其它列的数字就"穿透"它的文字，
+  真机表现为「电费发票 / 油费发票」首列标题上叠着几串金额。
 
-  ============================ 现在怎么统一 ============================
+  第 117-B6 轮把底色写成了 `background: var(--lt-row-bg)`，而 `--lt-row-bg`
+  只声明在 `.t-table__row` 上 —— TDesign 1.19 的 body 行并不一定带这个类
+  （实测 `tr.className` 只有我们加的 `lt-hover-row`），于是变量未定义：
+  `background: var(--lt-row-bg)` 在计算值阶段失效 → 变成 transparent。
+  这就是 B6 之后仍然能看到穿透的原因（不是没写，是写了个取不到值的变量）。
 
-  用**行级 CSS 变量**做单一真相：`tr` 上声明 `--lt-row-bg`，
-  所有 `td`（含吸左首列）统一 `background: var(--lt-row-bg)`。
-  这样无论 TDesign 加什么行类、无论单元格是否吸左，底色都来自同一个值，
-  物理上不可能再出现「某列不同步」。
+  ============================ 现在怎么写 ============================
+
+  不再用变量传值，直接给每个状态一个**具体的颜色**（全部是实体色）：
+
+    · 默认态      → `var(--td-bg-color-container)`（白）
+    · 悬停/联动   → `var(--td-brand-color-light)`（淡绿）
+    · 合计行      → `var(--td-bg-color-secondarycontainer)`（浅灰）
+
+  ============================ z-index 层级 ============================
+
+  `thead` 自身是 sticky（吸顶）且**会建立层叠上下文**；若它的 z-index 低于
+  吸左单元格，滚动时 body 的首列会盖在表头上。层级定为：
+    表头 thead 4 > 吸左 td 3 > 普通单元格 auto
+  表头里的吸左 th 留在 thead 上下文内（默认 30），相对表头其它格不越界。
 */
-:deep(.t-table__row) {
-  --lt-row-bg: var(--td-bg-color-container);
-  background: var(--lt-row-bg);
-}
-/* 普通态悬停：TDesign 会给行加 hover 类，同时覆盖我们自己的 lt-hover-row */
-:deep(.t-table__row:hover),
-:deep(.lt-hover-row) {
-  --lt-row-bg: var(--td-brand-color-light);
-}
-/* 合计行：底色更深一档，悬停时也保持合计行的语义（不跟随普通行高亮） */
-:deep(.lt-total-row) {
-  --lt-row-bg: var(--td-bg-color-secondarycontainer);
-  font-weight: 600;
-}
-:deep(.lt-total-row:hover) {
-  --lt-row-bg: var(--td-bg-color-secondarycontainer);
-}
-
-/* 所有单元格统一吃行级变量（含吸左首列） */
-:deep(.t-table__row > td) {
-  background: var(--lt-row-bg);
-  /* 统一列内边距（第 117-B6 轮）：原先是 TDesign 默认 8px 左右，
-     金额列右对齐时数字几乎贴住列边界，视觉上「右挤左空」。 */
-  padding-left: 12px;
-  padding-right: 12px;
-}
-
-/*
-  覆盖 TDesign 自身给 td 的底色（第 117-B6 轮真机实测）。
-
-  上面的 `.t-table__row > td` 特异性是 (0,2,1)，而 TDesign 的
-  `.t-table td` / `.t-table--hover tbody tr:hover td` 等规则在
-  同一层级里特异性更高（或带 `!important`），于是普通单元格仍是白底，
-  只有首列（`.t-table__cell--fixed-left` 单独声明过）跟上了行底色 ——
-  真机表现正是「首列淡绿、其余列全白」。
-
-  这里把「行底色」提到 `.t-table` 作用域内的所有 td 上，并显式压过 hover 态。
-  不用 `!important`：只要选择器前缀带上 `.t-table` 就足以胜出。
-*/
+/* 默认态：所有单元格同一个实体底色 */
 :deep(.t-table td),
-:deep(.t-table tbody tr td),
-:deep(.t-table--hover tbody tr:hover td) {
-  background: var(--lt-row-bg);
+:deep(.t-table thead th) {
+  background: var(--td-bg-color-container);
   padding-left: 12px;
   padding-right: 12px;
 }
-/* 吸左首列必须显式继承行底色（它有自己的 background 优先级） */
-:deep(.t-table__cell--fixed-left) {
-  background: var(--lt-row-bg);
+/* 普通态悬停 + 图表联动高亮：整行（含吸左首列）同步淡绿 */
+:deep(.t-table tbody tr:hover td),
+:deep(.t-table tbody tr.lt-hover-row td) {
+  background: var(--td-brand-color-light);
+}
+/* 合计行：底色深一档，悬停时也保持合计行语义（不跟随普通行高亮） */
+:deep(.t-table tbody tr.lt-total-row) { font-weight: 600; }
+:deep(.t-table tbody tr.lt-total-row td),
+:deep(.t-table tbody tr.lt-total-row:hover td) {
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+/* 吸左首列：实体底色 + z-index 3 + 右侧 1px 细分隔线（滚动时靠它切出边界） */
+:deep(.t-table td.t-table__cell--fixed-left) {
+  z-index: 3;
+  border-right: 1px solid var(--td-component-stroke);
+}
+:deep(.t-table thead th.t-table__cell--fixed-left) {
+  z-index: 5;
+  border-right: 1px solid var(--td-component-stroke);
 }
 </style>

@@ -22,10 +22,10 @@ const DIR = path.resolve(HERE, '../../components/business/analytics')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const FILTER = read('../../components/business/analytics/AnalyticsFilterBar.vue')
-const SCOPE = read('../../components/business/analytics/AnalyticsScopeBar.vue')
+// 第 117-B7 轮：视角胶囊条下线 → 视角选择并入工具栏（AnalyticsFilterBar）
+const SCOPE = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const TABLE = read('../../components/business/analytics/widgets/LinkedCompareTableWidget.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
-const AI_BAR = read('../../components/business/analytics/AnalyticsAiBar.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
 const API = read('../../api/invoice-analytics.ts')
 
@@ -73,43 +73,43 @@ test('R117B5-1 指标区改为 4 张独立卡片（不再是通栏扁平条）',
 // ② 垂直层级顺序
 // ---------------------------------------------------------------------------
 
-test('R117B5-2 层级顺序：视角胶囊 → 4 张小卡 → 筛选栏 → 画布', () => {
-  // 三层必须都在折叠容器内。
+test('R117B5-2 层级顺序：4 张小卡 → 一体化工具栏 → 画布（第 117-B7 轮：顶部两层）', () => {
+  // 两层必须都在折叠容器内。
   const headStart = SHELL.indexOf('data-analytics-head')
   const headEnd = SHELL.indexOf('data-analytics-canvas')
   assert.ok(headStart > 0 && headEnd > headStart, '折叠容器与画布锚点必须存在')
 
   const head = SHELL.slice(headStart, headEnd)
-  const iScope = head.indexOf('ssa__scope-row')
   const iCards = head.indexOf('ssa__cards-row')
   const iFilter = head.indexOf('ssa__filter-row')
-  assert.ok(iScope > 0, '缺少视角胶囊行')
-  assert.ok(iCards > iScope, '4 张小卡必须在视角胶囊之后')
-  assert.ok(iFilter > iCards, '筛选栏必须在 4 张小卡之后')
+  assert.ok(iCards > 0, '缺少 4 张小卡')
+  assert.ok(iFilter > iCards, '工具栏必须在 4 张小卡之后')
 
-  // 组件绑定：胶囊用 AnalyticsScopeBar，小卡用 AnalyticsMetricStrip，筛选用 AnalyticsFilterBar。
-  assert.match(head, /<AnalyticsScopeBar/, '第一层必须是 AnalyticsScopeBar')
-  assert.match(head, /<AnalyticsMetricStrip/, '第二层必须是 AnalyticsMetricStrip')
-  assert.match(head, /<AnalyticsFilterBar/, '第三层必须是 AnalyticsFilterBar')
+  // 组件绑定：小卡用 AnalyticsMetricStrip，工具条用 AnalyticsFilterBar（含视角下拉）。
+  assert.match(head, /<AnalyticsMetricStrip/, '第一层必须是 AnalyticsMetricStrip')
+  assert.match(head, /<AnalyticsFilterBar/, '第二层必须是 AnalyticsFilterBar')
 
-  // 旧的两行合一控制头不得再出现在主页面。
-  assert.doesNotMatch(head, /<AnalyticsControlBar/, '不得再使用两行合一的 AnalyticsControlBar')
+  // 已下线的组件不得再出现在主页面。
+  assert.doesNotMatch(head, /<AnalyticsScopeBar/, '不得再渲染视角胶囊行（第 117-B7 轮下线）')
+  assert.doesNotMatch(head, /<AnalyticsAiBar/, '不得再渲染 AI 问数条（第 117-B7 轮下线）')
 })
 
-test('R117B5-3 筛选栏内容齐备（左筛选 + 右输出）', () => {
+test('R117B5-3 一体化工具栏内容齐备（左筛选 + 右输出）', () => {
   for (const t of ['按月', '按季', '半年', '按年']) {
     assert.ok(FILTER.includes(t), `粒度缺少：${t}`)
   }
+  assert.match(FILTER, /data-analytics-scope-select/, '必须有视角分组下拉')
   assert.match(FILTER, /data-analytics-year/, '必须有年份下拉')
   assert.match(FILTER, /data-analytics-compare/, '必须有同比开关')
   assert.match(FILTER, /价税合计[\s\S]{0,80}不含税/, '必须有口径切换')
-  for (const t of ['AI 规划', '导出', '打印', '生成报告']) {
+  // 第 117-B7 轮：AI 规划 / 导出 下线，只保留 打印 / 生成报告
+  for (const t of ['打印', '生成报告']) {
     assert.ok(FILTER.includes(t), `输出动作缺少：${t}`)
   }
-  // §10：全页只有 AI 规划是实心绿。
+  // §10：全页只有「生成报告」是实心绿。
   const cleanFilter = stripComments(FILTER)
   assert.equal((cleanFilter.match(/theme="primary"/g) || []).length, 1, '整页只允许一个实心主按钮')
-  assert.match(cleanFilter, /theme="primary"[\s\S]{0,300}AI 规划/, 'AI 规划必须是主按钮')
+  assert.match(cleanFilter, /theme="primary"[\s\S]{0,300}生成报告/, '生成报告必须是主按钮')
 })
 
 // ---------------------------------------------------------------------------
@@ -173,8 +173,10 @@ test('R117B5-8 合计行逐列累加（消灭 --）', () => {
 // ⑥ 环形图引线
 // ---------------------------------------------------------------------------
 
-test('R117B5-9 环形图激活扇区引出标签 + tooltip 限制在边界内', () => {
-  assert.match(DONUT, /confine:\s*true/, 'tooltip 必须 confine（否则被卡片底边裁切）')
+test('R117B5-9 环形图激活扇区引出标签（第 117-B7 轮：浮窗已关闭）', () => {
+  // 第 117-B7 轮：tooltip 整体关闭（引线标签已给出同一信息，浮窗只会遮挡圆环），
+  // 因此 confine 不再需要 —— 断言改为「tooltip.show === false」。
+  assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '环形图浮窗必须关闭')
   assert.match(DONUT, /emphasis:\s*\{[\s\S]{0,400}label:\s*\{[\s\S]{0,120}show:\s*true/, '激活扇区必须引出标签')
   assert.match(DONUT, /position:\s*'outside'/, '引线标签必须在扇区外侧')
   assert.match(DONUT, /labelLine:\s*\{[\s\S]{0,120}show:\s*true/, '必须显示引导线')
@@ -186,16 +188,10 @@ test('R117B5-9 环形图激活扇区引出标签 + tooltip 限制在边界内', 
 // ⑦ 问数卡片
 // ---------------------------------------------------------------------------
 
-test('R117B5-10 问数卡片只保留「关闭」', () => {
-  assert.match(AI_BAR, /data-ask-close/, '必须有「关闭」')
-  // 断言只看代码体（注释里会解释「为什么移除」，那是文档不是实现）。
-  const clean = stripComments(AI_BAR)
-  assert.doesNotMatch(clean, /data-ask-pin/, '不得再有「固定到当前视角」')
-  assert.doesNotMatch(clean, /data-ask-export/, '不得再有「导出」')
-  assert.doesNotMatch(clean, /固定到当前视角/, '文案也不得残留')
-  // emits 里也不能再声明 pin / export。
-  assert.doesNotMatch(clean, /\(e: 'pin'\)/, 'emits 不得再声明 pin')
-  assert.doesNotMatch(clean, /\(e: 'export'\)/, 'emits 不得再声明 export')
+test('R117B5-10 问数 UI 已下线（第 117-B7 轮）', () => {
+  // 第 117-B7 轮：问数卡片随问数条一起从工作台移除。
+  const shellCode = stripComments(SHELL)
+  assert.ok(!/data-ask-card|data-ask-close|data-ai-input/.test(shellCode), '工作台不得残留问数卡片锚点')
 })
 
 test('R117B5-11 主画布不再渲染固定卡占位', () => {
@@ -204,23 +200,21 @@ test('R117B5-11 主画布不再渲染固定卡占位', () => {
   assert.doesNotMatch(SHELL, /pinned-views/, '工作台不得再传 pinnedViews')
 })
 
-test('R117B5-12 问数三态：text 不画图 / table 给表 / chart 给图', () => {
+test('R117B5-12 问数三态的接口契约保留（页面已不再调用）', () => {
   assert.match(API, /display_mode\?: 'text' \| 'table' \| 'chart'/, 'API 类型必须有 display_mode')
   assert.match(API, /export interface AnalyticsAskTable/, 'API 类型必须有明细表结构')
   assert.match(API, /table_data\?: AnalyticsAskTable/, '响应必须含 table_data')
-
-  assert.match(AI_BAR, /const displayMode = computed/, '必须按 display_mode 分支')
-  assert.match(AI_BAR, /v-if="displayMode === 'chart'"/, 'chart 分支必须画图')
-  assert.match(AI_BAR, /v-else-if="displayMode === 'table' && result\.table_data"/, 'table 分支必须渲染表')
-  assert.match(AI_BAR, /data-ask-table/, '明细表必须有锚点')
-  // text 形态不得渲染图表容器。
-  assert.match(AI_BAR, /if \(mode === 'text'\) return true/, 'text 形态不需要 widget 数据')
+  // 页面侧：不再引用问数结果（问数 UI 已下线）
+  assert.ok(!/askResult|data-ask-table/.test(stripComments(SHELL)), '工作台不得再接问数结果')
 })
 
-test('R117B5-13 拦截态仍不画图', () => {
-  assert.match(AI_BAR, /v-if="result && result\.supported === false"/, '拦截态分支必须存在')
-  assert.match(AI_BAR, /if \(r\.supported === false\) return false/, '拦截态不得进入卡片分支')
-  assert.match(AI_BAR, /data-ai-guard-chip/, '拦截态必须给可点推荐问句')
+test('R117B5-13 拦截态仍不画图（第 117-B7 轮：问数 UI 已下线）', () => {
+  // 强约束保留在后端契约层：supported=false 时 widget_spec/widget_data 均为 null。
+  assert.match(API, /supported\?: boolean/, '响应必须含 supported')
+  assert.match(API, /widget_spec: BlueprintWidget \| null/, 'widget_spec 必须可空')
+  assert.match(API, /widget_data: AnalyticsWidgetData \| null/, 'widget_data 必须可空')
+  const shellCode = stripComments(SHELL)
+  assert.ok(!/AnalyticsAiBar/.test(shellCode), '工作台不得再渲染问数条')
 })
 
 // ---------------------------------------------------------------------------

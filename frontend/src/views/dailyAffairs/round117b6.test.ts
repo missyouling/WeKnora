@@ -21,7 +21,8 @@ const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
 const DIR = path.resolve(HERE, '../../components/business/analytics')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
-const SCOPE = read('../../components/business/analytics/AnalyticsScopeBar.vue')
+// 第 117-B7 轮：视角胶囊条下线 → 视角选择并入工具栏（AnalyticsFilterBar）
+const SCOPE = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const TABLE = read('../../components/business/analytics/widgets/LinkedCompareTableWidget.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
@@ -106,10 +107,11 @@ test('R117B6-3 柱图「数值」开关默认关闭', () => {
 // ④ 环形图
 // ---------------------------------------------------------------------------
 
-test('R117B6-4 环形图紧凑半径 + confine + 引线', () => {
-  assert.match(DONUT, /radius:\s*\['38%',\s*'58%'\]/, '半径必须收紧为 38%/58%')
-  assert.match(DONUT, /center:\s*\['50%',\s*'52%'\]/, '圆心必须下移到 52%')
-  assert.match(DONUT, /confine:\s*true/, 'tooltip 必须 confine')
+test('R117B6-4 环形图（第 117-B7 轮：并入宽表卡后放大，浮窗关闭）', () => {
+  assert.match(DONUT, /radius:\s*\['46%',\s*'70%'\]/, '并入宽表卡后半径放大为 46%/70%')
+  assert.match(DONUT, /center:\s*\['50%',\s*'50%'\]/, '圆心回正 50%/50%')
+  // 第 117-B7 轮：tooltip 整体关闭（引线标签已给出同一信息，浮窗只会遮挡圆环）
+  assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '浮窗必须关闭')
   assert.match(DONUT, /emphasis:\s*\{[\s\S]{0,400}label:\s*\{[\s\S]{0,120}show:\s*true/, '激活扇区必须引线')
   assert.match(DONUT, /labelLine:\s*\{[\s\S]{0,120}show:\s*true/, '必须显示引导线')
 })
@@ -118,23 +120,21 @@ test('R117B6-4 环形图紧凑半径 + confine + 引线', () => {
 // ⑤ 表格
 // ---------------------------------------------------------------------------
 
-test('R117B6-5 表格行底色统一（行级 CSS 变量，首列同步）', () => {
-  // 单一真相：行上声明 --lt-row-bg，所有单元格（含吸左首列）都吃这个变量。
-  assert.match(TABLE, /--lt-row-bg:\s*var\(--td-bg-color-container\)/, '必须有行级底色变量')
-  // 注意选择器带 `:deep(` 前缀，且声明在注释之后 —— 正则必须容忍中间内容。
-  assert.match(TABLE, /:deep\(\.t-table__row > td\)\s*\{[\s\S]{0,300}background:\s*var\(--lt-row-bg\)/,
-    '所有单元格必须吃行级变量')
-  assert.match(TABLE, /:deep\(\.t-table__cell--fixed-left\)\s*\{[\s\S]{0,200}background:\s*var\(--lt-row-bg\)/,
-    '吸左首列必须同步行底色')
-  // 悬停与联动高亮都必须改这个变量（而不是只给 tr 加背景）。
-  // 注意实际写法是「:deep(.t-table__row:hover), :deep(.lt-hover-row) { ... }」
-  // —— 两条选择器共用一条规则，正则要覆盖这个组合。
-  assert.match(TABLE, /\.lt-hover-row\)\s*\{[\s\S]{0,160}--lt-row-bg:\s*var\(--td-brand-color-light\)/,
-    '联动高亮必须改行级变量')
-  // 不得再出现「首列写死白底」的旧写法。
-  assert.doesNotMatch(stripComments(TABLE),
-    /:deep\(\.t-table__cell--fixed-left\)\s*\{[^}]*background:\s*var\(--td-bg-color-container\)/,
-    '首列不得再写死白底')
+test('R117B6-5 表格行底色统一 + 吸左首列实体底色与 z-index（第 117-B7 轮）', () => {
+  // 第 117-B7 轮：`--lt-row-bg` 变量方案在 TDesign 1.19 下取不到值（body 行不带
+  // `.t-table__row` 类）→ 首列变透明，横向滚动时被其它列文字穿透。改为直接写实体色。
+  assert.match(TABLE, /:deep\(\.t-table td\),\s*\n:deep\(\.t-table thead th\)\s*\{[\s\S]{0,200}background:\s*var\(--td-bg-color-container\)/,
+    '默认态：所有单元格必须同一个实体底色')
+  assert.match(TABLE, /:deep\(\.t-table tbody tr:hover td\),\s*\n:deep\(\.t-table tbody tr\.lt-hover-row td\)\s*\{[\s\S]{0,160}background:\s*var\(--td-brand-color-light\)/,
+    '悬停与联动高亮必须同步整行（含吸左首列）')
+  assert.match(TABLE, /:deep\(\.t-table tbody tr\.lt-total-row td\),[\s\S]{0,200}background:\s*var\(--td-bg-color-secondarycontainer\)/,
+    '合计行必须有自己的底色')
+  // 吸左首列：实体底 + z-index 3 + 右侧 1px 细线（防文字穿透）
+  assert.match(TABLE, /:deep\(\.t-table td\.t-table__cell--fixed-left\)\s*\{[\s\S]{0,160}z-index:\s*3/, '吸左首列必须 z-index 3')
+  assert.match(TABLE, /:deep\(\.t-table td\.t-table__cell--fixed-left\)\s*\{[\s\S]{0,260}border-right:\s*1px solid var\(--td-component-stroke\)/,
+    '吸左首列必须有右侧细分隔线')
+  // 表头吸顶必须高于首列（否则 body 首列会盖住表头）
+  assert.match(TABLE, /:deep\(\.t-table thead\)\s*\{[^}]*z-index:\s*4/, '表头吸顶必须 z-index 4')
 })
 
 test('R117B6-6 表格每个分类拆出独立金额列 + 独立占比列', () => {
@@ -148,21 +148,23 @@ test('R117B6-6 表格每个分类拆出独立金额列 + 独立占比列', () =>
 })
 
 test('R117B6-7 表格列内边距统一 12px', () => {
-  const rule = TABLE.match(/:deep\(\.t-table__row > td\)\s*\{[\s\S]*?\}/)
+  // 第 117-B7 轮：底色与内边距合并在同一条规则里（td + thead th）
+  const rule = TABLE.match(/:deep\(\.t-table td\),\s*\n:deep\(\.t-table thead th\)\s*\{[\s\S]*?\}/)
   assert.ok(rule, '必须有单元格内边距规则')
   assert.match(rule[0], /padding-left:\s*12px/, '列左内边距必须 12px')
   assert.match(rule[0], /padding-right:\s*12px/, '列右内边距必须 12px')
 })
 
 // ---------------------------------------------------------------------------
-// ⑥ 两处返回入口
+// ⑥ 返回入口
 // ---------------------------------------------------------------------------
 
-test('R117B6-8 分析页有「← 返回全局」', () => {
-  assert.match(SCOPE, /data-analytics-back-global/, '必须有返回全局按钮')
-  assert.match(SCOPE, /返回全局/, '文案必须是「返回全局」')
-  // 点击必须切到 module:all。
-  assert.match(SCOPE, /emit\('select',\s*'module:all'\)/, '点击必须切到全局视角')
+test('R117B6-8 分析页可一键回全局（第 117-B7 轮：视角下拉内置「全局总览」）', () => {
+  // 第 117-B6 轮是胶囊组里的「← 返回全局」按钮；B7 改为分组下拉后，
+  // 回全局的入口是下拉里的第一个选项（module:all），语义不变、路径更短。
+  assert.match(SCOPE, /\{ label: '全局总览', value: 'module:all' \}/, '视角下拉必须内置「全局总览」')
+  // 下拉禁清空：没有「不选视角」状态（清空等于整页无数据）
+  assert.match(SCOPE, /:clearable="false"/, '视角下拉必须禁清空')
 })
 
 test('R117B6-9 业务列表有「← 返回数据分析」', () => {

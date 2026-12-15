@@ -21,7 +21,9 @@ const KPI_CARD = read('../../components/business/StandardAnalyticsKpiCard.vue')
 const KPI_GROUP = read('../../components/business/DashboardKpiGroup.vue')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
-const SCOPE_NAV = read('../../components/business/analytics/AnalyticsScopeBar.vue')
+// 第 117-B7 轮：视角胶囊条（AnalyticsScopeBar）已下线，视角选择并入工具栏的
+// 分组下拉 —— 断言改为读 `AnalyticsFilterBar.vue`（同一个「子分类必须动态」契约）。
+const SCOPE_NAV = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const CHART_HOST = read('../../components/business/analytics/useChartHost.ts')
 const API_TYPES = read('../../api/invoice-analytics.ts')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
@@ -135,13 +137,14 @@ test('R116_5-10 页面不得为单一分类写死特判（通行费/单供应商
   assert.match(GUARDS, /export function isDeadRing/, '必须有单扇区死环判据')
 })
 
-test('R116_5-11 水平视角胶囊动态渲染子分类（替代写死的分组下拉）', () => {
-  // 第 117-B2 轮：192px 竖栏 → 顶部水平胶囊条，但「子分类必须动态」这条契约不变。
-  assert.match(SCOPE_NAV, /children/, '子分类必须来自接口返回的 children')
-  assert.match(SCOPE_NAV, /v-for="child in children/, '必须遍历动态 children')
+test('R116_5-11 视角分组下拉动态渲染子分类（不写死分类名）', () => {
+  // 第 117-B7 轮：胶囊条 → 工具栏内的分组下拉；「子分类必须动态」这条契约不变。
+  assert.match(SCOPE_NAV, /card\.children/, '分组必须来自接口返回的 children')
+  assert.match(SCOPE_NAV, /const cards = \(root\.children \|\| \[\]\)\.filter\(isAnalyticCard\)/, '必须遍历动态一级卡')
+  assert.match(SCOPE_NAV, /group: card\.label/, '必须用分组表达 一级卡 → 子分类 的层级')
   // 注释里出现分类名（解释为什么不写死）不算违规，只查代码体
   assert.ok(!/电话费/.test(stripComments(SCOPE_NAV)), '不得写死任何分类名（否则新建分类看不到）')
-  assert.match(SCOPE_NAV, /data-scope-key/, '每个视角节点必须有锚点')
+  assert.match(SCOPE_NAV, /data-analytics-scope-select/, '视角下拉必须有锚点')
 })
 
 test('R116_5-12 环形图关闭内置 legend（旧版遮挡扇区的根因）', () => {

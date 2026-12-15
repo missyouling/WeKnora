@@ -24,7 +24,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
 
 const DIR = path.resolve(HERE, '../../components/business/analytics')
-const AI_BAR = read('../../components/business/analytics/AnalyticsAiBar.vue')
 const HOST = read('../../components/business/analytics/AnalyticsWidgetHost.vue')
 const PINNED = read('../../components/business/analytics/AnalyticsPinnedSection.vue')
 const GUARDS = read('../../components/business/analytics/widgetGuards.ts')
@@ -59,41 +58,25 @@ function collectSources(dir: string, out: string[] = []): string[] {
 // ① AI 问数条
 // ---------------------------------------------------------------------------
 
-test('R117C-1 问数条为 40px 单行：图标 + 输入 + 提交 + 胶囊', () => {
-  assert.match(AI_BAR, /data-analytics-ai-bar/, '必须有问数条锚点')
-  // 第 117-B2 轮：44px → 40px（与 50px 指标条、28px 卡片头同一密度语言）
-  assert.match(AI_BAR, /height:\s*40px/, '问数条高度必须是 40px')
-  assert.match(AI_BAR, /data-ai-input/, '必须有输入框')
-  assert.match(AI_BAR, /data-ai-submit/, '必须有提交按钮')
-  assert.match(AI_BAR, /data-ai-chip/, '必须有推荐胶囊')
-  assert.match(AI_BAR, /@keydown\.enter\.prevent="submit"/, '回车必须能提交')
-  // 单行：不允许换行堆叠
-  assert.match(AI_BAR, /\.aib__bar\s*\{[\s\S]{0,200}display:\s*flex/, '必须是单行 flex')
+test('R117C-1 AI 问数条已下线（第 117-B7 轮）', () => {
+  // 第 117-C 轮引入的问数条（输入框 + 推荐胶囊 + 临时卡片）在第 117-B7 轮整体移除。
+  // 这里保留一条「不再存在」的锚点断言，防止后续改动把它又挂回来。
+  const shell = stripComments(SHELL)
+  assert.ok(!/AnalyticsAiBar/.test(shell), '工作台不得再渲染问数条')
+  assert.ok(!/data-analytics-ai-bar|data-ai-input|data-ai-submit|data-ai-chip/.test(shell), '不得残留问数条锚点')
 })
 
-test('R117C-2 推荐胶囊最多 3 条且文本截断（完整问句进 title）', () => {
-  assert.match(AI_BAR, /slice\(0, 3\)/, '胶囊最多 3 条')
-  assert.match(AI_BAR, /:title="q"/, '完整问句必须放在 title')
-  assert.match(AI_BAR, /slice\(0, 14\)/, '胶囊文本必须截断')
+test('R117C-2 推荐胶囊随问数条一起移除', () => {
+  const shell = stripComments(SHELL)
+  assert.ok(!/recommended_questions/.test(shell), '工作台不再消费推荐问句')
 })
 
-test('R117C-3 临时分析卡片：标题 / 来源徽标 / 结论 / 关闭（第 117-B5 轮收敛动作）', () => {
-  assert.match(AI_BAR, /data-ask-card/, '必须有临时卡片锚点')
-  assert.match(AI_BAR, /data-ask-title/, '必须展示建议标题')
-  assert.match(AI_BAR, /data-ask-source/, '必须展示来源徽标')
-  assert.match(AI_BAR, /AI 生成[\s\S]{0,40}规则生成|规则生成/, '徽标必须区分 AI / 规则')
-  assert.match(AI_BAR, /data-ask-summary/, '必须展示确定性结论')
-  assert.match(AI_BAR, /data-ask-close/, '必须有「关闭」')
-  // 第 117-B5 轮：固定与导出两个动作被移除，只保留关闭。
-  // 固定卡与主画布蓝图重复且不跟随问句语义；导出对一两句结论价值极低。
-  const clean = stripComments(AI_BAR)
-  assert.ok(!clean.includes('data-ask-pin'), '固定按钮已在 117-B5 移除')
-  assert.ok(!clean.includes('data-ask-export'), '导出按钮已在 117-B5 移除')
+test('R117C-3 临时分析卡片已随问数条移除', () => {
+  const shell = stripComments(SHELL)
+  assert.ok(!/data-ask-card|data-ask-title|data-ask-summary|data-ask-close/.test(shell), '不得残留临时卡片锚点')
 })
 
-test('R117C-4 临时卡片复用积木分发器（不自己画图）', () => {
-  assert.match(AI_BAR, /<AnalyticsWidgetHost/, '必须复用 AnalyticsWidgetHost')
-  assert.ok(!/echarts/.test(AI_BAR), '问数条不得直接操作 ECharts')
+test('R117C-4 积木分发器覆盖全部 6 种积木（问数条已下线，分发器仍保留）', () => {
   // 第 117-B4 轮：分发器改为先判 `ready`（widget/data 均可空）再按 `spec.type` 分发，
   // 断言跟着改到 `spec.type`，语义不变（仍要求覆盖全部 6 种积木）。
   assert.match(HOST, /spec\.type === 'period_compare'/, '分发器必须覆盖全部 6 种积木')
@@ -162,11 +145,12 @@ test('R117C-10 固定卡片可按 id 去重（同类型同维度只钉一次）'
 // ③ 蓝图抽屉
 // ---------------------------------------------------------------------------
 
-test('R117C-11 抽屉展示固定清单并可一键移除', () => {
+test('R117C-11 抽屉组件仍可展示固定清单（第 117-B7 轮：主页面不再挂载它）', () => {
   assert.match(DRAWER, /data-blueprint-pinned/, '必须有固定清单区块')
   assert.match(DRAWER, /data-blueprint-unpin/, '每条必须可移除')
   assert.match(DRAWER, /emit\('remove-pin', w\.id\)/, '移除必须上抛 id')
-  assert.match(SHELL, /@remove-pin="onRemovePin"/, '工作台必须处理移除')
+  // 第 117-B7 轮：AI 规划抽屉随「AI 规划」按钮一起从工作台卸载
+  assert.ok(!/AnalyticsBlueprintDrawer/.test(stripComments(SHELL)), '工作台不得再挂载蓝图抽屉')
 })
 
 test('R117C-12 重规划旁提供可选一句话偏好（不影响无参重规划）', () => {
@@ -285,13 +269,17 @@ test('R117C-18 全分析目录零硬编码色值（含新增 5 个文件）', ()
   }
 })
 
-test('R117C-19 标准入口导出问数与固定看板组件（含标准别名）', () => {
-  for (const name of ['AnalyticsAiBar', 'StandardAiAskBar', 'AnalyticsWidgetHost', 'AnalyticsPinnedSection']) {
+test('R117C-19 标准入口导出（第 117-B7 轮：问数条导出已删除）', () => {
+  for (const name of ['AnalyticsWidgetHost', 'AnalyticsPinnedSection']) {
     assert.match(
       STD_INDEX,
       new RegExp(`export\\s*\\{[^}]*\\b${name}\\b`),
       `standard/index.ts 必须导出 ${name}`,
     )
+  }
+  // 问数条与它的标准别名已随组件删除
+  for (const gone of ['AnalyticsAiBar', 'StandardAiAskBar']) {
+    assert.ok(!new RegExp(`\\b${gone}\\b`).test(stripComments(STD_INDEX)), `standard/index.ts 不得再导出 ${gone}`)
   }
 })
 test('R117C-20 图表宿主必须处理「数据先到、容器后挂」', () => {

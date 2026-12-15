@@ -60,9 +60,11 @@ function buildOption(): EChartsCoreOption {
     animationDuration: 400,
     animationDurationUpdate: 350,
     grid: { left: 4, right: 8, top: 26, bottom: 0, containLabel: true },
+    // 轴指示器改 `shadow`：只框住当前类目，不再画十字虚线 + Y 轴坐标值块（第 117-B7 轮）
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: 'cross', crossStyle: { color: p.axis } },
+      confine: true,
+      axisPointer: { type: 'shadow' },
     },
     // 图例靠左：右侧要留给右轴刻度，两者都放右上角会互相压字
     legend: {
@@ -86,11 +88,13 @@ function buildOption(): EChartsCoreOption {
         // 轴名交给卡片头 meta（「元 · 右轴用量」）：图内再写一次会与图例抢右上角
         axisLabel: { color: p.text, fontSize: 11, formatter: (v: number) => axisMoney(v) },
         splitLine: { lineStyle: { color: p.grid } },
+        axisPointer: { show: false },
       },
       {
         type: 'value',
         axisLabel: { color: p.text, fontSize: 11 },
         splitLine: { show: false },
+        axisPointer: { show: false },
       },
     ],
     series: [
@@ -149,5 +153,12 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.dw-chart { width: 100%; height: 100%; min-height: 180px; }
+.dw-chart { width: 100%; height: 100%; min-height: 180px;   /*
+    裁剪到容器内（第 117-B7 轮）：ECharts 的 tooltip 是绝对定位 div，
+    隐藏后（opacity:0）仍保留上次的宽度与坐标；容器变窄后它会停在
+    容器外、把页面撑出横向滚动条。tooltip 已设 confine（限制在图表内），
+    所以这里裁剪不会切掉任何可见内容。
+  */
+  overflow: hidden;
+}
 </style>

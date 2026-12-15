@@ -21,7 +21,8 @@ const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
 
 const DIR = path.resolve(HERE, '../../components/business/analytics')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
-const SCOPE_BAR = read('../../components/business/analytics/AnalyticsScopeBar.vue')
+// 第 117-B7 轮：视角胶囊条下线，视角选择并入工具栏的分组下拉（AnalyticsFilterBar）。
+const SCOPE_BAR = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
@@ -64,36 +65,36 @@ test('R117B3-1 一级胶囊过滤掉「历史记录」等非分析卡片', () =>
   assert.ok(hits >= 2, `一级与子分类都必须过滤，实际 ${hits} 处`)
 })
 
-test('R117B3-2 彻底删除「按分类下钻」下拉选择器', () => {
+test('R117B3-2 视角只有一条选择路径（第 117-B7 轮：分组下拉），不再有第二套下钻入口', () => {
   const code = stripComments(SCOPE_BAR)
-  assert.ok(!/t-select/.test(code), '视角条不得再放下拉选择器')
-  assert.ok(!/drillOptions|drillValue|onDrill/.test(code), '下钻下拉的数据与回调必须一并删除')
+  // B3 删掉的是「按分类下钻」这个**第二入口**；B7 把视角本身改成了一条分组下拉。
+  // 因此这里断言的是「只有一套选择路径」，而不是「不许有下拉」。
+  assert.ok(!/drillOptions|drillValue|onDrill/.test(code), '「按分类下钻」的数据与回调必须保持删除')
   assert.ok(!/按分类下钻/.test(code), '不得再有「按分类下钻」文案')
-  // 全局总览下第二段留空（靠右侧分类对比表点行下钻）
-  assert.match(code, /hasSecond\s*=\s*computed\(\(\)\s*=>\s*children\.value\.length > 0\)/,
-    '第二段只由「有子分类」决定')
+  assert.match(code, /group: card\.label/, '视角选择必须用分组表达层级（唯一路径）')
 })
 
 // ---------------------------------------------------------------------------
 // ② 6:6 网格与对齐
 // ---------------------------------------------------------------------------
 
-test('R117B3-3 主区与次级洞察同为 6:6（共用一条中缝）', () => {
+test('R117B3-3 图表区统一 6:6（第 117-B7 轮：主区与次级合并成一张网格）', () => {
   const code = stripComments(RENDERER)
-  // 两处都必须是对称两列
+  // B7 把「主区 6:6 + 次级 6:6」合并为一张 6:6 网格（宽表单独占整行）。
   const grids = (code.match(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/g) || []).length
-  assert.ok(grids >= 2, `主区与次级都必须 6:6，实际 ${grids} 处`)
+  assert.ok(grids >= 1, `必须有一张 6:6 图表网格，实际 ${grids} 处`)
   assert.ok(!/7fr 5fr/.test(code), '不得残留 7:5 比例')
-  // 两处 gap 必须一致（否则中缝宽度不同，仍然错位）
-  assert.ok((code.match(/gap:\s*12px/g) || []).length >= 2, '两行间距必须都是 12px')
+  assert.ok((code.match(/gap:\s*12px/g) || []).length >= 1, '网格间距必须 12px')
 })
 
 test('R117B3-4 画布预留滚动条槽位，卡片右边界与画布内容区齐平', () => {
   assert.match(SHELL, /scrollbar-gutter:\s*stable/, '画布必须预留滚动条槽位')
   // 第 117-B4 轮起：指标区不再对自身用 scrollbar-gutter（它不是滚动容器，
   // 用该属性会在无滚动条时硬留白）；改为按父级实测的 --ssa-gutter 精确补偿。
-  assert.match(STRIP, /padding-right:\s*calc\(16px \+ var\(--ssa-gutter, 0px\)\)/, '卡片区右侧必须按实测 gutter 补偿')
+  // 第 117-B7 轮：补偿从 .ms 上移到 .ssa__head（卡片区与工具栏共用同一口径）。
+  assert.match(SHELL, /calc\(16px \+ var\(--ssa-gutter, 0px\)\)/, '顶部区右侧必须按实测 gutter 补偿')
   assert.doesNotMatch(stripComments(STRIP), /scrollbar-gutter/, '卡片区不得再用 scrollbar-gutter')
+  assert.doesNotMatch(stripComments(STRIP), /padding-right:\s*calc/, '卡片区不再自己补偿 gutter（由父级统一给）')
 })
 
 test('R117B3-5 指标卡片 56px 双行：标签行 16px + 数值行 24px', () => {

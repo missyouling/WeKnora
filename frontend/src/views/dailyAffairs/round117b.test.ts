@@ -34,9 +34,11 @@ const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
 
 const DIR = path.resolve(HERE, '../../components/business/analytics')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
-const NAV = read('../../components/business/analytics/AnalyticsScopeBar.vue')
+// 第 117-B7 轮：视角胶囊条与双行控制头已合并为「一体化工具栏」——
+// 视角分组下拉、粒度、年份、口径与输出按钮都在 AnalyticsFilterBar 里。
+const NAV = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const CARD = read('../../components/business/analytics/AnalyticsCard.vue')
-const BAR = read('../../components/business/analytics/AnalyticsControlBar.vue')
+const BAR = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
 const PERIOD = read('../../components/business/analytics/widgets/PeriodCompareWidget.vue')
@@ -78,8 +80,8 @@ function collectSources(dir: string, out: string[] = []): string[] {
 
 test('R117B-1 标准入口导出工作台与全部子组件', () => {
   const required = [
-    'StandardSmartAnalytics', 'AnalyticsScopeBar', 'AnalyticsCard', 'AnalyticsDrillDrawer',
-    'AnalyticsControlBar',
+    // 第 117-B7 轮：`AnalyticsScopeBar` / `AnalyticsControlBar` 已下线并从导出移除。
+    'StandardSmartAnalytics', 'AnalyticsCard', 'AnalyticsDrillDrawer',
     'AnalyticsMetricStrip', 'BlueprintRenderer',
     'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'DualAxisMetricWidget',
     'DimensionRankWidget', 'BreakdownDonutWidget', 'LinkedCompareTableWidget',
@@ -141,17 +143,16 @@ test('R117B-4 异常格：0 项显示绿色「正常」且不可点，>0 显示�
 // ---------------------------------------------------------------------------
 
 test('R117B-5 主区 6:6 并排 + 次级 6:6 对称（第 117-B3 轮布局）', () => {
-  // 第 117-B3 轮：7:5 → 6:6，与次级洞察共用同一条中缝（上下三线笔直对齐）
-  assert.match(RENDERER, /\.bp__main\s*\{[\s\S]{0,200}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
-    '主区必须是 6:6 并排')
-  // 次级洞察仍是对称两列；只有一个时铺满
-  assert.match(RENDERER, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, '次级必须是 2 列对称')
-  assert.match(RENDERER, /is-full[\s\S]{0,160}grid-column:\s*span 2/, '单辅助位必须铺满两列')
-  // 槽位渲染顺序：主图 → 联动表 → 左右辅助
-  const iPrimary = RENDERER.indexOf('data-blueprint-slot="primary_12"')
-  const iTable = RENDERER.indexOf('data-blueprint-slot="table_12"')
-  const iLeft = RENDERER.indexOf('data-blueprint-slot="aux_left_6"')
-  assert.ok(iPrimary > 0 && iPrimary < iTable && iTable < iLeft, '渲染顺序必须是 主图 → 表 → 辅助')
+  // 第 117-B3 轮：7:5 → 6:6，与次级洞察共用同一条中缝（上下三线笔直对齐）。
+  // 第 117-B7 轮：主区与次级的隔离被打破 —— 所有图表卡统一进一张 6:6 网格，
+  // 宽表独占整行（12 列）。比例不变（仍 50/50），只是不再分「主区 / 次级」两段。
+  assert.match(RENDERER, /\.bp__grid\s*\{[\s\S]{0,200}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+    '图表区必须是 6:6 并排')
+  assert.match(RENDERER, /\.bp__cell\.is-full[\s\S]{0,80}grid-column:\s*span 2/, '单张图表必须铺满两列')
+  // 槽位渲染顺序：图表区（含主图） → 全宽宽表
+  const iPrimary = RENDERER.indexOf(':data-blueprint-slot="card.view.widget.slot"')
+  const iWide = RENDERER.indexOf('class="bp__wide"')
+  assert.ok(iPrimary > 0 && iPrimary < iWide, '渲染顺序必须是 图表区 → 全宽宽表')
   // 折行阈值必须是 1100（1280 下仍并排，这是本轮几何断言的前提）
   assert.match(RENDERER, /max-width:\s*1100px/, '折行阈值必须是 1100px')
 })
@@ -173,7 +174,9 @@ test('R117B-7 今年实心品牌柱 + 去年中性灰柱 + 同比虚折线 + 均
   assert.match(PERIOD, /type:\s*'line'[\s\S]{0,400}type:\s*'dashed'/, '同比必须是虚折线')
   assert.match(PERIOD, /markLine/, '必须叠加均值参考线')
   assert.match(PERIOD, /animationDuration:\s*400/, '必须有 400ms 过渡动效')
-  assert.match(PERIOD, /axisPointer:\s*\{\s*type:\s*'cross'/, '悬浮必须是十字准星')
+  // 第 117-B7 轮：十字准星改为阴影带（cross 会画出贯穿全图的横线 +
+  // 左右 Y 轴的蓝底坐标值块，随鼠标上下乱跑）。
+  assert.match(PERIOD, /axisPointer:\s*\{\s*type:\s*'shadow'/, '悬浮必须用阴影带而不是十字准星')
 })
 
 test('R117B-8 「剔除占比最高分类」开关由蓝图下发并触发重查', () => {
@@ -425,23 +428,26 @@ test('R117B-22 工作台是「单列纵向」：无左侧竖栏，控制头吸�
   assert.ok(!/192px/.test(SHELL.replace(/<!--[\s\S]*?-->/g, '')), '不得残留 192px 左栏宽度')
   assert.ok(!/ssa__nav|is-collapsed/.test(SHELL), '不得残留左栏 DOM 与折叠态')
   assert.match(SHELL, /data-analytics-workspace/, '必须有工作台锚点')
-  assert.match(SHELL, /AnalyticsControlBar/, '顶部必须有双行控制头')
+  // 第 117-B7 轮：双行控制头 → 4 张小卡 + 一体化工具栏（视角下拉并入工具栏）
+  assert.match(SHELL, /AnalyticsFilterBar/, '顶部必须有一体化工具栏')
   assert.match(SHELL, /\.ssa__scroll\s*\{[\s\S]{0,300}overflow-y:\s*auto/, '画布必须独立滚动')
-  assert.match(NAV, /data-analytics-scope-bar/, '视角胶囊条必须有锚点')
+  assert.match(NAV, /data-analytics-scope-select/, '视角分组下拉必须有锚点')
 })
 
-test('R117B-23 控制头双行各 32px（总高 ≤76px），且只有「AI 规划」是实心绿底（§10）', () => {
-  // 第 117-B2 轮：单行 44px → 双行各 32px（第 1 行视角胶囊，第 2 行筛选输出）
-  const rows = (BAR.match(/height:\s*32px/g) || []).length
-  assert.ok(rows >= 2, `控制头必须有两行 32px，实际匹配 ${rows} 处`)
+test('R117B-23 工具栏只有一个实心绿底（§10），且只保留「打印 / 生成报告」', () => {
+  // 第 117-B7 轮：AI 规划 / 导出 下线，实心主按钮由「生成报告」承担。
   const solid = (BAR.match(/theme="primary"\s+variant="base"/g) || []).length
   assert.equal(solid, 1, `实心主色按钮必须只有 1 个，实际 ${solid}`)
   const outline = (BAR.match(/variant="outline"/g) || []).length
-  assert.equal(outline, 3, `其余 3 个动作必须是描边按钮，实际 ${outline}`)
-  // 极简文案词典：导出 / 打印 / 生成报告（不再是「导出对比表」「生成图文报告」）
-  for (const label of ['AI 规划', '导出', '打印', '生成报告']) {
-    assert.ok(BAR.includes(label), `控制头必须有「${label}」`)
+  assert.equal(outline, 1, `其余 1 个动作必须是描边按钮，实际 ${outline}`)
+  // 极简文案词典：打印 / 生成报告（不再是「导出对比表」「生成图文报告」）
+  for (const label of ['打印', '生成报告']) {
+    assert.ok(BAR.includes(label), `工具栏必须有「${label}」`)
   }
+  // AI 规划与导出已下线（第 117-B7 轮）—— 注释里会解释「为什么移除」，只查代码体
+  assert.ok(!stripComments(BAR).includes('AI 规划'), '不得再出现「AI 规划」按钮')
+  assert.ok(!stripComments(BAR).includes('data-analytics-ai-plan'), 'AI 规划按钮锚点必须已删除')
+  assert.ok(!stripComments(BAR).includes('data-analytics-export'), '导出按钮锚点必须已删除')
   assert.ok(!BAR.includes('导出对比表'), '不得再用「导出对比表」')
   assert.ok(!BAR.includes('生成图文报告'), '不得再用「生成图文报告」')
 })
@@ -463,7 +469,8 @@ test('R117B-25 蓝图会话缓存 + 聚合与布局同源（widgets_override）'
 })
 
 test('R117B-26 蓝图抽屉与异常抽屉尺寸：420px / 480px', () => {
-  assert.match(BLUEPRINT_DRAWER, /size="420px"/, '蓝图抽屉必须 420px')
+  assert.match(BLUEPRINT_DRAWER, /size="420px"/, '蓝图抽屉组件仍为 420px（第 117-B7 轮起主页面不再挂载它）')
   assert.match(EX_DRAWER, /size="480px"/, '异常抽屉必须 480px')
-  assert.match(SHELL, /ws\.regenerateBlueprint/, '重规划必须走工作台动作')
+  // 第 117-B7 轮：AI 规划抽屉与「重新规划」入口已随工具栏按钮一起下线
+  assert.ok(!/regenerateBlueprint/.test(SHELL), '工作台不得再接重新规划动作')
 })

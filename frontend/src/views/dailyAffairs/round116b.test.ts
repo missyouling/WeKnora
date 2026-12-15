@@ -93,8 +93,12 @@ test('R116B-4 旧版固定专项视图已移除，改为蓝图驱动', () => {
   assert.ok(!PANEL.includes('专项对比分析'), '不得再有「专项对比分析」')
   assert.ok(!/viewMode/.test(PANEL), '适配层不得再有自算的视图模式判定')
   assert.ok(!/const viewMode = computed/.test(PANEL), '视图模式已由蓝图槽位取代')
-  assert.match(RENDERER, /primary_12[\s\S]*table_12[\s\S]*aux_left_6[\s\S]*aux_right_6/,
-    '渲染器必须实现 4 个受控槽位')
+  // 第 117-B7 轮：图表卡改为 `v-for` 遍历（槽位名由数据传入），因此这里改为
+  // 断言渲染器仍按 4 个受控槽位取数（主图 / 表 / 左辅 / 右辅）。
+  for (const slot of ["primary_12", "aux_left_6", "aux_right_6"]) {
+    assert.ok(RENDERER.includes(`'${slot}'`), `渲染器必须仍消费槽位 ${slot}`)
+  }
+  assert.ok(RENDERER.includes('data-blueprint-slot="table_12"'), '宽表槽位必须是 table_12')
 })
 
 test('R116B-5 构成环形禁用 ECharts 内部 legend，排行独立限高滚动', () => {
@@ -183,8 +187,9 @@ test('R116B-15 分析中台零硬编码色值', () => {
 test('R116B-16 积木统一走密度专用卡片壳 AnalyticsCard（第 117-B2 轮）', () => {
   // 旧版用 StandardChartCard（16/20px 内边距 + 两行头）。分析页同屏 6 图 + 1 表，
   // 那套呼吸感会把首屏吃掉；本轮改用密度专用的 AnalyticsCard（12px 16px + 28px 单行头）。
+  // 第 117-B7 轮：图表卡（v-for）+ 宽表卡 两处模板，运行时渲染 2~5 张卡
   const cards = (RENDERER.match(/<AnalyticsCard/g) || []).length
-  assert.ok(cards >= 3, `渲染器应至少渲染 3 个分析卡（主图/表/辅助），实际 ${cards}`)
+  assert.ok(cards >= 2, `渲染器至少渲染两处卡片模板（图表 + 宽表），实际 ${cards}`)
   assert.match(CARD, /padding:\s*12px 16px/, '卡片内边距必须是 12px 16px')
   assert.match(CARD, /height:\s*28px/, '卡片头必须是 28px 单行')
   assert.match(CARD, /data-chart-card/, '必须保留 data-chart-card 锚点（既有 E2E 依赖）')

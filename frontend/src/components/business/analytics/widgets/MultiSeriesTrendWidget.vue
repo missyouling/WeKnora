@@ -106,7 +106,9 @@ function buildOption(): EChartsCoreOption {
     grid: { left: 4, right: 8, top: 8, bottom: 0, containLabel: true },
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: 'cross', crossStyle: { color: p.axis } },
+      confine: true,
+      // 折线图用 `line`（竖向指示线）；同样不画 Y 轴坐标值块（第 117-B7 轮）
+      axisPointer: { type: 'line' },
       // 自定义 formatter：既要金额，也要「占当月合计的比例」。
       //
       // 字号不写死像素：formatter 产出的是**内联 HTML 字符串**，拿不到 scoped CSS，
@@ -149,6 +151,7 @@ function buildOption(): EChartsCoreOption {
       type: 'value',
       axisLabel: { color: p.text, fontSize: 11, formatter: (v: number) => axisMoney(v) },
       splitLine: { lineStyle: { color: p.grid } },
+      axisPointer: { show: false },
     },
     series: series.map((s) => ({
       name: s.name,
@@ -229,5 +232,12 @@ onBeforeUnmount(() => {
   background: var(--td-bg-color-container);
   border-color: var(--td-brand-color);
 }
-.ms-chart { flex: 1; min-height: 140px; width: 100%; }
+.ms-chart { flex: 1; min-height: 140px; width: 100%;   /*
+    裁剪到容器内（第 117-B7 轮）：ECharts 的 tooltip 是绝对定位 div，
+    隐藏后（opacity:0）仍保留上次的宽度与坐标；容器变窄后它会停在
+    容器外、把页面撑出横向滚动条。tooltip 已设 confine（限制在图表内），
+    所以这里裁剪不会切掉任何可见内容。
+  */
+  overflow: hidden;
+}
 </style>

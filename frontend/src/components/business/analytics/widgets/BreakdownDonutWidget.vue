@@ -19,23 +19,37 @@
 <template>
   <div class="bd-widget">
     <div ref="el" class="bd-chart" data-breakdown-donut-chart />
-    <div class="bd-legend" data-breakdown-legend>
-      <button
-        v-for="(item, i) in items" :key="`${item.name}-${i}`" type="button"
-        class="bd-row" :class="{ 'is-active': i === activeIndex }"
-        :data-breakdown-row="i"
-        :title="`${item.name} · ${item.count} 张`"
-        @click="emit('select', i)"
-        @mouseenter="onRowEnter(i)"
-        @mouseleave="onRowLeave"
-        @focus="onRowEnter(i)"
-        @blur="onRowLeave"
-      >
-        <span class="bd-dot" :style="{ background: sliceColor(i) }" />
-        <span class="bd-name">{{ item.name }}</span>
-        <span class="bd-amount">{{ fmtMoney(item.amount) }}</span>
-        <span class="bd-ratio">{{ fmtPct(item.ratio) }}</span>
-      </button>
+    <div class="bd-legend-wrap">
+      <!--
+        表头（第 117-B7 轮）：`分类 | 金额 | 占比`。
+
+        上一版列表没有表头，读者要靠数字的形状去猜「右边这两列是金额还是占比」；
+        加上表头后三列语义自明，也让列宽分配有据可依（金额列右对齐、占比列窄列）。
+      -->
+      <div class="bd-head" data-breakdown-head>
+        <span class="bd-head__dot" aria-hidden="true" />
+        <span class="bd-head__name">分类</span>
+        <span class="bd-head__amount">金额</span>
+        <span class="bd-head__ratio">占比</span>
+      </div>
+      <div class="bd-legend" data-breakdown-legend>
+        <button
+          v-for="(item, i) in items" :key="`${item.name}-${i}`" type="button"
+          class="bd-row" :class="{ 'is-active': i === activeIndex }"
+          :data-breakdown-row="i"
+          :title="`${item.name} · ${item.count} 张`"
+          @click="emit('select', i)"
+          @mouseenter="onRowEnter(i)"
+          @mouseleave="onRowLeave"
+          @focus="onRowEnter(i)"
+          @blur="onRowLeave"
+        >
+          <span class="bd-dot" :style="{ background: sliceColor(i) }" />
+          <span class="bd-name">{{ item.name }}</span>
+          <span class="bd-amount">{{ fmtMoney(item.amount) }}</span>
+          <span class="bd-ratio">{{ fmtPct(item.ratio) }}</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -92,35 +106,30 @@ function buildOption(): EChartsCoreOption {
     animationDurationUpdate: 350,
     // 必须关闭内置 legend：它会自撑高度并压住扇区。
     legend: { show: false },
-    tooltip: {
-      trigger: 'item',
-      // confine: true 把提示框限制在画布边界内（第 117-B5 轮）。
-      //
-      // 真机问题：悬浮右侧列表最下面几行（如「气费发票」）时，ECharts 默认
-      // 把 tooltip 放在指针下方，而指针已接近卡片底边 —— 提示框被卡片
-      // `overflow:hidden` 裁掉一半，用户只看到一行残字。
-      // confine 让 ECharts 自动翻转/夹取到画布内，任何位置都完整可见。
-      confine: true,
-      formatter: (params: any) => {
-        const v = Number(params?.value) || 0
-        const pct = Number(params?.percent) || 0
-        return `${params?.name || ''}<br/>${fmtMoney(v)} 元 · ${pct.toFixed(1)}%`
-      },
-    },
+    /*
+      浮窗彻底关闭（第 117-B7 轮）。
+
+      环形图本身已经有「激活扇区引线标签」给出名称 + 金额 + 占比，
+      再弹一个白色浮窗就是同一信息的第二份表达 —— 而且浮窗会盖住圆环
+      与旁边列表（真机截图里它正好压在扇区上）。关掉后：
+        · 悬停扇区 → 扇区高亮 + 引线标签；
+        · 悬停右侧行 → 对应扇区高亮并引线；
+      信息不缺，遮挡消失。
+    */
+    tooltip: { show: false },
     series: [
       {
         type: 'pie',
         /*
-          半径与圆心（第 117-B6 轮收紧）。
+          半径与圆心（第 117-B7 轮：并入宽表卡后放大）。
 
-          上一版 `['52%','78%'] + center 50%/50%`：外径 78% 意味着环的外沿
-          距画布边缘只剩 22%，而激活扇区还要向外引出 labelLine（8+10px）——
-          顶部与底部的引线文字被卡片 `overflow:hidden` 裁掉。
-          现在外径收到 58%（留出 42% 的引线空间），圆心下移到 52%
-          （视觉重心略低于几何中心，因为引线标签在上下不对称增长）。
+          第 117-B6 轮为了给引线留空间，把外径收到 58% —— 在当时 190px
+          高的辅助卡里是对的，但并进宽表卡（240px 高、整行宽）后环显得偏小。
+          现在外径放到 70%、内径 46%（环更厚更饱满），圆心回正 50%/50%：
+          引线仍有余量（30% ≈ 36px > labelLine 18px + 文字一行高）。
         */
-        radius: ['38%', '58%'],
-        center: ['50%', '52%'],
+        radius: ['46%', '70%'],
+        center: ['50%', '50%'],
         avoidLabelOverlap: true,
         // 引导线标签（第 117-B5 轮）：
         //
@@ -206,6 +215,20 @@ function onRowLeave() {
 
 watch(() => props.data, render, { deep: true, immediate: true, flush: 'post' })
 
+/**
+ * 供父级在「切到饼图视图」后立刻触发一次重算（第 117-B7 轮）。
+ *
+ * 切换用的是 v-if（重新挂载），正常路径下 ResizeObserver 会接住；
+ * 但稳态下容器宽度可能刚好没变化、不触发 resize 回调，
+ * 这里显式给一个入口，保证首帧就是饱满尺寸（零白屏）。
+ */
+function resize() {
+  const inst = host.instance()
+  if (inst && !inst.isDisposed()) inst.resize()
+}
+
+defineExpose({ resize })
+
 onBeforeUnmount(() => {
   const inst = host.instance()
   inst?.off('click')
@@ -227,17 +250,59 @@ function fmtPct(v: number): string {
 </script>
 
 <style scoped>
+/*
+  布局（第 117-B7 轮：并入宽表卡后居中收束）。
+
+  合并到整行宽的表格卡后，若仍按 0.86:1.14 铺满 1500px，
+  圆环会被拉到 600px 宽、列表也被拉得极长 —— 两者都显得空。
+  现在给整体一个 `max-width: 920px` 并居中：圆环大而饱满、
+  列表紧凑耐读，左右留白对称。
+*/
 .bd-widget {
   display: grid;
   grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
-  gap: 12px;
+  gap: 20px;
   height: 100%;
   min-height: 0;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
 }
 .bd-chart { width: 100%; height: 100%; min-height: 150px; }
-.bd-legend {
+
+/* 图例容器：表头 + 滚动列表（表头不随列表滚动） */
+.bd-legend-wrap {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   height: 100%;
+}
+
+/*
+  表头行（第 117-B7 轮）：`分类 | 金额 | 占比`。
+
+  列宽与数据行共用同一套轨道（8px 圆点 / 名称 / 金额 76px / 占比 44px），
+  这样表头字与下方数字在像素上逐列对齐 —— 不是「大概齐」。
+  金额与占比都右对齐（tabular-nums），读者从下往上扫一列数字不会错位。
+*/
+.bd-head {
+  display: grid;
+  grid-template-columns: 8px minmax(64px, 1fr) 76px 44px;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--td-component-stroke);
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-placeholder);
+}
+.bd-head__amount,
+.bd-head__ratio { text-align: right; }
+
+.bd-legend {
+  min-height: 0;
+  flex: 1;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -260,7 +325,7 @@ function fmtPct(v: number): string {
 }
 .bd-row {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto auto;
+  grid-template-columns: 8px minmax(64px, 1fr) 76px 44px;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -302,8 +367,13 @@ function fmtPct(v: number): string {
 .bd-amount,
 .bd-ratio {
   font-size: 11px;
+  line-height: 1;
   color: var(--td-text-color-secondary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.bd-ratio { min-width: 40px; text-align: right; color: var(--td-text-color-placeholder); }
+.bd-amount { text-align: right; }
+.bd-ratio { text-align: right; color: var(--td-text-color-placeholder); }
 </style>

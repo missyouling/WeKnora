@@ -22,15 +22,15 @@ const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
 
 const DIR = path.resolve(HERE, '../../components/business/analytics')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
-const SCOPE_BAR = read('../../components/business/analytics/AnalyticsScopeBar.vue')
-const BAR = read('../../components/business/analytics/AnalyticsControlBar.vue')
+// 第 117-B7 轮：视角胶囊条与双行控制头合并为「一体化工具栏」（AnalyticsFilterBar）。
+const SCOPE_BAR = read('../../components/business/analytics/AnalyticsFilterBar.vue')
+const BAR = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
 const CARD = read('../../components/business/analytics/AnalyticsCard.vue')
 const TABLE = read('../../components/business/analytics/widgets/LinkedCompareTableWidget.vue')
 const RANK = read('../../components/business/analytics/widgets/DimensionRankWidget.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
-const AI_BAR = read('../../components/business/analytics/AnalyticsAiBar.vue')
 const DRILL = read('../../components/business/analytics/overlays/AnalyticsDrillDrawer.vue')
 const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
 const STD_INDEX = read('../../components/business/standard/index.ts')
@@ -70,58 +70,50 @@ test('R117B2-1 彻底移除嵌套左侧竖栏（192px / ssa__nav / 折叠态全�
   assert.match(code, /data-analytics-workspace/, '必须保留工作台锚点')
 })
 
-test('R117B2-2 顶部控制头为双行：视角胶囊 32px + 筛选输出 32px（总高 ≤76px）', () => {
-  const rows = (BAR.match(/height:\s*32px/g) || []).length
-  assert.ok(rows >= 2, `控制头必须有两行 32px，实际 ${rows} 处`)
-  // 容器上下各 5px + 两行 32 + 底边 1 = 75px ≤ 76
-  assert.match(BAR, /padding:\s*5px 16px 5px/, '控制头上下内边距必须 5px（保证总高 ≤76px）')
-  assert.match(BAR, /border-bottom:\s*1px solid var\(--td-component-stroke\)/, '底边必须只有 1px 细线')
-  assert.ok(!/box-shadow/.test(stripComments(BAR)), '控制头不得有阴影')
-  assert.match(BAR, /AnalyticsScopeBar/, '第 1 行必须是水平视角胶囊条')
+test('R117B2-2 顶部两层：4 张小卡 56px + 一体化工具栏 36px（第 117-B7 轮）', () => {
+  // 第 117-B7 轮：三层 → 两层（视角胶囊并入工具栏的分组下拉）
+  assert.match(STRIP, /height:\s*56px/, '指标小卡必须 56px')
+  assert.match(BAR, /height:\s*36px/, '工具栏必须 36px')
+  assert.ok(!/box-shadow/.test(stripComments(BAR)), '工具栏不得有阴影')
+  assert.match(SHELL, /<AnalyticsMetricStrip/, '第 1 层必须是 4 张指标小卡')
+  assert.match(SHELL, /<AnalyticsFilterBar/, '第 2 层必须是一体化工具栏')
+  // 视角胶囊整行不得再出现
+  assert.ok(!/AnalyticsScopeBar/.test(stripComments(SHELL)), '不得再渲染视角胶囊行')
 })
 
-test('R117B2-3 视角胶囊条：一级 + 1px 竖线 + 子分类，横向滚动绝不折行', () => {
-  assert.match(SCOPE_BAR, /data-analytics-scope-bar/, '必须有胶囊条锚点')
-  assert.match(SCOPE_BAR, /height:\s*32px/, '胶囊条必须 32px')
-  // 单行横向滚动
-  assert.match(SCOPE_BAR, /flex-wrap:\s*nowrap/, '必须禁止折行（否则控制头被撑成两行）')
-  assert.match(SCOPE_BAR, /overflow-x:\s*auto/, '超宽必须横向滚动')
-  // 1px 竖线分隔两段
-  assert.match(SCOPE_BAR, /\.sv__divider[\s\S]{0,200}width:\s*1px/, '必须有 1px 竖线分隔')
+test('R117B2-3 视角分组下拉：表达两级树、键直接透传、过滤非分析卡', () => {
+  assert.match(SCOPE_BAR, /data-analytics-scope-select/, '必须有视角下拉锚点')
+  assert.match(SCOPE_BAR, /:clearable="false"|:clearable='false'/, '视角下拉必须禁清空')
+  assert.match(SCOPE_BAR, /group: card\.label/, '必须用分组表达「一级卡 → 子分类」层级')
   // 键直接透传后端下发的 scope_key（不自行拼接）
-  assert.match(SCOPE_BAR, /:data-scope-key="top\.key"/, '一级胶囊必须直接使用接口下发的键')
-  assert.match(SCOPE_BAR, /:data-scope-key="child\.key"/, '子分类胶囊必须直接使用接口下发的键')
+  assert.match(SCOPE_BAR, /value: k\.key/, '选项必须直接使用接口下发的键')
+  // 只查「是否用字符串拼前缀」的写法（反引号模板拼接）
   assert.ok(!/'card:'|`card:\$\{/.test(SCOPE_BAR), '前端不得自行拼接 card: 前缀')
-  // 第 117-B3 轮：删除「按分类下钻」下拉（全局下钻改由右侧分类对比表点行完成）
-  // 注释里解释「为什么删掉按分类下钻」不算违规，只查代码体
-  assert.ok(!/按分类下钻/.test(stripComments(SCOPE_BAR)), '不得再有「按分类下钻」下拉')
-  assert.ok(!/t-select/.test(SCOPE_BAR), '视角条不得再放下拉选择器')
   // 历史记录等非分析卡片必须被过滤
   assert.match(SCOPE_BAR, /isAnalyticCard/, '必须过滤非分析卡片')
-  assert.ok(!/历史记录/.test(stripComments(SCOPE_BAR).replace(/\/历史记录\//g, '')), '不得把历史记录渲染成胶囊')
+  assert.ok(!/历史记录/.test(stripComments(SCOPE_BAR).replace(/\/历史记录\//g, '')), '不得把历史记录放进视角下拉')
 })
 
 // ---------------------------------------------------------------------------
 // ② 7:5 主区 + 次级 6:6
 // ---------------------------------------------------------------------------
 
-test('R117B2-4 主分析区 6:6 左右并排，次级洞察 6:6 对称', () => {
-  assert.match(RENDERER, /\.bp__main\s*\{[\s\S]{0,220}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
-    '主区必须是 6:6（与次级同一条中缝）')
-  assert.match(RENDERER, /\.bp__main\s*\{[\s\S]{0,260}gap:\s*12px/, '主区间距必须是 12px')
-  assert.match(RENDERER, /\.bp__aux\s*\{[\s\S]{0,200}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, '次级必须是 6:6')
-  // 单辅助位铺满（不留空洞）
-  assert.match(RENDERER, /\.bp__aux-cell\.is-full\s*\{[\s\S]{0,80}grid-column:\s*span 2/, '单辅助位必须铺满')
-  // 主图 240 内画布 + 次级 190
-  assert.match(RENDERER, /:height="240"/, '主图/联动表内画布必须 240px')
-  assert.match(RENDERER, /:height="190"/, '次级洞察内画布必须 190px')
+test('R117B2-4 图表区 6:6 并排，宽表独占整行（第 117-B7 轮）', () => {
+  assert.match(RENDERER, /\.bp__grid\s*\{[\s\S]{0,260}grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+    '图表区必须是 6:6')
+  assert.match(RENDERER, /\.bp__grid\s*\{[\s\S]{0,260}gap:\s*12px/, '图表区间距必须是 12px')
+  assert.match(RENDERER, /\.bp__cell\.is-full\s*\{[\s\S]{0,80}grid-column:\s*span 2/, '单张图表必须铺满')
+  // 宽表独占一整行（12 列）：不再与图表并排
+  assert.match(RENDERER, /\.bp__wide\s*\{[\s\S]{0,120}display:\s*flex/, '宽表必须独占一整行')
+  // 所有卡片统一 240px 内画布（同一行内等高）
+  assert.match(RENDERER, /:height="240"/, '卡片内画布必须 240px')
 })
 
 test('R117B2-5 折行阈值 1100px（1280 下仍并排）', () => {
   assert.match(RENDERER, /@media \(max-width:\s*1100px\)/, '折行阈值必须是 1100px')
   const fold = RENDERER.slice(RENDERER.indexOf('@media (max-width: 1100px)'))
-  assert.match(fold, /\.bp__main\s*\{[\s\S]{0,120}grid-template-columns:\s*minmax\(0, 1fr\)/, '折行后主区必须单列')
-  assert.match(fold, /\.bp__aux\s*\{[\s\S]{0,120}grid-template-columns:\s*minmax\(0, 1fr\)/, '折行后次级必须单列')
+  assert.match(fold, /\.bp__grid\s*\{[\s\S]{0,120}grid-template-columns:\s*minmax\(0, 1fr\)/, '折行后图表区必须单列')
+  assert.match(fold, /\.bp__cell\.is-full\s*\{[\s\S]{0,80}grid-column:\s*span 1/, '折行后铺满态必须退回单列')
   // 不允许出现 1320/1440 的提前折行（那会让 1280 掉成单列，几何断言失效）
   assert.ok(!/@media \(max-width: 1320px\)[\s\S]{0,200}grid-template-columns/.test(RENDERER),
     '不得在 1320px 提前折行')
@@ -149,9 +141,10 @@ test('R117B2-7 渲染器不再给卡片传副标题（副标题只允许单行 m
   const code = stripComments(RENDERER)
   assert.ok(!/subtitle/i.test(code), '渲染器不得再传 subtitle（单行 meta 取代）')
   assert.ok(!/StandardChartCard/.test(code), '渲染器不得再使用两行头的 StandardChartCard')
-  // 卡片数：主图 + 表 + 最多 2 个辅助
+  // 卡片数：第 117-B7 轮起是「一个 v-for 的图表卡」+「一个宽表卡」两处模板
+  // （图表卡在运行时按 chartCards 渲染 1~4 张）
   const cards = (code.match(/<AnalyticsCard/g) || []).length
-  assert.ok(cards >= 3, `渲染器至少渲染 3 个分析卡，实际 ${cards}`)
+  assert.ok(cards >= 2, `渲染器至少有两处卡片模板（图表 + 宽表），实际 ${cards}`)
 })
 
 test('R117B2-8 联动表精简为 4 列（期间/本期/同期/同比，分类与车牌模式各有 4 列）', () => {
@@ -226,8 +219,9 @@ test('R117B2-12 粒度统一 2 字：按月 / 按季 / 半年 / 按年', () => {
   assert.match(API, /case 'half_year':\s*return '半年'/, 'granularityLabel 必须返回「半年」')
 })
 
-test('R117B2-13 输出按钮与开关文案：导出 / 打印 / 生成报告 / 同比 / 不含电费', () => {
-  for (const label of ['AI 规划', '导出', '打印', '生成报告', '同比']) {
+test('R117B2-13 输出按钮与开关文案：打印 / 生成报告 / 同比 / 不含电费', () => {
+  // 第 117-B7 轮：AI 规划 / 导出 两个按钮已下线
+  for (const label of ['打印', '生成报告', '同比']) {
     assert.ok(BAR.includes(label), `控制头必须有「${label}」`)
   }
   // 旧文案必须全部消失（title 提示里的「叠加去年同期数据」是 aria 说明，不含「同比去年」）
@@ -291,7 +285,7 @@ test('R117B2-16 全分析目录零硬编码色值（新增 3 个文件同样合�
 test('R117B2-17 新增组件的所有颜色走 --td-* 令牌', () => {
   for (const [name, src] of [
     ['AnalyticsCard', CARD],
-    ['AnalyticsScopeBar', SCOPE_BAR],
+    ['AnalyticsMetricStrip', STRIP],
     ['AnalyticsDrillDrawer', DRILL],
   ] as const) {
     const code = stripComments(src)
@@ -353,24 +347,21 @@ test('R117B2-21 设计基准已落盘：.interface-design/system.md 含密度铁
   assert.match(SYSTEM_MD, /前5占/, '必须固化「前5占」文案')
 })
 
-test('R117B2-22 标准入口导出新增组件（含旧名兼容别名）', () => {
-  for (const name of ['AnalyticsCard', 'AnalyticsScopeBar', 'AnalyticsDrillDrawer']) {
+test('R117B2-22 标准入口导出（第 117-B7 轮已移除已下线的胶囊条 / 控制头 / 问数条）', () => {
+  for (const name of ['AnalyticsCard', 'AnalyticsDrillDrawer', 'AnalyticsFilterBar']) {
     assert.match(STD_INDEX, new RegExp(`export\\s*\\{[^}]*\\b${name}\\b`), `standard/index.ts 必须导出 ${name}`)
   }
-  // 旧引用不破：AnalyticsScopeNav 指向新的水平胶囊条
-  assert.match(STD_INDEX, /AnalyticsScopeNav \} from '\.\.\/analytics\/AnalyticsScopeBar\.vue'/,
-    '必须保留 AnalyticsScopeNav 兼容别名（指向胶囊条）')
+  // 第 117-B7 轮：三个已下线组件的导出必须一并删除（否则构建期就会引用不存在的文件）
+  for (const gone of ['AnalyticsScopeBar', 'AnalyticsScopeNav', 'AnalyticsControlBar', 'AnalyticsAiBar', 'StandardAiAskBar']) {
+    assert.ok(!new RegExp(`\\b${gone}\\b`).test(stripComments(STD_INDEX)), `standard/index.ts 不得再导出 ${gone}`)
+  }
 })
 
-test('R117B2-23 AI 问数条压到 40px，临时卡片头同款 28px 单行', () => {
-  assert.match(AI_BAR, /height:\s*40px/, '问数条必须 40px（≤56 门槛留余量）')
-  assert.match(AI_BAR, /\.aib__card-head\s*\{[\s\S]{0,220}height:\s*28px/, '临时卡片头必须 28px 单行')
-  assert.match(AI_BAR, /padding:\s*12px 16px/, '临时卡片内边距必须 12px 16px')
-  // 第 117-B5 轮：动作从「固定 + 导出 + 关闭」收敛为「只有关闭」。
-  // 理由见 AnalyticsAiBar 卡片头注释：固定卡与主画布蓝图重复且不跟随问句语义，
-  // 导出对一两句结论价值极低。结论区仍必须在。
-  assert.ok(AI_BAR.includes('data-ask-close'), '临时卡片必须有 data-ask-close')
-  assert.ok(AI_BAR.includes('data-ask-summary'), '临时卡片必须有 data-ask-summary')
-  assert.ok(!stripComments(AI_BAR).includes('data-ask-pin'), '固定按钮已在 117-B5 移除')
-  assert.ok(!stripComments(AI_BAR).includes('data-ask-export'), '导出按钮已在 117-B5 移除')
+test('R117B2-23 AI 问数条已下线（第 117-B7 轮）', () => {
+  // 第 117-B7 轮：问数输入条与临时问数卡片从工作台画布彻底移除，
+  // 组件文件与导出也一并删除（避免死代码）。
+  const shellCode = stripComments(SHELL)
+  assert.ok(!/AnalyticsAiBar/.test(shellCode), '工作台不得再渲染 AI 问数条')
+  assert.ok(!/data-ai-input|data-ai-submit|data-ask-card/.test(shellCode), '不得残留问数条锚点')
+  assert.ok(!/ws\.ask\(/.test(shellCode), '工作台不得再接问数动作')
 })

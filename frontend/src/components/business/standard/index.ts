@@ -144,17 +144,18 @@ export { default as StandardChartCard } from '../StandardChartCard.vue'
  */
 export { default as StandardSmartAnalytics } from '../analytics/StandardSmartAnalytics.vue'
 
-/** 水平视角胶囊条（第 117-B2 轮取代 192px 竖栏；一级卡片 + 子分类，横向滚动）。 */
-export { default as AnalyticsScopeBar } from '../analytics/AnalyticsScopeBar.vue'
-
-/** 兼容别名：旧代码若仍引用 `AnalyticsScopeNav`，指向新的水平胶囊条。 */
-export { default as AnalyticsScopeNav } from '../analytics/AnalyticsScopeBar.vue'
-
-/** 双行吸顶控制头（第 1 行视角胶囊 32px + 第 2 行筛选输出 32px，总高 ≤76px）。 */
-export { default as AnalyticsControlBar } from '../analytics/AnalyticsControlBar.vue'
+/*
+  第 117-B7 轮移除：`AnalyticsScopeBar`（水平视角胶囊条）、别名 `AnalyticsScopeNav`、
+  以及两行合一的 `AnalyticsControlBar`。
+  视角选择并入工具栏的「分组下拉」——胶囊条与下拉是同一件事的两种表达，
+  并存会让用户犹豫该点哪个；删除后 `standard/index.ts` 不再导出这三个组件。
+*/
 
 /** 50px 扁平指标条（4 格 + 异常抽屉入口）。 */
 export { default as AnalyticsMetricStrip } from '../analytics/AnalyticsMetricStrip.vue'
+
+/** 一体化工具栏（视角分组下拉 + 粒度/年份/口径 + 打印/生成报告；第 117-B7 轮）。 */
+export { default as AnalyticsFilterBar } from '../analytics/AnalyticsFilterBar.vue'
 
 /** 分析密度专用卡片容器（28px 单行头 / 12px 16px 内边距 / 零阴影）。 */
 export { default as AnalyticsCard } from '../analytics/AnalyticsCard.vue'
@@ -180,16 +181,10 @@ export { default as AnalyticsReportDialog } from '../analytics/overlays/Analytic
 // AI 问数与固定看板（第 117-C 轮新增）
 // ---------------------------------------------------------------------------
 
-/**
- * AI 问数探索条（44px 单行）+ 就地展开的临时分析卡。
- *
- * 铁律：本组件只负责「问」与「展示」，不画图、不算钱 ——
- * 图表交给 `AnalyticsWidgetHost`，数字与结论全部来自后端库内聚合。
- */
-export { default as AnalyticsAiBar } from '../analytics/AnalyticsAiBar.vue'
-
-/** `AnalyticsAiBar` 的标准别名（新页面按 Standard* 命名接入，避免命名债）。 */
-export { default as StandardAiAskBar } from '../analytics/AnalyticsAiBar.vue'
+/*
+  第 117-B7 轮移除 `AnalyticsAiBar`（AI 问数条）与别名 `StandardAiAskBar`：
+  问数条与临时分析卡已从工作台画布彻底下线。
+*/
 
 /** 积木分发器：`widget.type` → 6 个标准积木之一（三处区块共用同一份映射）。 */
 export { default as AnalyticsWidgetHost } from '../analytics/AnalyticsWidgetHost.vue'

@@ -26,7 +26,9 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 
 const MGMT = read('./InvoiceManagement.vue')
 const PANEL = read('./InvoiceAnalyticsPanel.vue')
-const CONTROL_BAR = read('../../components/business/analytics/AnalyticsControlBar.vue')
+// 第 117-B7 轮：`AnalyticsControlBar` 已拆解为 `AnalyticsFilterBar`（一体化工具栏），
+// 粒度 / 年份 / 口径都迁到它身上；断言改成读新文件。
+const CONTROL_BAR = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const METRIC_STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
 const KPI_CARD = read('../../components/business/StandardAnalyticsKpiCard.vue')
@@ -78,7 +80,9 @@ test('R116-2 standard/index.ts 覆盖全部已定型中台组件', () => {
     'StandardTransferDialog', 'StandardEmptyState', 'StandardKbWizard',
     'StandardSourceFieldPicker', 'StandardAnalyticsKpiCard', 'StandardChartCard',
     // 第 117-B 轮新增的分析中台组件
-    'StandardSmartAnalytics', 'AnalyticsScopeNav', 'AnalyticsControlBar',
+    // 第 117-B7 轮：`AnalyticsScopeNav`（视角胶囊）与 `AnalyticsControlBar`
+    // 已随「视角分组下拉并入工具栏」一起下线（组件与导出都已删除）。
+    'StandardSmartAnalytics',
     'AnalyticsMetricStrip', 'BlueprintRenderer',
     'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'DualAxisMetricWidget',
     'DimensionRankWidget', 'BreakdownDonutWidget', 'LinkedCompareTableWidget',

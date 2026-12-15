@@ -22,13 +22,14 @@ const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8')
 
 const DIR = path.resolve(HERE, '../../components/business/analytics')
 const SHELL = read('../../components/business/analytics/StandardSmartAnalytics.vue')
-const SCOPE_BAR = read('../../components/business/analytics/AnalyticsScopeBar.vue')
-const CONTROL_BAR = read('../../components/business/analytics/AnalyticsControlBar.vue')
+// 第 117-B7 轮：视角胶囊条下线 → 视角选择并入工具栏的分组下拉（AnalyticsFilterBar）
+const SCOPE_BAR = read('../../components/business/analytics/AnalyticsFilterBar.vue')
+// 第 117-B7 轮：双行控制头已拆解（筛选/输出并入 AnalyticsFilterBar）
+const CONTROL_BAR = read('../../components/business/analytics/AnalyticsFilterBar.vue')
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
 const WORKSPACE = read('../../components/business/analytics/useAnalyticsWorkspace.ts')
 const HOST = read('../../components/business/analytics/AnalyticsWidgetHost.vue')
-const AI_BAR = read('../../components/business/analytics/AnalyticsAiBar.vue')
 const API = read('../../api/invoice-analytics.ts')
 const TABLE = read('../../components/business/analytics/widgets/LinkedCompareTableWidget.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
@@ -90,7 +91,8 @@ test('R117B4-4 指标条右侧白块根治：实测 gutter 而非写死 scrollba
   assert.match(SHELL, /function measureGutter/, '必须实测滚动条占位宽')
   assert.match(SHELL, /el\.offsetWidth - el\.clientWidth/, '必须用 offsetWidth-clientWidth 实测')
   assert.match(SHELL, /'--ssa-gutter': `\$\{gutterW\}px`/, '必须把实测值以 CSS 变量下发')
-  assert.match(STRIP, /padding-right:\s*calc\(16px \+ var\(--ssa-gutter, 0px\)\)/, '指标条右侧必须按实测 gutter 补偿')
+  // 第 117-B7 轮：gutter 补偿上移到 .ssa__head（卡片区与工具栏共用同一口径）
+  assert.match(SHELL, /calc\(16px \+ var\(--ssa-gutter, 0px\)\)/, '顶部区右侧必须按实测 gutter 补偿')
   // 指标条不是滚动容器，不能再对它有 scrollbar-gutter（会在无滚动条时硬留白）
   assert.doesNotMatch(stripComments(STRIP), /scrollbar-gutter/, '指标条不得再用 scrollbar-gutter')
 })
@@ -99,9 +101,10 @@ test('R117B4-4 指标条右侧白块根治：实测 gutter 而非写死 scrollba
 // ③ 视角胶囊顺序 + 单子分类直通
 // ---------------------------------------------------------------------------
 
-test('R117B4-5 视角胶囊顺序完全透传后端（禁止按金额重排）', () => {
-  assert.match(SCOPE_BAR, /\[root, \.\.\.\(root\.children \|\| \[\]\)\.filter\(isAnalyticCard\)\]/, '一级胶囊必须保持后端顺序')
-  assert.doesNotMatch(stripComments(SCOPE_BAR), /\.sort\(/, '前端不得对胶囊排序（后端已按 sort_order）')
+test('R117B4-5 视角顺序完全透传后端（禁止按金额重排）', () => {
+  // 第 117-B7 轮：一级视角与分组选项都由 `root.children` 顺序派生（filter 保序）
+  assert.match(SCOPE_BAR, /const cards = \(root\.children \|\| \[\]\)\.filter\(isAnalyticCard\)/, '分组必须保持后端顺序')
+  assert.doesNotMatch(stripComments(SCOPE_BAR), /\.sort\(/, '前端不得对视角排序（后端已按 sort_order）')
   assert.doesNotMatch(stripComments(WORKSPACE), /cardNodes\.sort|scopes\.sort/, '工作台也不得重排视角树')
 })
 
@@ -113,17 +116,19 @@ test('R117B4-6 单子分类直通：点卡片直接落到唯一分类', () => {
   assert.match(WORKSPACE, /node\.type !== 'card'/, 'module:all 不得参与直通')
 })
 
-test('R117B4-7 单子分类不再渲染二级胶囊，一级胶囊保持高亮', () => {
-  assert.match(SCOPE_BAR, /return kids\.length > 1 \? kids : \[\]/, '只有 1 个子分类时不渲染第二段')
-  assert.match(SCOPE_BAR, /function isTopActive/, '必须有「子分类选中 → 一级高亮」判定')
-  assert.match(SCOPE_BAR, /return \(top\.children \|\| \[\]\)\.some\(\(c\) => c\.key === props\.activeKey\)/, '父卡片必须因选中子分类而高亮')
+test('R117B4-7 单子分类只出一个选项（不出现两层同名条目）', () => {
+  // 第 117-B7 轮：视角选择改成分组下拉后，「单子分类不重复出现」的契约保持不变 ——
+  // 子分类 ≤1 的卡片只产出一个选项（用子分类自己的 key/名字），不建分组。
+  assert.match(SCOPE_BAR, /if \(kids\.length <= 1\)/, '只有 1 个子分类时不建分组')
+  assert.match(SCOPE_BAR, /label: only\?\.label \|\| card\.label, value: only\?\.key \|\| card\.key/, '直接落到该子分类')
 })
 
 test('R117B4-8 单分类视角隐藏单行分类对比表，主图铺满', () => {
   assert.match(WORKSPACE, /singleCategoryScope/, '必须有单分类视角判定')
   assert.match(RENDERER, /singleCategory\?: boolean/, '渲染器必须接收该标记')
   assert.match(RENDERER, /if \(rows\.length <= 1\) return null/, '1 行分类表必须被剔除')
-  assert.match(RENDERER, /\.bp__main\.is-single\s*\{[\s\S]{0,120}minmax\(0, 1fr\)/, '无表时主图必须铺满整行')
+  // 第 117-B7 轮：主图铺满改用统一的 is-full（图表数为奇数时第一张铺满）
+  assert.match(RENDERER, /\.bp__cell\.is-full\s*\{[\s\S]{0,80}grid-column:\s*span 2/, '单卡时主图必须铺满整行')
   assert.match(SHELL, /:single-category="ws\.singleCategoryScope\.value"/, '工作台必须把标记传给渲染器')
 })
 
@@ -154,7 +159,7 @@ test('R117B4-10 柱图默认显示数值标签，且为数值留出顶部余量'
 
 test('R117B4-11 卡片头「数值」开关只在柱图上出现', () => {
   assert.match(RENDERER, /data-analytics-value-toggle/, '必须有数值开关锚点')
-  assert.match(RENDERER, /v-if="primary\.widget\.type === 'period_compare'"/, '开关只在分期柱图出现')
+  assert.match(RENDERER, /v-if="card\.view\.widget\.type === 'period_compare'"/, '开关只在分期柱图出现')
   assert.match(RENDERER, /:show-value-label="showValueLabel"/, '必须把开关值传给柱图')
   assert.match(RENDERER, /function onToggleValueLabel/, '必须有切换处理')
 })
@@ -227,22 +232,20 @@ test('R117B4-17 Tooltip 含当月占比，且关线不换色', () => {
 // ⑨ AI 问数拦截态
 // ---------------------------------------------------------------------------
 
-test('R117B4-18 拦截态不画图，只给引导与推荐问句', () => {
+test('R117B4-18 问数响应契约仍可空（第 117-B7 轮：问数条下线，接口契约保留）', () => {
+  // 页面不再展示问数 UI，但后端 `/analytics/ask` 的响应契约仍在（其它入口可复用）。
   assert.match(API, /supported\?: boolean/, '响应必须含 supported')
   assert.match(API, /source: 'ai' \| 'rule' \| 'guard'/, 'source 必须含 guard')
   assert.match(API, /widget_spec: BlueprintWidget \| null/, 'widget_spec 必须可空')
   assert.match(API, /widget_data: AnalyticsWidgetData \| null/, 'widget_data 必须可空')
-  assert.match(AI_BAR, /data-ask-guard/, '必须有拦截态区块')
-  assert.match(AI_BAR, /v-if="result && result\.supported === false"/, '拦截态必须先于卡片分支判定')
-  assert.match(AI_BAR, /const canRenderCard = computed/, '卡片渲染必须有独立判据')
-  assert.match(AI_BAR, /if \(r\.supported === false\) return false/, '拦截态不得进入卡片分支')
-  assert.match(AI_BAR, /data-ai-guard-chip/, '拦截态必须给可点的推荐问句')
 })
 
-test('R117B4-19 拦截态下不渲染图表（第 117-B5 轮：导出/固定入口已移除）', () => {
-  // 导出与固定两个入口在 117-B5 被删除，因此这里改为锁定「拦截态不画图」这条真正的不变量。
-  assert.match(AI_BAR, /v-if="result && result\.supported === false"/, '拦截态分支必须先于卡片分支')
-  assert.match(AI_BAR, /if \(r\.supported === false\) return false/, '拦截态不得进入卡片分支')
+test('R117B4-19 拦截态下不渲染图表（第 117-B7 轮：问数 UI 已下线）', () => {
+  // 第 117-B7 轮：AI 问数条 / 临时卡片 / AI 规划抽屉全部下线，
+  // 工作台画布里不再有任何问数入口。
+  const shellCode = stripComments(SHELL)
+  assert.ok(!/AnalyticsAiBar|data-ask-card|data-ai-input/.test(shellCode), '工作台不得再渲染问数 UI')
+  assert.ok(!/AnalyticsBlueprintDrawer/.test(shellCode), '工作台不得再挂载 AI 规划抽屉')
   assert.match(WORKSPACE, /if \(!spec\) return false/, '无声明时不得固定（固定能力仍存在于蓝图抽屉）')
   assert.match(HOST, /const ready = computed\(\(\) => !!props\.widget && !!props\.data\)/, '分发器必须判空才渲染')
 })
