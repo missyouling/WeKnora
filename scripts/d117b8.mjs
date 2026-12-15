@@ -342,7 +342,8 @@ async function run(width, height, tag) {
         h: head ? Math.round(head.getBoundingClientRect().height) : -1,
       }
     })
-    ok(`${tag} 上滚后顶部恢复展开`, !restored.tucked && restored.h > 90, JSON.stringify(restored))
+    // 第 117-B9 轮：工具栏已上提到灰底容器外，折叠区只剩 KPI 行（展开高约 78px）
+    ok(`${tag} 上滚后顶部恢复展开`, !restored.tucked && restored.h > 60, JSON.stringify(restored))
     // 滚回顶部并展开，便于后续截图/交互
     await page.evaluate(() => {
       const c = document.querySelector('[data-analytics-canvas]')

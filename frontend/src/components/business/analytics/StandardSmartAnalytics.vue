@@ -22,88 +22,89 @@
 -->
 <template>
   <div
-    ref="rootRef" class="ssa" data-analytics-workspace
+    ref="rootRef" class="ssa-root" data-analytics-workspace
     :style="{ '--ssa-gutter': `${gutterW}px` }"
   >
     <!--
-      折叠头部（第 117-B7 轮：三层压缩为两层）。
+      一体化工具栏（第 117-B9 轮：从灰底容器内部上提到顶部 5 张大卡正下方）。
 
-      层级顺序（严格自上而下）：
-        ① 4 张独立小卡片（56px）
-        ② 一体化工具栏（36px：视角分组下拉 + 粒度 + 年份 + 同比 + 口径 | 打印 + 生成报告）
+      顺序（严格按指令）：
+        左：按月|按季|半年|按年 → 年份下拉 → 视角分组下拉 → 同比开关
+        右：打印（描边）+ 生成报告（唯一实心绿）
 
-      为什么把视角胶囊整行删掉：
-        视角是「两级树」（业务卡 → 子分类），胶囊条把树摊平后子分类一多就横向溢出；
-        改成分组下拉既能表达层级，也把顶部从三层压到两层（省 32px + 间距）。
-        视角选择同时从「单独一行」并入工具栏最左侧 —— 它和粒度/年份一样都是
-        「看什么」的查询参数，本来就该在同一行。
-
-      为什么 AI 问数条整体下线：
-        问数条的临时卡片与主画布蓝图重复（同一批图），且问句结论与图表口径
-        需要在两套系统里保持同步，维护成本高于收益。本轮一并移除问数条、
-        临时卡片、AI 规划抽屉与「AI 规划 / 导出」两个按钮。
-
-      实现刻意用 max-height + opacity 过渡而**不是 v-if**：
-      折叠区里挂着视角下拉与年份下拉，卸载会丢展开态、并触发一次视角重算。
+      为什么上提：工具栏是「查询参数」控制层，与业务页的二级标签 / 工具栏
+      同一层级；灰底容器是「分析结果」画布。把控制层塞进灰底容器里，
+      会让顶部视觉重心偏高，也让灰底容器边缘难以与顶部大卡对齐。
+      工具栏在折叠态**不收起** —— 用户滚动看图时仍要能切粒度 / 年份 / 视角。
     -->
-    <div class="ssa__head" :class="{ 'is-tucked': headTucked }" data-analytics-head>
-      <!-- ① 4 张独立小卡片 -->
-      <div class="ssa__cards-row">
-        <AnalyticsMetricStrip
-          :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
-          @open-exceptions="exceptionVisible = true"
-        />
-      </div>
-
-      <!-- ② 一体化工具栏 -->
-      <div class="ssa__filter-row">
-        <AnalyticsFilterBar
-          :scope-root="ws.scopeRoot.value"
-          :active-scope-key="ws.activeScopeKey.value"
-          :scopes-loading="ws.scopesLoading.value"
-          :granularity="ws.granularity.value"
-          :year="ws.year.value"
-          :year-options="ws.yearOptions.value"
-          :compare-prev-year="ws.comparePrevYear.value"
-          :reporting="reporting"
-          @select-scope="onSelectScope"
-          @change-granularity="onGranularity"
-          @change-year="onYear"
-          @change-compare="ws.setComparePrevYear"
-          @print="onPrint"
-          @report="onReport"
-        />
-      </div>
+    <div class="ssa__toolbar" data-analytics-toolbar>
+      <AnalyticsFilterBar
+        :scope-root="ws.scopeRoot.value"
+        :active-scope-key="ws.activeScopeKey.value"
+        :scopes-loading="ws.scopesLoading.value"
+        :granularity="ws.granularity.value"
+        :year="ws.year.value"
+        :year-options="ws.yearOptions.value"
+        :compare-prev-year="ws.comparePrevYear.value"
+        :reporting="reporting"
+        @select-scope="onSelectScope"
+        @change-granularity="onGranularity"
+        @change-year="onYear"
+        @change-compare="ws.setComparePrevYear"
+        @print="onPrint"
+        @report="onReport"
+      />
     </div>
 
-    <p v-if="ws.errorMessage.value" class="ssa__error" data-analytics-error>
-      {{ ws.errorMessage.value }}
-    </p>
+    <!--
+      灰底圆角容器（第 117-B9 轮：左缘与顶部「能耗发票」卡片严格对齐）。
 
-    <!-- 可滚动画布（四角圆角：滚动内容被裁在圆角内，不顶到直角边缘） -->
-    <div
-      ref="canvasRef" class="ssa__scroll" data-analytics-canvas
-      @scroll.passive="onCanvasScroll"
-      @wheel.passive="onCanvasWheel"
-    >
-      <BlueprintRenderer
-        :views="ws.widgetViews.value"
-        :loading="ws.loading.value"
-        :show-prev-year="ws.comparePrevYear.value"
-        :hover-index="ws.hoverIndex.value"
-        :exclude-option="ws.excludeOption.value"
-        :exclude-active="ws.excludeActive.value"
-        :granularity="ws.granularity.value"
-        :category="ws.activeScope.value?.category || ''"
-        :single-category="ws.singleCategoryScope.value"
-        @hover="ws.hoverAt"
-        @leave="ws.clearHover"
-        @open-row="onOpenRow"
-        @select-category="onSelectCategory"
-        @drill-seller="onDrillSeller"
-        @toggle-exclude="ws.toggleExclude"
-        @open-detail="onOpenDetail"
-      />
+      实测发现 `.dash-kpi-group` 有 8px 水平内边距：顶部第一张卡片的视觉左缘
+      比页面内容区（.invoice-list-view 左缘）右移 8px，而原 `.ssa` 贴内容区左缘，
+      于是灰底容器看起来比顶部卡片「偏出 8px」。这里给 `.ssa` 左侧 8px 外边距，
+      右缘保持与页面内容区齐平；四角仍为完整 12px 圆角。
+    -->
+    <div class="ssa" data-analytics-surface>
+      <!-- 折叠区只剩 4 张 KPI 小卡片（下滚平滑收起 / 上滚恢复） -->
+      <div class="ssa__head" :class="{ 'is-tucked': headTucked }" data-analytics-head>
+        <div class="ssa__cards-row">
+          <AnalyticsMetricStrip
+            :metric="ws.metricStrip.value" :exception-counts="ws.exceptionCounts.value"
+            @open-exceptions="exceptionVisible = true"
+          />
+        </div>
+      </div>
+
+      <p v-if="ws.errorMessage.value" class="ssa__error" data-analytics-error>
+        {{ ws.errorMessage.value }}
+      </p>
+
+      <!-- 可滚动画布（四角圆角：滚动内容被裁在圆角内，不顶到直角边缘） -->
+      <div
+        ref="canvasRef" class="ssa__scroll" data-analytics-canvas
+        @scroll.passive="onCanvasScroll"
+        @wheel.passive="onCanvasWheel"
+      >
+        <BlueprintRenderer
+          :views="ws.widgetViews.value"
+          :loading="ws.loading.value"
+          :show-prev-year="ws.comparePrevYear.value"
+          :hover-index="ws.hoverIndex.value"
+          :exclude-option="ws.excludeOption.value"
+          :exclude-active="ws.excludeActive.value"
+          :granularity="ws.granularity.value"
+          :year="ws.year.value"
+          :category="ws.activeScope.value?.category || ''"
+          :single-category="ws.singleCategoryScope.value"
+          @hover="ws.hoverAt"
+          @leave="ws.clearHover"
+          @open-row="onOpenRow"
+          @select-category="onSelectCategory"
+          @drill-seller="onDrillSeller"
+          @toggle-exclude="ws.toggleExclude"
+          @open-detail="onOpenDetail"
+        />
+      </div>
     </div>
 
     <!-- 抽屉与弹窗 -->
@@ -573,30 +574,25 @@ function nowText(): string {
 
 <style scoped>
 /*
-  单列纵向（第 117-B5 轮）：
-    折叠头部（胶囊 / 4 张小卡 / 筛选栏） → 灰底圆角画布
+  第 117-B9 轮：控制层（工具栏）与展示层（灰底容器）分离。
+    .ssa-root    —— 纵向 flex，占满父级剩余高度，自身不滚动
+    .ssa__toolbar—— 顶部 5 张大卡正下方，36px 高，与页面内容区左右齐平
+    .ssa         —— 灰底圆角容器（左缘右移 8px 对齐顶部首张卡片），含 KPI 行 + 可滚动画布
 */
-/*
-  单列纵向（第 117-B6 轮：消除双滚动条）。
-    折叠头部（胶囊 / 4 张小卡 / 筛选栏） → 灰底圆角画布
+.ssa-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+  box-sizing: border-box;
+}
+.ssa__toolbar {
+  flex-shrink: 0;
+  height: 36px;
+  min-height: 36px;
+}
 
-  ============================ 双滚动条的根因 ============================
-
-  上一版 `.ssa { height: 100% }`。但本组件挂在业务页的普通文档流里，
-  父级没有确定高度 —— `height:100%` 会退化成 `auto`（内容高度），
-  于是：① 内容把**页面**撑高，页面自己出现一条滚动条；
-  ② 画布内部 `.ssa__scroll` 又是 `overflow-y:auto`，出现第二条。
-  两条并排，右侧看起来像「双滚动条」。
-
-  ============================ 现在怎么保证只有一条 ============================
-
-  1. 本组件改为 `flex:1 + min-height:0`（在 flex 父级里填满剩余空间，
-     而不是依赖百分比高度）；同时 `overflow:hidden` 表示
-     **本组件自己永不滚动** —— 它只是一个「裁切窗口」。
-  2. 唯一的滚动交给 `.ssa__scroll`（`overflow-y:auto`）。
-  3. 父级（业务页）需要给本组件一个确定高度：`InvoiceAnalyticsPanel`
-     已包一层 `flex:1;min-height:0` 的容器（见该文件）。
-*/
 .ssa {
   display: flex;
   flex-direction: column;
@@ -605,46 +601,29 @@ function nowText(): string {
   /* 关键：本组件自身不滚动，避免与画布形成两条并排滚动条 */
   overflow: hidden;
   background: var(--td-bg-color-page);
-  /*
-    外层灰底容器四角统一圆角（第 117-B7 轮）。
-
-    此前 `.ssa` 四角是直角 —— 卡片自己有 10px 圆角，但承载它们的灰底
-    容器是尖的，页面顶角看起来被「一刀切平」。统一成 12px 后，
-    外层容器与内层卡片是同心的（12 = 10 + 2px 缝隙），四角都圆。
-  */
+  /* 外层灰底容器四角统一圆角（第 117-B7 轮）：12 = 内层卡片 10 + 2px 缝隙 */
   border-radius: var(--app-radius-xl);
   box-sizing: border-box;
   /*
-    顶部 12px 缓冲（第 117-B8 轮：修「折叠态圆角被滚动条顶破」）。
-
-    头部展开时这 12px 是标题区的上边距；头部收起（max-height:0）后它仍然
-    保留在 .ssa 上，让灰底圆角容器顶部始终留出一条与左右 16px 同级的
-    安全区 —— 画布（含右侧滚动条）不会顶到外容器顶边的圆角上。
+    顶部 12px 缓冲（第 117-B8 轮）：KPI 行收起（max-height:0）后它仍然保留，
+    让画布（含右侧滚动条）不会顶到外容器顶边的圆角上。
   */
   padding-top: 12px;
+  /* 左缘对齐顶部「能耗发票」卡片（实测卡片比内容区右移 8px）；右缘保持齐平 */
+  margin-left: 8px;
 }
 
 /*
-  折叠头部包裹层（第 117-B5 轮：容纳三层）。
-
-  max-height 过渡而不是 height：内容高度 = 胶囊 32 + 小卡 62 + 筛选 32 + 间距 12×2
-  = 150px。写死 max-height 会在窄屏换行时裁掉最后一行；这里给 200px 上界，
-  收起时归 0 —— 过渡期间 overflow:hidden 保证不露出半行控件。
+  折叠头部：只剩 4 张 KPI 小卡片。
+  max-height 过渡（不是 height）：窄屏换行时不会被写死的高度裁掉；
+  收起时归 0 —— 过渡期间 overflow:hidden 保证不露出半行。
 */
 .ssa__head {
   flex-shrink: 0;
-  max-height: 160px;
+  max-height: 110px;
   opacity: 1;
   overflow: hidden;
-  /*
-    左右内边距是**对齐的唯一口径**（第 117-B7 轮）。
-
-    · 左 16px：与画布（.ssa__scroll 的 margin-left 16px）同起点；
-    · 右 16px + gutter：画布右侧有滚动条槽位，顶部不补同样宽度的话，
-      4 张小卡与工具栏的右边界会比下方卡片多出 15px（真机可量出「上宽下窄」）。
-    卡片区（.ms）与工具栏（.fb）自己不再留左右内边距，全部由本层统一给。
-  */
-  /* 上边距已上移到 .ssa（折叠态仍保留 12px 顶部缓冲）；这里只管左右与底部 */
+  /* 左右内边距是左右对齐的唯一口径：16px / 16px + gutter */
   padding: 0 calc(16px + var(--ssa-gutter, 0px)) 10px 16px;
   background: var(--td-bg-color-page);
   transition: max-height var(--app-motion-base) ease, opacity var(--app-motion-fast) ease;
@@ -659,9 +638,8 @@ function nowText(): string {
   pointer-events: none;
 }
 
-/* 两层的行容器：左右内边距已由 .ssa__head 统一给，这里只管垂直节奏 */
-.ssa__cards-row { height: 56px; }
-.ssa__filter-row { margin-top: 8px; height: 36px; }
+/* KPI 行高度 = 4px 上缓冲 + 60px 卡片 + 4px 下缓冲（含 hover 上浮余量） */
+.ssa__cards-row { height: 68px; }
 
 .ssa__error {
   margin: 0;
@@ -673,37 +651,24 @@ function nowText(): string {
 }
 
 /*
-  灰底圆角画布（第 117-B5 轮修正四角）。
-
-  上一版只给了 `border-radius` 而没有把左右外边距留出来 ——
-  画布是 flex 子项、宽度铺满，圆角半径 12px 只作用在**自己**的盒子上，
-  但容器左右紧贴父级边缘，视觉上左右两个角被父级背景「顶平」了，
-  只剩上下圆角可见（真机截图里左上/右上仍是直角）。
-
-  现在给画布留 16px 左右外边距 + 浅灰底色：
-  四个角都完整露出，且与上方三层控制区之间有清晰的分隔间距。
+  灰底圆角画布：左右 16px（窄屏 12px）、底部 16px 留白 + 12px 圆角，
+  滚动条止于外容器圆角安全区内。
 */
 .ssa__scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   margin: 0 16px 16px;
-  /* 左右 padding 为 0：16px 的留白已由 margin 提供，否则会比顶部卡片多缩进 16px */
   padding: 12px 0 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   background: var(--td-bg-color-page);
-  /* 四角圆角：滚动内容裁在圆角内。
-     半径取 xl(12px) 略大于卡片自身的 lg(10px)，卡片贴边滚动时圆角不会被切成直角。 */
   border-radius: var(--app-radius-xl);
-  /* 始终预留滚动条槽位：
-     否则内容不足一屏时没有滚动条、超出时突然多出 8~15px，
-     画布内卡片的右边界会与上方小卡片右边界错开一条缝。
-     stable 让槽位恒在，小卡片与卡片右边缘因此像素级齐平。 */
   scrollbar-gutter: stable;
 }
 @media (max-width: 1320px) {
+  .ssa-root { gap: 8px; }
   .ssa__head { padding-left: 12px; padding-right: calc(12px + var(--ssa-gutter, 0px)); }
   .ssa__scroll { margin: 0 12px 12px; padding: 12px 0 20px; }
 }

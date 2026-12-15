@@ -14,8 +14,11 @@
 
   现在合并为**两层**：
     · 第 1 层：4 张指标小卡（AnalyticsMetricStrip）
-    · 第 2 层：本文件 —— 左「视角分组下拉 + 粒度 + 年份 + 同比」，
+    · 第 2 层：本文件 —— 左「粒度 + 年份 + 视角分组下拉 + 同比」，
       右「打印 + 生成报告」
+
+  第 117-B9 轮：本工具栏已上提到顶部 5 张大卡正下方、灰底容器外部，
+  左右边距与页面内容区齐平，不再占用灰底容器内部高度。
 
   ============================ 第 117-B8 轮：移除口径切换 ============================
 
@@ -45,29 +48,11 @@
   <div class="fb" data-analytics-filter-bar>
     <div class="fb__left">
       <!--
-        视角分组下拉（第 117-B7 轮）。
-
-        `isAnalyticCard`：`历史记录` 是业务操作卡（上传历史 + 失败重试），
-        没有任何可分析数据（实测 invoice_count = 0）。放进视角下拉会让人
-        选进去看到一屏空图，所以在这里过滤掉。
+        筛选控件顺序（第 117-B9 轮，严格按指令）：
+          按月|按季|半年|按年 → 年份 → 视角分组下拉 → 同比开关
+        从左到右先定「怎么切」「看哪年」「看什么范围」「要不要对比」，
+        与业务列表页「先筛选后动作」的阅读顺序一致。
       -->
-      <!--
-        视角分组下拉（第 117-B7 轮）。
-
-        用 `:options` 数组而不是 `<t-option>` 插槽：TDesign 内部收集插槽时
-        会**先收 OptionGroup 再收 Option**，插槽写法下「全局总览」会掉到
-        列表最末尾（与「全局在最前」的阅读顺序相反）。options 数组保序，
-        可以把「全局总览」放第一位、后面按后端顺序跟分组。
-      -->
-      <t-select
-        :value="activeScopeKey" :options="scopeOptions" :loading="scopesLoading"
-        size="small" class="fb__scope" :clearable="false"
-        data-analytics-scope-select
-        @change="onScope"
-      />
-
-      <span class="fb__divider" aria-hidden="true" />
-
       <t-radio-group
         :value="granularity" variant="default-filled" size="small"
         data-analytics-granularity @change="onGranularity"
@@ -81,6 +66,27 @@
       <t-select
         :value="year" :options="yearSelectOptions" size="small" class="fb__year"
         :clearable="false" data-analytics-year @change="onYear"
+      />
+
+      <span class="fb__divider" aria-hidden="true" />
+
+      <!--
+        视角分组下拉（第 117-B7 轮）。
+
+        用 `:options` 数组而不是 `<t-option>` 插槽：TDesign 内部收集插槽时
+        会**先收 OptionGroup 再收 Option**，插槽写法下「全局总览」会掉到
+        列表最末尾（与「全局在最前」的阅读顺序相反）。options 数组保序，
+        可以把「全局总览」放第一位、后面按后端顺序跟分组。
+
+        `isAnalyticCard`：`历史记录` 是业务操作卡（上传历史 + 失败重试），
+        没有任何可分析数据（实测 invoice_count = 0）。放进视角下拉会让人
+        选进去看到一屏空图，所以在这里过滤掉。
+      -->
+      <t-select
+        :value="activeScopeKey" :options="scopeOptions" :loading="scopesLoading"
+        size="small" class="fb__scope" :clearable="false"
+        data-analytics-scope-select
+        @change="onScope"
       />
 
       <label class="fb__switch" title="叠加去年同期数据">

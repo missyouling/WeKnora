@@ -54,26 +54,28 @@ function collectSources(dir: string, out: string[] = []): string[] {
 // ① 顶部两层 + 视角分组下拉
 // ---------------------------------------------------------------------------
 
-test('R117B7-1 顶部两层：4 张小卡 → 一体化工具栏（无视角胶囊整行）', () => {
+test('R117B7-1 顶部结构（第 117-B9 轮：工具栏上提到灰底容器上方，KPI 留在容器内）', () => {
+  const toolbarIdx = SHELL.indexOf('data-analytics-toolbar')
   const headStart = SHELL.indexOf('data-analytics-head')
   const headEnd = SHELL.indexOf('data-analytics-canvas')
   const head = SHELL.slice(headStart, headEnd)
-  const iCards = head.indexOf('ssa__cards-row')
-  const iFilter = head.indexOf('ssa__filter-row')
-  assert.ok(iCards > 0 && iFilter > iCards, '必须是小卡在上、工具栏在下')
-  assert.match(head, /<AnalyticsMetricStrip/, '第 1 层必须是 4 张小卡')
-  assert.match(head, /<AnalyticsFilterBar/, '第 2 层必须是一体化工具栏')
+  assert.ok(toolbarIdx > 0 && toolbarIdx < headStart, '工具栏必须在灰底容器折叠区之前')
+  assert.match(head, /<AnalyticsMetricStrip/, '灰底容器顶部必须是 4 张小卡')
+  assert.match(SHELL.slice(toolbarIdx, headStart), /<AnalyticsFilterBar/, '工具栏层必须是一体化工具栏')
   // 视角胶囊整行必须消失（注释里会说明「为什么下线」，只查代码体）
   assert.ok(!/ssa__scope-row/.test(SHELL), '不得再渲染视角胶囊行')
   assert.ok(!/AnalyticsScopeBar/.test(stripComments(SHELL)), '不得再引用视角胶囊组件')
 })
 
-test('R117B7-2 视角分组下拉在工具栏最左：分组选项 + 单子分类不重复 + 禁清空', () => {
+test('R117B7-2 视角分组下拉在工具栏内（第 117-B9 轮顺序：粒度 → 年份 → 视角 → 同比）', () => {
   assert.match(FILTER, /data-analytics-scope-select/, '工具栏必须有视角下拉')
-  // 下拉必须是工具栏左栏的第一个控件（在粒度之前）
-  const iScope = FILTER.indexOf('data-analytics-scope-select')
+  // 第 117-B9 轮调整顺序：粒度 → 年份 → 视角 → 同比
   const iGran = FILTER.indexOf('data-analytics-granularity')
-  assert.ok(iScope > 0 && iScope < iGran, '视角下拉必须在工具栏最左侧')
+  const iYear = FILTER.indexOf('data-analytics-year')
+  const iScope = FILTER.indexOf('data-analytics-scope-select')
+  const iCmp = FILTER.indexOf('data-analytics-compare')
+  assert.ok(iGran > 0 && iGran < iYear && iYear < iScope && iScope < iCmp,
+    '筛选顺序必须是 粒度 → 年份 → 视角 → 同比')
   // 用 `:options` 数组（插槽会被 TDesign 把分组排到普通选项之前，全局总览会掉到最后）
   assert.match(FILTER, /:options="scopeOptions"/, '视角下拉必须传 options 数组')
   assert.match(FILTER, /group: card\.label/, '必须用分组表达层级')
@@ -203,7 +205,7 @@ test('R117B7-10 宽表卡右上角双图标切换（表格 / 饼图）', () => {
 
 test('R117B7-11 环形图：浮窗关闭 + 半径放大 + 表头三列', () => {
   assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '浮窗必须彻底关闭')
-  assert.match(DONUT, /radius:\s*\['46%',\s*'70%'\]/, '半径必须放大到 46%/70%')
+  assert.match(DONUT, /radius:\s*\['42%',\s*'62%'\]/, '第 117-B9 轮半径收为 42%/62%')
   assert.match(DONUT, /center:\s*\['50%',\s*'50%'\]/, '圆心回正')
   // 表头三列
   assert.match(DONUT, /data-breakdown-head/, '必须有表头行')

@@ -39,16 +39,16 @@ function stripComments(src: string): string {
 // ① 历史卡三态色
 // ---------------------------------------------------------------------------
 
-test('R116_5-1 历史卡三态语义色且严格优先级（红 > 黄 > 绿）', () => {
+test('R116_5-1 历史卡三态语义色且严格优先级（第 117-B9 轮：正常态恢复默认品牌绿）', () => {
   assert.match(MGMT, /historyTone/, '必须有历史卡语义色判定')
-  // 三元链顺序：failed 先判红，其次 running 判黄，最后绿
+  // 保持红 > 黄优先级；正常态不再挂 is-ok-surface（它会把数字压成深色，
+  // 与顶部其它 4 张卡片的品牌绿不一致 —— 第 117-B9 轮改为返回空串）
   const idxErr = MGMT.indexOf('is-error-surface')
   const idxWarn = MGMT.indexOf('is-warn-surface')
-  const idxOk = MGMT.indexOf('is-ok-surface')
-  assert.ok(idxErr > 0 && idxWarn > 0 && idxOk > 0, '三种色类都必须存在')
-  assert.ok(idxErr < idxWarn && idxWarn < idxOk, '判定顺序必须是 红 → 黄 → 绿')
+  assert.ok(idxErr > 0 && idxWarn > 0 && idxErr < idxWarn, '判定顺序必须是 红 → 黄 → 正常')
   assert.match(MGMT, /failed > 0/, '红色条件必须是「有失败」')
   assert.match(MGMT, /runningCount > 0/, '黄色条件必须是「有在途任务」')
+  assert.match(MGMT, /runningCount > 0 \? 'is-warn-surface' : ''/, '正常态必须返回空串（继承卡片默认品牌绿）')
 })
 
 test('R116_5-2 三态色样式只用 --td-* 语义令牌', () => {

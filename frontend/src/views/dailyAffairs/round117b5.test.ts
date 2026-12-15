@@ -73,21 +73,19 @@ test('R117B5-1 指标区改为 4 张独立卡片（不再是通栏扁平条）',
 // ② 垂直层级顺序
 // ---------------------------------------------------------------------------
 
-test('R117B5-2 层级顺序：4 张小卡 → 一体化工具栏 → 画布（第 117-B7 轮：顶部两层）', () => {
-  // 两层必须都在折叠容器内。
+test('R117B5-2 层级顺序（第 117-B9 轮：工具栏上提到灰底容器上方，KPI 小卡留在灰底内）', () => {
+  const toolbarIdx = SHELL.indexOf('data-analytics-toolbar')
+  const surfaceIdx = SHELL.indexOf('data-analytics-surface')
   const headStart = SHELL.indexOf('data-analytics-head')
   const headEnd = SHELL.indexOf('data-analytics-canvas')
-  assert.ok(headStart > 0 && headEnd > headStart, '折叠容器与画布锚点必须存在')
+  assert.ok(toolbarIdx > 0 && surfaceIdx > toolbarIdx, '工具栏必须在灰底容器之前')
+  assert.ok(headStart > surfaceIdx && headEnd > headStart, 'KPI 折叠区与画布锚点必须存在')
 
+  const toolbar = SHELL.slice(toolbarIdx, surfaceIdx)
   const head = SHELL.slice(headStart, headEnd)
-  const iCards = head.indexOf('ssa__cards-row')
-  const iFilter = head.indexOf('ssa__filter-row')
-  assert.ok(iCards > 0, '缺少 4 张小卡')
-  assert.ok(iFilter > iCards, '工具栏必须在 4 张小卡之后')
-
-  // 组件绑定：小卡用 AnalyticsMetricStrip，工具条用 AnalyticsFilterBar（含视角下拉）。
-  assert.match(head, /<AnalyticsMetricStrip/, '第一层必须是 AnalyticsMetricStrip')
-  assert.match(head, /<AnalyticsFilterBar/, '第二层必须是 AnalyticsFilterBar')
+  assert.match(toolbar, /<AnalyticsFilterBar/, '工具栏层必须是 AnalyticsFilterBar')
+  assert.match(head, /<AnalyticsMetricStrip/, '灰底容器顶部必须是 4 张小卡')
+  assert.doesNotMatch(head, /<AnalyticsFilterBar/, '工具栏不得再塞回灰底容器折叠区')
 
   // 已下线的组件不得再出现在主页面。
   assert.doesNotMatch(head, /<AnalyticsScopeBar/, '不得再渲染视角胶囊行（第 117-B7 轮下线）')
@@ -118,13 +116,14 @@ test('R117B5-3 一体化工具栏内容齐备（左筛选 + 右输出）', () =>
 // ③ 三层一起折叠
 // ---------------------------------------------------------------------------
 
-test('R117B5-4 下滚时三层（含 4 张小卡）一起收起', () => {
-  // 折叠容器必须同时包住小卡与筛选栏（不是只包筛选栏）。
+test('R117B5-4 下滚时灰底容器内的 4 张 KPI 小卡收起（工具栏常驻容器外）', () => {
   const headStart = SHELL.indexOf('data-analytics-head')
   const headEnd = SHELL.indexOf('data-analytics-canvas')
   const head = SHELL.slice(headStart, headEnd)
   assert.ok(head.includes('ssa__cards-row'), '折叠容器必须包含 4 张小卡')
-  assert.ok(head.includes('ssa__filter-row'), '折叠容器必须包含筛选栏')
+  assert.ok(!head.includes('AnalyticsFilterBar'), '工具栏已上提到折叠容器外，不随滚动隐藏')
+  const toolbarIdx = SHELL.indexOf('data-analytics-toolbar')
+  assert.ok(toolbarIdx > 0 && toolbarIdx < headStart, '工具栏必须位于灰底容器折叠区之前')
 
   // 收起态：max-height 归 0 + opacity 0（不卸载 DOM）。
   assert.match(SHELL, /\.ssa__head\.is-tucked\s*\{[\s\S]{0,200}max-height:\s*0/, '收起必须 max-height:0')
@@ -182,8 +181,9 @@ test('R117B5-9 环形图激活扇区引出标签（第 117-B7 轮：浮窗已关
   assert.match(DONUT, /emphasis:\s*\{[\s\S]{0,400}label:\s*\{[\s\S]{0,120}show:\s*true/, '激活扇区必须引出标签')
   assert.match(DONUT, /position:\s*'outside'/, '引线标签必须在扇区外侧')
   assert.match(DONUT, /labelLine:\s*\{[\s\S]{0,120}show:\s*true/, '必须显示引导线')
-  // 平时不显示（避免 8 条线糊成一圈）。
-  assert.match(DONUT, /label:\s*\{\s*show:\s*false\s*\}/, '常规态不得常显标签')
+  // 平时不显示（避免 8 条线糊成一圈）；第 117-B9 轮起 series.label 还带
+  // position/formatter/rich（ECharts 外侧标签定位需要），show 仍为 false。
+  assert.match(DONUT, /label:\s*\{\s*show:\s*false/, '常规态不得常显标签')
 })
 
 // ---------------------------------------------------------------------------

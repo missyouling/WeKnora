@@ -25,7 +25,7 @@
     ③ 合计行作为**最后一行数据**而不是 footer 插槽（footer 与列宽对不齐）。
 -->
 <template>
-  <div class="lt" data-linked-compare-table>
+  <div ref="rootEl" class="lt" :class="{ 'is-fixed': hasOverflow }" data-linked-compare-table>
     <t-table
       :data="displayRows"
       :columns="columns"
@@ -91,7 +91,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type {
   AnalyticsTableColumn,
   AnalyticsTableCell,
@@ -114,10 +114,13 @@ const props = withDefaults(defineProps<{
   hoverIndex?: number
   /** 维度名（车牌模式时列名显示「车牌」而不是「期间」）。 */
   dimension?: string
+  /** 分期模式是否追加「占比」列（第 117-B9 轮：单分类右侧紧凑表 5 列）。 */
+  showRatio?: boolean
 }>(), {
   mode: 'period',
   hoverIndex: -1,
   dimension: '',
+  showRatio: false,
 })
 
 const emit = defineEmits<{
@@ -201,6 +204,61 @@ function cellOf(row: DisplayRow, key: string): { amount: string; share: string }
   return row.cellMap[key] || { amount: '--', share: '' }
 }
 
+// ---------------------------------------------------------------------------
+// 条件冻结首列（第 117-B9 轮）
+// ---------------------------------------------------------------------------
+const rootEl = ref<HTMLElement | null>(null)
+/** 表格实际内容是否横向溢出（true 才冻结首列 + 画右分隔线）。 */
+const hasOverflow = ref(false)
+let overflowRo: ResizeObserver | null = null
+let measureRaf = 0
+
+function measureOverflow(): void {
+  const el = rootEl.value
+  if (!el) return
+  /*
+    真正的横向滚动容器是 TDesign 的 `.t-table__content`（overflow: auto），
+    而不是外层 `.lt` —— 实测 860px 视口下 `.lt` 的 scrollWidth == clientWidth，
+    但 `.t-table__content` 为 806 > 455：只量 `.lt` 会永远判成「无溢出」，
+    条件冻结就此失效。这里量内层滚动容器。
+  */
+  const scroller = el.querySelector<HTMLElement>('.t-table__content') || el
+  const next = scroller.scrollWidth > scroller.clientWidth + 1
+  if (next !== hasOverflow.value) hasOverflow.value = next
+}
+function scheduleMeasure(): void {
+  if (typeof requestAnimationFrame === 'undefined') {
+    measureOverflow()
+    return
+  }
+  if (measureRaf) return
+  measureRaf = requestAnimationFrame(() => {
+    measureRaf = 0
+    measureOverflow()
+  })
+}
+
+onMounted(() => {
+  measureOverflow()
+  if (typeof ResizeObserver !== 'undefined' && rootEl.value) {
+    overflowRo = new ResizeObserver(() => scheduleMeasure())
+    overflowRo.observe(rootEl.value)
+  }
+  if (typeof window !== 'undefined') window.addEventListener('resize', scheduleMeasure)
+  // 首帧表格宽度可能还在变化（字体/列宽异步计算），下一帧再校一次
+  scheduleMeasure()
+})
+onBeforeUnmount(() => {
+  if (measureRaf && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(measureRaf)
+  overflowRo?.disconnect()
+  if (typeof window !== 'undefined') window.removeEventListener('resize', scheduleMeasure)
+})
+watch(
+  () => [props.data, props.mode, props.showRatio, props.dimension],
+  () => { void nextTick(scheduleMeasure) },
+  { deep: true },
+)
+
 /**
  * 列定义。
  *
@@ -223,8 +281,9 @@ const columns = computed(() => {
         整张表均匀铺满、表头也不再折行。
       */
       width: 88,
-      // 首列吸左：横向滚动时它不动，读者永远知道自己在看哪一行
-      fixed: 'left' as const,
+      // 首列吸左（第 117-B9 轮改为**条件冻结**）：仅当列宽真的溢出、
+      // 需要横向滚动时才固定首列；列能完整显示时不冻结也不画右侧竖线。
+      ...(hasOverflow.value ? { fixed: 'left' as const } : {}),
       ellipsis: false,
     },
   ]
@@ -299,6 +358,12 @@ const columns = computed(() => {
   const isPlate = firstColTitle.value === '车牌'
   cols.push(
     { colKey: 'current', title: '本期', align: 'right' as const, width: 96, ellipsis: false },
+  )
+  // 单分类左侧饼图视图的右侧紧凑表：期间 | 本期 | 占比 | 同期 | 同比（第 117-B9 轮）
+  if (props.showRatio) {
+    cols.push({ colKey: 'ratio', title: '占比', align: 'right' as const, width: 64 })
+  }
+  cols.push(
     isPlate
       ? { colKey: 'count', title: '次数', align: 'right' as const, width: 64 }
       : { colKey: 'previous', title: '同期', align: 'right' as const, width: 96, ellipsis: false },
@@ -564,12 +629,12 @@ function onRowClick(ctx: { row: DisplayRow }) {
   background: var(--td-bg-color-secondarycontainer);
 }
 
-/* 吸左首列：实体底色 + z-index 3 + 右侧 1px 细分隔线（滚动时靠它切出边界） */
-:deep(.t-table td.t-table__cell--fixed-left) {
+/* 吸左首列：仅横向溢出时（.is-fixed）启用 z-index 与右侧 1px 分隔线（第 117-B9 轮） */
+.lt.is-fixed :deep(.t-table td.t-table__cell--fixed-left) {
   z-index: 3;
   border-right: 1px solid var(--td-component-stroke);
 }
-:deep(.t-table thead th.t-table__cell--fixed-left) {
+.lt.is-fixed :deep(.t-table thead th.t-table__cell--fixed-left) {
   z-index: 5;
   border-right: 1px solid var(--td-component-stroke);
 }

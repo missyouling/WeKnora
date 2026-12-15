@@ -36,6 +36,8 @@ const props = withDefaults(defineProps<{
    * 关掉后回到纯图形阅读。
    */
   showValueLabel?: boolean
+  /** 当前查询年份（Tooltip 标题「2026年6月」用；第 117-B9 轮）。 */
+  year?: number
 }>(), {
   showPrevYear: true,
   hoverIndex: -1,
@@ -51,6 +53,47 @@ const emit = defineEmits<{
 const el = ref<HTMLElement | null>(null)
 const host = useChartHost(props.widgetId, el)
 let bound = false
+
+/** 财务精度金额：千分位 + 两位小数。 */
+function fmtExact(v: number): string {
+  const n = Number(v) || 0
+  return n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+/** 简写（万/亿），用于 Tooltip 括号注与柱顶标签对照。 */
+function fmtWan(v: number): string {
+  const n = Number(v) || 0
+  const abs = Math.abs(n)
+  if (abs >= 1e8) return `${(n / 1e8).toFixed(2)}亿`
+  if (abs >= 1e4) return `${(n / 1e4).toFixed(1)}万`
+  return n.toFixed(2)
+}
+
+/**
+ * 柱顶数值标签配置（第 117-B9 轮）。
+ *
+ * 12 个月双柱时每根柱宽约 20px，横向写「54.4万」必然与相邻柱/对侧柱压字：
+ * 因此 ≥8 个分类统一旋转 90° 竖排（每列只占约 10px 宽），字号固定 10px。
+ */
+function valueLabelConfig(color: string, count: number): any {
+  if (!props.showValueLabel) return { show: false }
+  const vertical = count >= 8
+  return {
+    show: true,
+    position: 'top',
+    distance: 4,
+    rotate: vertical ? 90 : 0,
+    align: vertical ? 'left' : 'center',
+    verticalAlign: vertical ? 'middle' : 'bottom',
+    fontSize: 10,
+    color,
+    formatter: (it: any) => {
+      const v = Number(it?.value)
+      if (!Number.isFinite(v) || v === 0) return ''
+      return axisMoney(v)
+    },
+  }
+}
 
 function buildOption(): EChartsCoreOption {
   const p = chartPalette()
@@ -71,27 +114,14 @@ function buildOption(): EChartsCoreOption {
       barCategoryGap: '42%',
       itemStyle: { color: p.brand, borderRadius: [3, 3, 0, 0] },
       emphasis: { focus: 'series', itemStyle: { color: p.brand } },
-      // 柱顶数值（第 117-B4 轮）：只标「本期」—— 同期柱是背景参照，
-      // 两根柱都标数字会叠在一起，且读者真正关心的是今年花了多少。
-      label: props.showValueLabel
-        ? {
-            show: true,
-            position: 'top',
-            distance: 4,
-            // 12 根柱时金额文本会互相挤：≥10 个分类就旋转 90° 并缩到 10px，
-            // 保证「42.3万」这类 5~6 字标签在 60px 的柱距里也不重叠。
-            rotate: labels.length >= 10 ? 90 : 0,
-            align: labels.length >= 10 ? 'left' : 'center',
-            verticalAlign: labels.length >= 10 ? 'middle' : 'bottom',
-            fontSize: labels.length >= 10 ? 10 : 11,
-            color: p.text,
-            formatter: (it: any) => {
-              const v = Number(it?.value)
-              if (!Number.isFinite(v) || v === 0) return ''
-              return axisMoney(v)
-            },
-          }
-        : { show: false },
+      /*
+        柱顶数值（第 117-B9 轮：本期绿柱与去年同期灰柱**同步**开启）。
+
+        旧版只标本期：读者看「今年 54.4 万」时还要自己去找下面那根灰柱的
+        高度，同比对比少了另一半数字。现在两个系列共用同一套紧凑标签配置
+        （10px；≥8 个分类时旋转 90° 竖排），绿灰两柱各标自己的值，互不压字。
+      */
+      label: valueLabelConfig(p.text, labels.length),
       markLine: mean !== null && mean !== undefined && mean > 0
         ? {
             silent: true,
@@ -120,6 +150,8 @@ function buildOption(): EChartsCoreOption {
       barCategoryGap: '42%',
       itemStyle: { color: p.neutral, borderRadius: [3, 3, 0, 0] },
       emphasis: { focus: 'series' },
+      // 去年同期灰柱与本期同步显示柱顶数值（第 117-B9 轮）
+      label: valueLabelConfig(p.text, labels.length),
     })
   }
   const hasYoy = yoy.some((v) => v !== null && v !== undefined)
@@ -147,7 +179,7 @@ function buildOption(): EChartsCoreOption {
     grid: {
       left: 4,
       right: hasYoy && props.showPrevYear ? 36 : 8,
-      top: props.showValueLabel ? 46 : 26,
+      top: props.showValueLabel ? 50 : 26,
       bottom: 0,
       containLabel: true,
     },
@@ -159,13 +191,55 @@ function buildOption(): EChartsCoreOption {
       又与 tooltip 里的数值重复。`shadow` 只在当前类目上打一条竖向阴影带，
       鼠标停在哪根柱子上就从视觉上框住哪一组，配上 tooltip 已经足够。
     */
+    /*
+      Tooltip（第 117-B9 轮：财务精度）。
+
+      旧版走默认 axis 聚合 + `axisMoney`，只显示「54万 / -5」这类粗糙值：
+        · 读者拿不到两位小数的对账金额；
+        · 「同比」只给一个数，没有差额与方向箭头；
+        · 也看不出这条数属于哪一年哪一期。
+      现在自定义 formatter 出四行：年份+期间、本期精确金额（括号注万）、
+      去年同期精确金额、同比变化（↑/↓ + 百分比 + 增减额）。
+    */
     tooltip: {
       trigger: 'axis',
-      // confine: 提示框限制在图表容器内 —— 既不让它盖住旁边卡片，
-      // 也避免 ECharts 隐藏后残留的空 div 停在容器外撑出横向滚动条
       confine: true,
       axisPointer: { type: 'shadow' },
-      valueFormatter: (v: any) => (v === null || v === undefined ? '--' : axisMoney(Number(v))),
+      formatter: (params: any) => {
+        const list = Array.isArray(params) ? params : [params]
+        if (!list.length) return ''
+        const idx = Number(list[0]?.dataIndex ?? 0)
+        const lb = String(list[0]?.axisValue ?? labels[idx] ?? '')
+        const year = props.year || new Date().getFullYear()
+        const cur = Number(current[idx]) || 0
+        const prev = Number(previous[idx]) || 0
+        const dot = (c: string) =>
+          `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${c};margin-right:6px"></span>`
+        const lines: string[] = [
+          `<div style="font-weight:600;margin-bottom:4px;color:${p.text}">${year}年${lb}</div>`,
+          `<div style="color:${p.text}">${dot(p.brand)}本期支出：¥${fmtExact(cur)} 元` +
+            `${Math.abs(cur) >= 1e4 ? `（${fmtWan(cur)}）` : ''}</div>`,
+        ]
+        if (props.showPrevYear) {
+          lines.push(
+            `<div style="color:${p.text}">${dot(p.neutral)}去年同期：¥${fmtExact(prev)} 元` +
+              `${Math.abs(prev) >= 1e4 ? `（${fmtWan(prev)}）` : ''}</div>`,
+          )
+          if (prev > 0) {
+            const diff = cur - prev
+            const pct = (diff / prev) * 100
+            const arrow = diff >= 0 ? '↑' : '↓'
+            const pctTxt = `${pct >= 0 ? '+' : '-'}${Math.abs(pct).toFixed(1)}%`
+            const diffTxt = `${diff >= 0 ? '+' : '-'}¥${fmtExact(Math.abs(diff))}`
+            lines.push(
+              `<div style="color:${p.text};margin-top:2px">同比变化：${arrow} ${pctTxt} (${diffTxt})</div>`,
+            )
+          } else {
+            lines.push(`<div style="color:${p.text};margin-top:2px">同比变化：--</div>`)
+          }
+        }
+        return lines.join('')
+      },
     },
     // 图例靠左：右侧要留给右轴（同比 %）刻度，两者都放右上角会互相压字
     legend: {

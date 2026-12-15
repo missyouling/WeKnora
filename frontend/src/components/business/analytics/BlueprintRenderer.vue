@@ -41,7 +41,7 @@
         >
           <template #actions>
             <!--
-              柱顶数值开关：只在分期柱图上出现。
+              柱顶数值开关：分期柱图与双轴图都提供（第 117-B9 轮补齐双轴图）。
               ARIA：TDesign 的 t-switch 渲染成 div（非原生 input），
               读屏与自动化都读不到状态 —— 显式声明 role/aria-checked。
             -->
@@ -52,6 +52,15 @@
               title="在柱顶显示金额数值"
             >
               <t-switch :value="showValueLabel" size="small" @change="onToggleValueLabel" />
+              <span class="bp__toggle-label">数值</span>
+            </label>
+            <label
+              v-else-if="card.view.widget.type === 'dual_axis_metric'"
+              class="bp__toggle" data-analytics-dual-value-toggle
+              role="switch" :aria-checked="showDualValueLabel ? 'true' : 'false'"
+              title="在柱体与折线关键点显示数值"
+            >
+              <t-switch :value="showDualValueLabel" size="small" @change="onToggleDualValueLabel" />
               <span class="bp__toggle-label">数值</span>
             </label>
             <!--
@@ -75,13 +84,14 @@
             v-if="card.view.widget.type === 'period_compare'"
             :widget-id="card.view.widget.id" :data="asPeriod(card.view)"
             :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-            :show-value-label="showValueLabel"
+            :show-value-label="showValueLabel" :year="year"
             @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
           />
           <DualAxisMetricWidget
             v-else-if="card.view.widget.type === 'dual_axis_metric'"
             :widget-id="card.view.widget.id" :data="asPeriod(card.view)"
             :right-metric="rightMetricOf(card.view)" :hover-index="hoverIndex"
+            :show-value-label="showDualValueLabel" :category="scopeCategory" :year="year"
             @hover="onHover" @leave="emit('leave')"
           />
           <MultiSeriesTrendWidget
@@ -118,7 +128,7 @@
         :loading="loading" :empty="isEmpty(tableNode)" :height="240"
       >
         <template #actions>
-          <div v-if="donutNode" class="bp__seg" data-analytics-view-toggle>
+          <div v-if="donutNode && !singleSplitView" class="bp__seg" data-analytics-view-toggle>
             <button
               type="button" class="bp__seg-btn" :class="{ 'is-on': wideView === 'table' }"
               data-analytics-view-table title="表格视图" aria-label="表格视图"
@@ -147,17 +157,44 @@
         </template>
 
         <div class="bp__wide-body">
-          <LinkedCompareTableWidget
-            v-if="wideView === 'table'"
-            :data="asTable(tableNode)" :mode="tableModeOf(tableNode)" :hover-index="hoverIndex"
-            :dimension="tableNode.widget.dimension || ''"
-            @hover="onHover" @leave="emit('leave')" @open-row="onOpenRow"
-          />
-          <BreakdownDonutWidget
-            v-else-if="donutNode" ref="wideDonutRef"
-            :widget-id="donutNode.widget.id" :data="asBreakdown(donutNode)"
-            @select="onDonutSelect"
-          />
+          <!--
+            单分类分期对比（第 117-B9 轮）：左「本期分期占比环形图」+ 右「紧凑分期对比表」。
+
+            触发条件：单分类视角（scopeCategory 非空）+ 分期表（table_mode=period）
+            且没有多分类 / 多车牌拆分列 —— 这类表原本只有 4 列却被拉满 1549px，
+            右边一大片空白。拆成 42% / 58% 两栏后，左环回答「哪几个月占比大」，
+            右表回答「每月多少钱、同比多少」，同一张卡里两种读法互相联动。
+          -->
+          <div v-if="singleSplitView" class="bp__split" data-analytics-single-split>
+            <div class="bp__split-donut" data-analytics-single-donut>
+              <BreakdownDonutWidget
+                :widget-id="`${tableNode.widget.id}_period_donut`"
+                :data="periodDonutData" :show-legend="false"
+                :hover-index="splitHoverIndex"
+                @hover="onSplitHover" @leave="onSplitLeave" @select="onSplitSelect"
+              />
+            </div>
+            <div class="bp__split-table" data-analytics-single-table>
+              <LinkedCompareTableWidget
+                :data="asTable(tableNode)" mode="period" :show-ratio="true"
+                :hover-index="splitHoverIndex" :dimension="tableNode.widget.dimension || ''"
+                @hover="onSplitHover" @leave="onSplitLeave" @open-row="onOpenRow"
+              />
+            </div>
+          </div>
+          <template v-else>
+            <LinkedCompareTableWidget
+              v-if="wideView === 'table'"
+              :data="asTable(tableNode)" :mode="tableModeOf(tableNode)" :hover-index="hoverIndex"
+              :dimension="tableNode.widget.dimension || ''"
+              @hover="onHover" @leave="emit('leave')" @open-row="onOpenRow"
+            />
+            <BreakdownDonutWidget
+              v-else-if="donutNode" ref="wideDonutRef"
+              :widget-id="donutNode.widget.id" :data="asBreakdown(donutNode)"
+              @select="onDonutSelect"
+            />
+          </template>
         </div>
       </AnalyticsCard>
     </section>
@@ -202,6 +239,8 @@ const props = withDefaults(defineProps<{
   granularity?: string
   /** 当前视角分类名（双轴图标题按计量语义映射）。 */
   category?: string
+  /** 当前查询年份（Tooltip 标题「2026年6月」；第 117-B9 轮）。 */
+  year?: number
   /** 当前视角是否「只有 1 个子分类」（决定是否隐藏单行分类对比表）。 */
   singleCategory?: boolean
 }>(), {
@@ -212,6 +251,7 @@ const props = withDefaults(defineProps<{
   excludeActive: false,
   granularity: 'month',
   category: '',
+  year: 0,
   singleCategory: false,
 })
 
@@ -262,6 +302,56 @@ const table = computed(() => {
   return hit
 })
 const tableNode = computed(() => table.value)
+
+/**
+ * 单分类分期对比 → 左饼图 + 右紧凑表（第 117-B9 轮）。
+ *
+ * 判据：当前视角是单分类（props.category 非空）+ 表为 period 模式 +
+ * 没有动态拆分列（多分类 / 多车牌宽表继续独占 12 列 + 表格⇄饼图切换）。
+ */
+const singleSplitView = computed(() => {
+  const t = table.value
+  if (!t || !props.category) return false
+  if (tableModeOf(t) !== 'period') return false
+  return !(t.data?.breakdown_columns?.length)
+})
+
+/** 左环数据：由分期表行派生（名称=期间，金额=本期，占比按合计兜底）。 */
+const periodDonutData = computed<{ breakdown?: AnalyticsRankItem[] }>(() => {
+  const t = table.value
+  if (!t) return { breakdown: [] }
+  const rows = t.data?.table_rows || []
+  const totalRaw = Number(t.data?.table_total?.current)
+  const total = Number.isFinite(totalRaw) && totalRaw > 0
+    ? totalRaw
+    : rows.reduce((s, r) => s + (Number(r.current) || 0), 0)
+  const breakdown: AnalyticsRankItem[] = rows.map((r) => {
+    const amount = Number(r.current) || 0
+    return {
+      name: String(r.label || ''),
+      amount,
+      count: Number(r.count) || 0,
+      ratio: total > 0 ? (amount / total) * 100 : 0,
+      yoy_pct: r.yoy_pct ?? null,
+      row_key: r.row_key,
+    }
+  })
+  return { breakdown }
+})
+
+/** 左环 ↔ 右表本地联动高亮下标（-1=无）。 */
+const splitHoverIndex = ref(-1)
+function onSplitHover(i: number) {
+  splitHoverIndex.value = i
+}
+function onSplitLeave() {
+  splitHoverIndex.value = -1
+}
+function onSplitSelect(index: number) {
+  const row = table.value?.data?.table_rows?.[index]
+  if (row) onOpenRow(row)
+}
+
 const auxLeft = computed(
   () => usableViews.value.find((v) => v.widget.slot === 'aux_left_6') || null,
 )
@@ -565,6 +655,13 @@ function onToggleValueLabel(v: any) {
   showValueLabel.value = !!v
 }
 
+/** 双轴图「数值」开关（第 117-B9 轮，默认关闭）。 */
+const showDualValueLabel = ref(false)
+
+function onToggleDualValueLabel(v: any) {
+  showDualValueLabel.value = !!v
+}
+
 function onHover(index: number) {
   emit('hover', index)
 }
@@ -615,6 +712,19 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
 .bp__wide { min-width: 0; display: flex; }
 .bp__wide > :deep(.ac) { flex: 1; min-width: 0; }
 .bp__wide-body { height: 100%; min-height: 0; }
+
+/* 单分类分期对比：左饼图 42% + 右紧凑表 58%（第 117-B9 轮） */
+.bp__split {
+  display: grid;
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+.bp__split-donut { min-width: 0; min-height: 0; height: 100%; }
+.bp__split-donut > :deep(.bd-widget) { height: 100%; }
+.bp__split-table { min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
 
 /* 表格 / 饼图双图标切换（第 117-B7 轮）：克制的小型分段控件，只放两个图标 */
 .bp__seg {
@@ -687,5 +797,6 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
 @media (max-width: 1100px) {
   .bp__grid { grid-template-columns: minmax(0, 1fr); }
   .bp__cell.is-full { grid-column: span 1; }
+  .bp__split { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

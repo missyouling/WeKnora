@@ -76,15 +76,16 @@
         <span class="ms__label">异常核查</span>
       </div>
       <div class="ms__row ms__row--value">
-        <span v-if="count === 0" class="ms__value ms__value--ok" data-metric-exception-clean>
-          正常
-        </span>
+        <template v-if="count === 0">
+          <span class="ms__value" data-metric-exception-zero>0 项</span>
+          <span class="ms__badge is-ok" data-metric-exception-clean>正常</span>
+        </template>
         <template v-else>
           <span class="ms__value ms__value--warn" data-metric-exception-count>
             {{ count }} 项
           </span>
-          <span class="ms__arrow" aria-hidden="true" />
           <span v-if="breakdownText" class="ms__badge is-warn-text">{{ breakdownText }}</span>
+          <span class="ms__arrow" aria-hidden="true" />
         </template>
       </div>
     </button>
@@ -144,13 +145,20 @@ function growth(v: number | null | undefined): string {
   if (v === null || v === undefined) return '--'
   const n = Number(v)
   if (!Number.isFinite(n)) return '--'
-  return `${n > 0 ? '+' : ''}${n.toFixed(1)}%`
+  // 上下箭头 + 绝对值：`↑ 21.1%` / `↓ 21.1%`。负数不再带前置 '-'，
+  // 箭头已经表达方向，两个方向符叠在一起（`↓ -21.1%`）反而噪声。
+  const arrow = n > 0 ? '↑' : n < 0 ? '↓' : ''
+  return arrow ? `${arrow} ${Math.abs(n).toFixed(1)}%` : `${Math.abs(n).toFixed(1)}%`
 }
 
-/** 涨跌色：支出上涨用品牌绿（财务台账口径，非股市红绿）。 */
+/**
+ * 涨跌语义色：支出上涨＝柔和告警（花得多了），下降＝品牌绿（省下来了）。
+ * 旧实现下降用 secondary 灰，与普通说明文字无差别 —— 读者扫一眼分不出
+ * 「同比有变化」还是「没有同比数据」。
+ */
 function toneClass(v: number | null | undefined): string {
   if (v === null || v === undefined) return ''
-  return Number(v) >= 0 ? 'is-up' : 'is-down'
+  return Number(v) > 0 ? 'is-up' : Number(v) < 0 ? 'is-down' : ''
 }
 </script>
 
@@ -168,6 +176,11 @@ function toneClass(v: number | null | undefined): string {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   flex-shrink: 0;
+  /*
+    上下各留 4px 缓冲（第 117-B9 轮）：卡片 hover 上浮 1px + 1px 绿框
+    若贴着行盒边缘会被父级裁切。缓冲让四边绿框与阴影完整显示。
+  */
+  padding: 4px 0;
 }
 
 /*
@@ -181,9 +194,9 @@ function toneClass(v: number | null | undefined): string {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  height: 56px;
+  height: 60px;
   /*
     border-box 是必须的（第 117-B6 轮真机实测修正）。
 
@@ -193,7 +206,7 @@ function toneClass(v: number | null | undefined): string {
     加上 border-box 后 56px 才是「肉眼看到的高度」。
   */
   box-sizing: border-box;
-  padding: 6px 16px;
+  padding: 7px 16px;
   background: var(--td-bg-color-container);
   border: 1px solid var(--td-component-stroke);
   border-radius: var(--app-radius-lg);
@@ -254,21 +267,28 @@ function toneClass(v: number | null | undefined): string {
   flex-shrink: 0;
   font-size: var(--app-text-sm);
   line-height: 16px;
-  color: var(--td-text-color-placeholder);
+  color: var(--td-text-color-secondary);
 }
 .ms__badge {
   flex-shrink: 0;
   font-size: var(--app-text-xs);
   line-height: 16px;
-  color: var(--td-text-color-placeholder);
+  color: var(--td-text-color-secondary);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   /* 与主数值同一基线（父级 align-items: baseline），紧邻数值右侧 */
 }
-.ms__badge.is-up { color: var(--td-brand-color); }
-.ms__badge.is-down { color: var(--td-text-color-secondary); }
+.ms__badge.is-up { color: var(--td-warning-color); font-weight: 500; }
+.ms__badge.is-down { color: var(--td-brand-color); font-weight: 500; }
 .ms__badge.is-warn-text { color: var(--td-warning-color); }
+.ms__badge.is-ok {
+  color: var(--td-brand-color);
+  font-weight: 500;
+  background: var(--td-brand-color-light);
+  border-radius: 999px;
+  padding: 0 6px;
+}
 
 .ms__value {
   font-size: var(--app-text-3xl);
@@ -279,7 +299,6 @@ function toneClass(v: number | null | undefined): string {
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
-.ms__value--ok { color: var(--td-brand-color); }
 .ms__value--warn { color: var(--td-warning-color); }
 
 /* 箭头用 1px 描边旋转 45°：图标组件在固定行高里会撑破行盒 */
@@ -295,10 +314,8 @@ function toneClass(v: number | null | undefined): string {
 
 @media (max-width: 1440px) {
   .ms { gap: 10px; }
-  .ms__card { padding: 6px 12px; }
-  .ms__value { font-size: var(--app-text-2xl); }
-  /* 窄屏隐藏装饰性徽标，只保留异常构成（它是可操作信息） */
-  .ms__badge { display: none; }
-  .ms__card--check .ms__badge { display: block; }
+  .ms__card { padding: 7px 12px; }
+  /* 第 117-B9 轮：1280 下仍保留 4 张卡统一模板（20px 主数值 + 徽标），只收间距不缩字号 */
+  .ms__badge { font-size: 10px; }
 }
 </style>

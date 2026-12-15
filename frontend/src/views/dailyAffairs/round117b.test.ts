@@ -127,8 +127,9 @@ test('R117B-3 指标区为 4 张独立卡片（第 117-B5 轮推翻通栏扁平�
   assert.doesNotMatch(stripComments(STRIP), /border-left:\s*1px solid var\(--td-component-stroke\)/, '不得再用竖线分隔（卡片间距已表达分组）')
 })
 
-test('R117B-4 异常格：0 项显示绿色「正常」且不可点，>0 显示告警数字与箭头', () => {
-  assert.match(STRIP, /ms__value--ok[\s\S]{0,200}正常/, '0 项必须显示「正常」')
+test('R117B-4 异常格：0 项显示深色「0 项」+ 绿色「正常」微标且不可点，>0 显示告警数字与箭头', () => {
+  assert.match(STRIP, /data-metric-exception-zero>0 项</, '0 项主数值必须是同字号深色「0 项」')
+  assert.match(STRIP, /is-ok[\s\S]{0,120}正常/, '0 项必须跟绿色「正常」内联微标')
   assert.match(STRIP, /:disabled="count === 0"/, '0 项时入口必须禁用（无可查看内容）')
   assert.match(STRIP, /ms__value--warn[\s\S]{0,120}项/, '>0 必须显示「N 项」')
   // 第 117-B2 轮：箭头改用纯 CSS 三角（图标组件在 baseline 对齐的扁条里会换行）

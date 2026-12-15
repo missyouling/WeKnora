@@ -17,9 +17,9 @@
     联动只做视觉，不改选中状态（点行仍然是穿透）。
 -->
 <template>
-  <div class="bd-widget">
+  <div class="bd-widget" :class="{ 'is-chart-only': !showLegend }" data-breakdown-donut>
     <div ref="el" class="bd-chart" data-breakdown-donut-chart />
-    <div class="bd-legend-wrap">
+    <div v-if="showLegend" class="bd-legend-wrap">
       <!--
         表头（第 117-B7 轮）：`分类 | 金额 | 占比`。
 
@@ -61,12 +61,23 @@ import type { AnalyticsRankItem } from '@/api/invoice-analytics'
 import { categoricalColor, chartPalette } from '@/views/dailyAffairs/chartTheme'
 import { useChartHost, axisMoney } from '../useChartHost'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   widgetId: string
   data: { breakdown?: AnalyticsRankItem[] }
-}>()
+  /** 是否渲染右侧图例列表（第 117-B9 轮：单分类左饼右表时只用左环，图例由右表承担）。 */
+  showLegend?: boolean
+  /** 外部联动高亮下标（-1 表示无；用于表格 ↔ 饼图双向高亮）。 */
+  hoverIndex?: number
+}>(), {
+  showLegend: true,
+  hoverIndex: -1,
+})
 
-const emit = defineEmits<{ (e: 'select', index: number): void }>()
+const emit = defineEmits<{
+  (e: 'select', index: number): void
+  (e: 'hover', index: number): void
+  (e: 'leave'): void
+}>()
 
 const el = ref<HTMLElement | null>(null)
 const host = useChartHost(props.widgetId, el)
@@ -128,7 +139,7 @@ function buildOption(): EChartsCoreOption {
           现在外径放到 70%、内径 46%（环更厚更饱满），圆心回正 50%/50%：
           引线仍有余量（30% ≈ 36px > labelLine 18px + 文字一行高）。
         */
-        radius: ['46%', '70%'],
+        radius: ['42%', '62%'],
         center: ['50%', '50%'],
         avoidLabelOverlap: true,
         // 引导线标签（第 117-B5 轮）：
@@ -139,28 +150,51 @@ function buildOption(): EChartsCoreOption {
         //
         // 为什么用 emphasis.label 而不是常显 label：常显 8 条引线在
         // 300px 高的卡片里会互相压字；只在悬浮/高亮时引一条，既清晰又不吵。
-        label: { show: false },
-        labelLine: { show: false },
-        emphasis: {
-          scaleSize: 8,
-          itemStyle: { shadowBlur: 0 },
-          label: {
-            show: true,
-            position: 'outside',
-            formatter: (params: any) => {
-              const v = Number(params?.value) || 0
-              const pct = Number(params?.percent) || 0
-              return `${params?.name || ''}\n${axisMoney(v)} (${pct.toFixed(1)}%)`
-            },
-            fontSize: 11,
-            lineHeight: 15,
-            color: p.text,
-            fontWeight: 500,
+        /*
+          引线标签（第 117-B9 轮：修大扇区文字压环 / 引线与文字错位）。
+
+          旧配置 radius 46/70 + labelLine 8/10 + scaleSize 8：环几乎顶满画布，
+          92.2% 的大扇区激活时标签被挤到圆环上方压住绿边，引线却甩到下方。
+          现在：
+            · 半径收到 42%/62%，四周留出引线安全区；
+            · 引线 16 + 22（smooth 0.15）：起点紧贴扇区外缘、终点连到文字；
+            · 外侧紧凑富文本：分类名 + 金额 + 占比两行，不再拿默认纯文本。
+        */
+        /*
+          标签配置放在 series.label（show:false）+ emphasis.label 只打开 show：
+          ECharts 计算外侧标签坐标与 labelLine 时使用 series.label 的
+          position/formatter/rich；若这些只写在 emphasis.label 里，文字会按
+          默认位置飘在顶部，而引线按 correct angle 画在底部（真机错位根因）。
+        */
+        label: {
+          show: false,
+          position: 'outside',
+          formatter: (params: any) => {
+            const v = Number(params?.value) || 0
+            const pct = Number(params?.percent) || 0
+            return `{name|${params?.name || ''}}\n{val|¥${axisMoney(v)}（${pct.toFixed(1)}%）}`
           },
+          rich: {
+            name: { color: p.text, fontSize: 11, fontWeight: 600, lineHeight: 15 },
+            val: { color: p.text, fontSize: 11, fontWeight: 400, lineHeight: 15 },
+          },
+        },
+        labelLine: {
+          show: false,
+          length: 16,
+          length2: 22,
+          smooth: 0.15,
+          lineStyle: { color: p.axis, width: 1 },
+        },
+        emphasis: {
+          scaleSize: 4,
+          itemStyle: { shadowBlur: 0 },
+          label: { show: true },
           labelLine: {
             show: true,
-            length: 8,
-            length2: 10,
+            length: 16,
+            length2: 22,
+            smooth: 0.15,
             lineStyle: { color: p.axis, width: 1 },
           },
         },
@@ -187,13 +221,16 @@ function bind() {
   inst.on('mouseover', (params: any) => {
     if (params?.componentType === 'series' && typeof params.dataIndex === 'number') {
       activeIndex.value = params.dataIndex
+      emit('hover', params.dataIndex)
     }
   })
   inst.on('mouseout', () => {
     activeIndex.value = -1
+    emit('leave')
   })
   inst.on('globalout', () => {
     activeIndex.value = -1
+    emit('leave')
   })
 }
 
@@ -205,15 +242,28 @@ function render() {
 function onRowEnter(i: number) {
   activeIndex.value = i
   host.highlight(0, i)
+  emit('hover', i)
 }
 
 /** 行离开：清掉全部高亮（`downplay` + `hideTip`）。 */
 function onRowLeave() {
   activeIndex.value = -1
   host.clearHighlight()
+  emit('leave')
 }
 
 watch(() => props.data, render, { deep: true, immediate: true, flush: 'post' })
+
+/** 外部联动（表格行 hover → 饼图扇区高亮 / 引线标签）。 */
+watch(() => props.hoverIndex, (idx) => {
+  if (idx === undefined || idx < 0) {
+    activeIndex.value = -1
+    host.clearHighlight()
+    return
+  }
+  activeIndex.value = idx
+  host.highlight(0, idx)
+})
 
 /**
  * 供父级在「切到饼图视图」后立刻触发一次重算（第 117-B7 轮）。
@@ -269,6 +319,13 @@ function fmtPct(v: number): string {
   margin: 0 auto;
 }
 .bd-chart { width: 100%; height: 100%; min-height: 150px; }
+
+/* 只要环形（单分类左饼右表 / 不叠加右侧图例）：单列铺满、取消 920px 居中限制 */
+.bd-widget.is-chart-only {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  max-width: none;
+}
 
 /* 图例容器：表头 + 滚动列表（表头不随列表滚动） */
 .bd-legend-wrap {

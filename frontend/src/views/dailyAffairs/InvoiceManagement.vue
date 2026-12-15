@@ -920,11 +920,12 @@ const overviewCards = computed(() => {
   // 第 116.5 轮：历史卡三态语义色（严格优先级，红 > 黄 > 绿）。
   //   ① 红（--td-error-color）：存在解析失败或提取失败文件；
   //   ② 黄（--td-warning-color）：无失败，但存在解析中/提取中文件；
-  //   ③ 绿（--td-brand-color，默认）：全部正常。
+  //   ③ 无附加类（默认 .dash-kpi-card__num 品牌绿）：全部正常 —— 第 117-B9 轮
+  //      移除 is-ok-surface（它会把数字压成深色，与其它 4 张卡不一致）。
   // 只用语义令牌控制描边/数字/图标，不加底色光晕（unslop：克制裁剪）。
   const runningCount = pendingFiles.value.length
   const historyTone = failed > 0 ? 'is-error-surface'
-    : runningCount > 0 ? 'is-warn-surface' : 'is-ok-surface'
+    : runningCount > 0 ? 'is-warn-surface' : ''
   return invoiceCards.value.map((c) => {
     if (c.system) {
       // 历史记录卡：计数是已上传文件数（含解析失败），点击切到页面内文件台账

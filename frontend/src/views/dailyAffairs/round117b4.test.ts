@@ -153,8 +153,8 @@ test('R117B4-10 柱图默认显示数值标签，且为数值留出顶部余量'
   assert.match(PERIOD, /showValueLabel\?: boolean/, '必须有数值标签开关 prop')
   assert.match(PERIOD, /showValueLabel: true/, '默认必须开启')
   assert.match(PERIOD, /position: 'top'/, '标签必须在柱顶')
-  assert.match(PERIOD, /top: props\.showValueLabel \? 46 : 26/, '开启标签时必须加大顶部余量（containLabel 不含 series.label）')
-  assert.match(PERIOD, /rotate: labels\.length >= 10 \? 90 : 0/, '≥10 根柱必须旋转避让')
+  assert.match(PERIOD, /top: props\.showValueLabel \? 50 : 26/, '开启标签时必须加大顶部余量（containLabel 不含 series.label）')
+  assert.match(PERIOD, /rotate: vertical \? 90 : 0/, '≥8 根柱必须旋转避让（第 117-B9 轮双柱同步标签）')
 })
 
 test('R117B4-11 卡片头「数值」开关只在柱图上出现', () => {
@@ -205,7 +205,7 @@ test('R117B4-15 环形图行 ↔ 扇区双向联动', () => {
   assert.match(DONUT, /host\.clearHighlight\(\)/, '离开必须清除高亮')
   assert.match(DONUT, /inst\.on\('mouseover'/, '扇区悬停必须回传行高亮')
   assert.match(DONUT, /class="bd-row" :class="\{ 'is-active': i === activeIndex \}"/, '行必须有联动高亮态')
-  assert.match(DONUT, /scaleSize: 8/, '扇区放大必须够明显')
+  assert.match(DONUT, /scaleSize: 4/, '扇区放大必须克制（避免引线错位）')
 })
 
 // ---------------------------------------------------------------------------
