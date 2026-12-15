@@ -54,9 +54,16 @@
               <t-switch :value="showValueLabel" size="small" @change="onToggleValueLabel" />
               <span class="bp__toggle-label">数值</span>
             </label>
-            <!-- 「不含电费」只在主图（含电费的视角）出现 -->
+            <!--
+              「不含电费」只在主图（含电费的视角）出现。
+
+              第 117-B8 轮收紧：单分类视角（如 `cat:电费发票`）本身就只有电费，
+              再给「不含电费」开关点下去等于把整张图清空 —— 纯误导。只有
+              `module:all` 与 `card:invoice-card-energy` 这类多分类视角
+              （props.category 为空）才显示。
+            -->
             <label
-              v-if="card.view === primary && excludeOption"
+              v-if="card.view === primary && excludeVisible"
               class="bp__exclude" data-analytics-exclude-toggle
             >
               <t-switch :value="excludeActive" size="small" @change="emit('toggle-exclude')" />
@@ -374,7 +381,10 @@ const primaryMeta = computed(() => {
   if (!view) return '元'
   if (view.widget.type === 'dual_axis_metric') return `元 · 右轴${dualAxisUnit.value}`
   if (view.widget.type === 'multi_series_trend') return '元'
-  return props.showPrevYear ? '元 · 灰柱为去年同期' : '元'
+  const base = props.showPrevYear ? '元 · 灰柱为去年同期' : '元'
+  // 第 117-B8 轮：水电气费按「次月开票归属上月」统计，主图顶栏给极轻口径提示，
+  // 避免财务按票面开票日期核对时误以为月份错位。
+  return utilityAccrualHint.value ? `${base} · 按费用归属月（次月开票计入上月）` : base
 })
 
 const tableTitle = computed(() => {
@@ -435,6 +445,12 @@ function top5Share(view: AnalyticsWidgetView): number | null {
 
 /** 当前视角的分类名（用于把「用量」映射成行业语义词）。 */
 const scopeCategory = computed(() => props.category || '')
+
+/** 是否水/电/气费单分类视角（分析归属月回退 1 个月，第 117-B8 轮）。 */
+const utilityAccrualHint = computed(() => /^(电费发票|水费发票|气费发票)$/.test(scopeCategory.value))
+
+/** 「不含电费」开关是否显示：有多分类视角且后端下发了剔除项（第 117-B8 轮收紧）。 */
+const excludeVisible = computed(() => !!props.excludeOption && !scopeCategory.value)
 
 /**
  * 双轴图标题：按计量语义映射，绝不写死「电量与均价」。

@@ -65,8 +65,10 @@ func TestRound117B4_AvailableYearsFromRealData(t *testing.T) {
 		t.Fatal("必须有提取真实年份的 SQL")
 	}
 	// 必须过滤掉没有日期的记录（否则会产生一个点了什么都没有的年份）。
-	if !strings.Contains(src, `COALESCE(inv->>'invoice_date','') ~ '^[0-9]{4}'`) {
-		t.Fatal("年份 SQL 必须排除无日期的记录")
+	// 第 117-B8 轮：年份改为按分析归属日期 d 去重（水电气次月开票归属上月），
+	// 因此过滤表达式随之改为对 d 做年份形状校验。
+	if !strings.Contains(src, `COALESCE(d,'') ~ '^[0-9]{4}'`) {
+		t.Fatal("年份 SQL 必须排除无日期的记录（按归属日期 d 校验）")
 	}
 	// 必须降序。
 	if !strings.Contains(src, "ORDER BY 1 DESC") {

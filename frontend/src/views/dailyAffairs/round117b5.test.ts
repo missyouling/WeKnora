@@ -101,7 +101,9 @@ test('R117B5-3 一体化工具栏内容齐备（左筛选 + 右输出）', () =>
   assert.match(FILTER, /data-analytics-scope-select/, '必须有视角分组下拉')
   assert.match(FILTER, /data-analytics-year/, '必须有年份下拉')
   assert.match(FILTER, /data-analytics-compare/, '必须有同比开关')
-  assert.match(FILTER, /价税合计[\s\S]{0,80}不含税/, '必须有口径切换')
+  // 第 117-B8 轮：价税合计 / 不含税 分段切换已删除，口径固定为价税合计
+  assert.ok(!/data-analytics-basis/.test(stripComments(FILTER)), '不得再渲染口径切换控件')
+  assert.ok(!/change-basis/.test(stripComments(FILTER)), '不得再声明 change-basis 事件')
   // 第 117-B7 轮：AI 规划 / 导出 下线，只保留 打印 / 生成报告
   for (const t of ['打印', '生成报告']) {
     assert.ok(FILTER.includes(t), `输出动作缺少：${t}`)

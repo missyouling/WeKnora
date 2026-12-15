@@ -1044,12 +1044,16 @@ func (s *InvoiceAnalyticsService) sumPeriodFact(
 	}
 	_ = amtExpr // 口径只影响「价税合计」列的取数，三项金额始终同时返回
 
+	// 第 117-B8 轮：问数按月汇总同样按「分析归属日期」过滤/分组
+	// （水电气次月开票归属上月），与主画布 / scopes / drill 同一口径。
+	effDate := analyticsEffectiveDateSQL("COALESCE(inv->>'invoice_date','')", analyticsCategoryExprSQL)
+
 	sqlText := fmt.Sprintf(`
 WITH flat AS (
   SELECT
     COALESCE(inv->>'invoice_no','') AS no,
     k.created_at,
-    substring(COALESCE(inv->>'invoice_date',''), 6, 2) AS mon,
+    substring(%s, 6, 2) AS mon,
     COALESCE((inv->>'total_amount')::numeric, 0) AS total_amount,
     COALESCE((inv->>'amount')::numeric, 0)       AS amount,
     COALESCE((inv->>'tax')::numeric, 0)          AS tax
@@ -1059,8 +1063,8 @@ WITH flat AS (
     AND k.knowledge_base_id = $1
     AND k.tenant_id = $2
     AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
-    AND substring(COALESCE(inv->>'invoice_date',''), 1, 4) = $3
-    AND substring(COALESCE(inv->>'invoice_date',''), 6, 2) IN (%s)%s
+    AND substring(%s, 1, 4) = $3
+    AND substring(%s, 6, 2) IN (%s)%s
 ),
 d1 AS (SELECT DISTINCT ON (no) * FROM flat WHERE no <> '' ORDER BY no, created_at DESC),
 dedup AS (SELECT * FROM d1 UNION ALL SELECT * FROM flat WHERE no = '')
@@ -1070,7 +1074,7 @@ SELECT
   COALESCE(sum(amount),0)       AS amount,
   COALESCE(sum(tax),0)          AS tax,
   count(*)                      AS cnt
-FROM dedup GROUP BY mon`, strings.Join(ph, ", "), scopeSQL)
+FROM dedup GROUP BY mon`, effDate, effDate, effDate, strings.Join(ph, ", "), scopeSQL)
 
 	var rows []struct {
 		Mon    string  `gorm:"column:mon"`

@@ -64,13 +64,11 @@
           :granularity="ws.granularity.value"
           :year="ws.year.value"
           :year-options="ws.yearOptions.value"
-          :basis="ws.basis.value"
           :compare-prev-year="ws.comparePrevYear.value"
           :reporting="reporting"
           @select-scope="onSelectScope"
           @change-granularity="onGranularity"
           @change-year="onYear"
-          @change-basis="onBasis"
           @change-compare="ws.setComparePrevYear"
           @print="onPrint"
           @report="onReport"
@@ -145,7 +143,6 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   getAnalyticsReportSummary,
-  type AnalyticsBasis,
   type AnalyticsDrillRecord,
   type AnalyticsExceptionItem,
   type AnalyticsGranularity,
@@ -379,10 +376,6 @@ function onGranularity(g: AnalyticsGranularity) {
 
 function onYear(y: number) {
   void ws.setYear(y)
-}
-
-function onBasis(b: AnalyticsBasis) {
-  void ws.setBasis(b)
 }
 
 /**
@@ -621,6 +614,14 @@ function nowText(): string {
   */
   border-radius: var(--app-radius-xl);
   box-sizing: border-box;
+  /*
+    顶部 12px 缓冲（第 117-B8 轮：修「折叠态圆角被滚动条顶破」）。
+
+    头部展开时这 12px 是标题区的上边距；头部收起（max-height:0）后它仍然
+    保留在 .ssa 上，让灰底圆角容器顶部始终留出一条与左右 16px 同级的
+    安全区 —— 画布（含右侧滚动条）不会顶到外容器顶边的圆角上。
+  */
+  padding-top: 12px;
 }
 
 /*
@@ -643,7 +644,8 @@ function nowText(): string {
       4 张小卡与工具栏的右边界会比下方卡片多出 15px（真机可量出「上宽下窄」）。
     卡片区（.ms）与工具栏（.fb）自己不再留左右内边距，全部由本层统一给。
   */
-  padding: 12px calc(16px + var(--ssa-gutter, 0px)) 10px 16px;
+  /* 上边距已上移到 .ssa（折叠态仍保留 12px 顶部缓冲）；这里只管左右与底部 */
+  padding: 0 calc(16px + var(--ssa-gutter, 0px)) 10px 16px;
   background: var(--td-bg-color-page);
   transition: max-height var(--app-motion-base) ease, opacity var(--app-motion-fast) ease;
   will-change: max-height, opacity;

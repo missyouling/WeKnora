@@ -135,7 +135,9 @@ test('R117B7-5 外层灰底容器 12px 四角圆角，内部卡片 10px', () => 
 
 test('R117B7-6 顶部（卡片/工具栏）与画布共用同一左右内边距口径', () => {
   // gutter 补偿只在 .ssa__head 一处给；卡片区 / 工具栏自己不再留左右内边距
-  assert.match(SHELL, /padding:\s*12px calc\(16px \+ var\(--ssa-gutter, 0px\)\) 10px 16px/, '顶部必须统一 gutter 口径')
+  // 第 117-B8 轮：顶部 12px 缓冲上移到 .ssa（折叠态保留），.ssa__head 只保留左右+底部
+  assert.match(SHELL, /\.ssa\s*\{[\s\S]{0,900}padding-top:\s*12px/, '外层容器顶部必须保留 12px 缓冲')
+  assert.match(SHELL, /padding:\s*0 calc\(16px \+ var\(--ssa-gutter, 0px\)\) 10px 16px/, '顶部必须统一 gutter 口径')
   assert.doesNotMatch(stripComments(STRIP), /padding-left:\s*16px/, '指标区不得再自己加左右内边距')
   assert.doesNotMatch(stripComments(STRIP), /padding-right:\s*calc\(/, '指标区不得再自己补偿 gutter')
   // 画布左右 padding 为 0（16px 留白来自 margin），否则会比顶部多缩进 16px

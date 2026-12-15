@@ -27,6 +27,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -292,6 +293,70 @@ func validateDimension(dim string, allowedFields map[string]struct{}) (expr stri
 	return fmt.Sprintf(`COALESCE(fields->>'%s','')`, dim), true
 }
 
+// ---------------------------------------------------------------------------
+// 分析归属日期（第 117-B8 轮）：水电气费「次月开票归属上月费用」
+// ---------------------------------------------------------------------------
+//
+// 真实业务规则：水费 / 电费 / 气费发票在次月开具（2026-11 的电费票实际是
+// 2026-10 的用电；2026-01 的票实际归属 2025-12）。
+//
+// 铁律：**只影响数据分析里的归属统计，绝不修改发票库原始 invoice_date**。
+// 因此基础 CTE 同时保留 `d_raw`（原始开票日期，drill-records 原样返回）
+// 与 `d`（分析归属日期，所有年/月/季/半年聚合与筛选统一用 `d`）。
+//
+// 所有查询（基础 CTE / scopes / available_years / profile / ask）必须走
+// 同一个 `analyticsEffectiveDateSQL`，禁止各处手写不同口径。
+const analyticsUtilityCategoriesSQL = `('电费发票','水费发票','气费发票')`
+
+// analyticsDateShapeRegexSQL 先卡死 YYYY-MM-DD 形状再 cast，避免脏日期
+// （空串、缺日）让 to_date 抛错拖垮整条查询。
+const analyticsDateShapeRegexSQL = `'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'`
+
+// analyticsCategoryExprSQL 是分类归属链（与 resolveInvoiceCategory 同序）。
+const analyticsCategoryExprSQL = `COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category',''))`
+
+// analyticsEffectiveDateSQL 返回「分析归属日期」SQL 表达式。
+//
+//	· 水/电/气费且 invoice_date 为有效 YYYY-MM-DD → 回退 1 个月；
+//	· 其余分类 / 非法日期 → 原样返回 invoice_date。
+//
+// dateCol / catCol 必须是可直接嵌入的 SQL 表达式（文本列/表达式）。
+func analyticsEffectiveDateSQL(dateCol, catCol string) string {
+	return fmt.Sprintf(
+		`(CASE WHEN COALESCE(%s,'') IN %s AND COALESCE(%s,'') ~ %s `+
+			`THEN to_char(to_date(COALESCE(%s,''), 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM-DD') `+
+			`ELSE COALESCE(%s,'') END)`,
+		catCol, analyticsUtilityCategoriesSQL,
+		dateCol, analyticsDateShapeRegexSQL,
+		dateCol, dateCol,
+	)
+}
+
+// analyticsShiftMonthBack 是 SQL 归属月规则在 Go 侧的等价实现（单测 / 口径对照）。
+//
+// 语义与 PostgreSQL `to_date(d,'YYYY-MM-DD') - INTERVAL '1 month'` 一致：
+// 回退一个自然月；目标月没有该日时夹到月末（如 2026-03-31 → 2026-02-28）。
+// 非法日期 / 非水电气分类原样返回。
+func analyticsShiftMonthBack(category, invoiceDate string) string {
+	switch category {
+	case "电费发票", "水费发票", "气费发票":
+	default:
+		return invoiceDate
+	}
+	t, err := time.Parse("2006-01-02", invoiceDate)
+	if err != nil || t.Format("2006-01-02") != invoiceDate {
+		return invoiceDate
+	}
+	y, m, d := t.Date()
+	first := time.Date(y, m-1, 1, 0, 0, 0, 0, time.UTC)
+	ny, nm, _ := first.Date()
+	lastDay := time.Date(ny, nm+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	if d > lastDay {
+		d = lastDay
+	}
+	return time.Date(ny, nm, d, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+}
+
 // analyticsBaseCTE 构造所有查询共用的基础 CTE **列表**（不含 `WITH` 关键字）。
 //
 // 返回的是 `flat AS (...), d1 AS (...), d2 AS (...), dedup AS (...)` 这样一段
@@ -309,12 +374,12 @@ func validateDimension(dim string, allowedFields map[string]struct{}) (expr stri
 //
 // 分类归属用与 resolveInvoiceCategory 同序的 COALESCE 链。
 func analyticsBaseCTE() string {
-	return `flat AS (
+	return fmt.Sprintf(`flat AS (
   SELECT
     k.id AS kid,
     k.created_at,
     COALESCE(inv->>'invoice_no','')   AS no,
-    COALESCE(inv->>'invoice_date','') AS d,
+    COALESCE(inv->>'invoice_date','') AS d_raw,
     COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''),
              NULLIF(k.custom_metadata->>'fleet_cert_type',''),
              NULLIF(inv->>'category','')) AS cat,
@@ -369,8 +434,15 @@ func analyticsBaseCTE() string {
 ),
 d1 AS (SELECT DISTINCT ON (no) * FROM flat WHERE no <> '' ORDER BY no, created_at DESC),
 d2 AS (SELECT * FROM flat WHERE no = ''),
-dedup AS (SELECT * FROM d1 UNION ALL SELECT * FROM d2)
-`
+merged AS (SELECT * FROM d1 UNION ALL SELECT * FROM d2),
+dedup AS (
+  -- 第 117-B8 轮：统一产出分析归属日期 d（d_raw 保留原始开票日期）。
+  -- 下游所有聚合/筛选只看 d；drill-records 用 d 命中归属期、输出 d_raw。
+  -- 口径来自 analyticsEffectiveDateSQL，禁止在这里另写一套。
+  SELECT m.*, %s AS d
+  FROM merged m
+)
+`, analyticsEffectiveDateSQL("m.d_raw", "m.cat"))
 }
 
 // buildScopeFilter 生成视角过滤条件（追加到 WHERE）。

@@ -63,7 +63,9 @@ scoped AS (
 SELECT
   kid AS knowledge_id,
   COALESCE(NULLIF(no,''),'') AS invoice_no,
-  d AS invoice_date,
+  -- 第 117-B8 轮：返回**原始开票日期**供核对票面；命中归属期由 scoped 的
+  -- 分析归属日期 d 负责（点 2025年12月 电费行会命中 2026-01 开票的票）。
+  d_raw AS invoice_date,
   COALESCE(NULLIF(cat,''),'未分类') AS category,
   seller AS seller_name,
   plate AS plate_no,

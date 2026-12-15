@@ -532,12 +532,8 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     await Promise.all([loadScopes(), reloadAll()])
   }
 
-  async function setBasis(b: AnalyticsBasis) {
-    if (b === basis.value) return
-    basis.value = b
-    clearAsk()
-    await loadQuery()
-  }
+  // 第 117-B8 轮：口径切换控件已删除，查询口径固定为 basis='total'（价税合计），
+  // 不再暴露 setBasis —— 避免留下「能改但界面没有入口」的半死状态。
 
   /** 同比开关只影响展示（后端仍返回去年同期），因此无需重新请求。 */
   function setComparePrevYear(v: boolean) {
@@ -929,7 +925,6 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
     selectScope,
     setGranularity,
     setYear,
-    setBasis,
     setComparePrevYear,
     toggleExclude,
     regenerateBlueprint,

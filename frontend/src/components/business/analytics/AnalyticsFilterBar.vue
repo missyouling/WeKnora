@@ -14,8 +14,14 @@
 
   现在合并为**两层**：
     · 第 1 层：4 张指标小卡（AnalyticsMetricStrip）
-    · 第 2 层：本文件 —— 左「视角分组下拉 + 粒度 + 年份 + 同比 + 口径」，
+    · 第 2 层：本文件 —— 左「视角分组下拉 + 粒度 + 年份 + 同比」，
       右「打印 + 生成报告」
+
+  ============================ 第 117-B8 轮：移除口径切换 ============================
+
+  `价税合计 / 不含税` 分段控件已删除：查询口径固定为 `basis: 'total'`（价税合计）。
+  同一份数据用两套口径并列比较会给财务核对制造歧义，且工具栏已有 4 组控件，
+  再留一组口径切换会让左侧过密。
 
   ============================ 视角为什么用「分组下拉」 ============================
 
@@ -81,14 +87,6 @@
         <t-switch :value="comparePrevYear" size="small" data-analytics-compare @change="onCompare" />
         <span class="fb__switch-label">同比</span>
       </label>
-
-      <t-radio-group
-        :value="basis" variant="default-filled" size="small"
-        data-analytics-basis @change="onBasis"
-      >
-        <t-radio-button value="total">价税合计</t-radio-button>
-        <t-radio-button value="amount">不含税</t-radio-button>
-      </t-radio-group>
     </div>
 
     <div class="fb__right">
@@ -110,7 +108,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type {
-  AnalyticsBasis,
   AnalyticsGranularity,
   AnalyticsScopeNode,
 } from '@/api/invoice-analytics'
@@ -123,7 +120,6 @@ const props = withDefaults(defineProps<{
   granularity: AnalyticsGranularity
   year: number
   yearOptions: number[]
-  basis: AnalyticsBasis
   comparePrevYear: boolean
   reporting?: boolean
 }>(), {
@@ -136,7 +132,6 @@ const emit = defineEmits<{
   (e: 'select-scope', key: string): void
   (e: 'change-granularity', value: AnalyticsGranularity): void
   (e: 'change-year', value: number): void
-  (e: 'change-basis', value: AnalyticsBasis): void
   (e: 'change-compare', value: boolean): void
   (e: 'print'): void
   (e: 'report'): void
@@ -209,10 +204,6 @@ function onGranularity(v: any) {
 function onYear(v: any) {
   const n = Number(v)
   if (Number.isFinite(n) && n > 0) emit('change-year', n)
-}
-
-function onBasis(v: any) {
-  emit('change-basis', (String(v) === 'amount' ? 'amount' : 'total') as AnalyticsBasis)
 }
 
 function onCompare(v: any) {

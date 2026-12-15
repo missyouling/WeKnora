@@ -10,25 +10,40 @@
  *
  * 做法：
  *   1. 在 `.doc-list-view`（position: relative）末尾建一个 `.biz-foot-host`；
- *   2. 把**真实的** tfoot 节点移进去，并克隆同一份 `<colgroup>`（列宽同源，
- *      三段列线仍像素级对齐）；
+ *   2. 把 `tfoot` 按内容签名**克隆**进 host（原件留在表格里被 Vue patch，
+ *      但用 CSS + 内联样式双重隐藏）；
  *   3. 给 `.t-table__content` 加 `margin-bottom = 合计行高度`，让纵向滚动条
  *      止于合计行上沿；
  *   4. 横向滚动时同步 `scrollLeft`（表头/数据体/合计行一起平移）。
  *
- * 为什么移动真节点而不是克隆：Vue 的 vdom 持有节点引用，移动父节点后 diff
- * 仍能就地 patch 文本与属性 —— 合计行的数字随勾选实时变化，不会僵死。
- * 若 TDesign 因列变化重建了 tfoot（旧节点被移除），观察器会把新节点再搬一次。
+ * ============================ 第 117-B8 轮 P0 回归修复 ============================
+ *
+ * 真机现象：切到「水费发票」后底部出现两条合计栏 —— 第一条数值正确，
+ * 第二条仍残留「电费发票」的 361,125.67 / 43,385.61 / 404,511.28。
+ *
+ * 根因（真机 DOM 取证）：
+ *   · 旧观察器只监听 `childList | subtree`，**没有监听 attributes / characterData**；
+ *   · 切换分类时 Vue 重写 tfoot 的 class 与 style（把 `biz-foot-hidden` 和
+ *     `display:none` 一起覆盖掉），旧 tfoot 重新显示 → 与 host 克隆体并存；
+ *   · 同时合计文本是文本节点更新（characterData），观察器同样收不到 →
+ *     host 克隆体永远停在上一分类的数字。
+ *
+ * 修复：
+ *   1. CSS 直接无条件隐藏 `.doc-list-view .t-table__content tfoot`
+ *      （不依赖任何会被 Vue 覆盖的 class/style）；
+ *   2. MutationObserver 改监听 view 整棵子树，包含 attributes / characterData，
+ *      并忽略 host 自身引起的变更；用 rAF 合并高频变更；
+ *   3. scroll 监听改为捕获阶段挂在 view 上，表格重建（tableRenderKey）后
+ *      无需重新绑定；每次 hoistOnce 都重新查询当前 `.t-table__content`。
  */
 
 const HOST_CLS = 'biz-foot-host'
-/** 原件隐藏标记：合计行已由 host 里的克隆体呈现 */
+/** 原件隐藏标记（兜底：真正隐藏由注入的 CSS + 内联 !important 共同完成） */
 const HIDDEN_CLS = 'biz-foot-hidden'
 const TABLE_CLS = 'biz-foot-table'
 
 interface HoistState {
   view: HTMLElement
-  content: HTMLElement
   host: HTMLElement
   hostTable: HTMLTableElement
   /** 最近一次同步的 scrollLeft，避免无意义写入 */
@@ -38,6 +53,8 @@ interface HoistState {
   ro: ResizeObserver | null
   mo: MutationObserver | null
   onScroll: () => void
+  rafId: number
+  disposed: boolean
 }
 
 const states = new WeakMap<HTMLElement, HoistState>()
@@ -58,35 +75,64 @@ function ensureHost(view: HTMLElement): { host: HTMLElement; hostTable: HTMLTabl
   return { host, hostTable }
 }
 
+/** 无合计行（加载中 / 空表 / 该页无汇总）：清掉高度补偿与克隆体，让表格吃满。 */
+function resetHost(state: HoistState): void {
+  state.view.style.setProperty('--biz-foot-h', '0px')
+  if (state.hostTable.childElementCount) state.hostTable.replaceChildren()
+  state.lastSig = ''
+}
+
+/** 找到当前 DOM 里的主表 / tfoot / colgroup（表格可能被 Vue 整体重建）。 */
+function currentTableParts(view: HTMLElement): {
+  content: HTMLElement | null
+  table: HTMLTableElement | null
+  tfoot: HTMLTableElement | null
+  colgroup: HTMLTableElement | null
+} {
+  const content = view.querySelector<HTMLElement>('.t-table__content')
+  if (!content) return { content: null, table: null, tfoot: null, colgroup: null }
+  const table = content.querySelector<HTMLTableElement>('table')
+  if (!table) return { content, table: null, tfoot: null, colgroup: null }
+  return {
+    content,
+    table,
+    tfoot: table.querySelector<HTMLTableElement>('tfoot'),
+    colgroup: table.querySelector<HTMLTableElement>('colgroup'),
+  }
+}
+
 /**
  * 单次同步：把 `content` 里的 tfoot **克隆**进 host，并把原件隐藏。
  *
  * 为什么克隆而不是移动真节点：移动后 Vue 的 diff 会认为该节点已不在原位，
  * 下一次数据刷新直接把它移除 —— 真机上表现为「合计行整体消失」。
- * 原件留在表格里继续被 Vue patch（只是 display:none），克隆体每次按内容签名
- * 增量刷新，视觉与交互都不受影响。
+ * 原件留在表格里继续被 Vue patch（只用于提供最新内容），克隆体每次按内容
+ * 签名增量刷新。
  */
 function hoistOnce(state: HoistState): void {
-  const { view, content, hostTable } = state
-  const table = content.querySelector<HTMLTableElement>('table')
-  if (!table) return
-  const tfoot = table.querySelector<HTMLTableElement>('tfoot')
-  const colgroup = table.querySelector<HTMLTableElement>('colgroup')
-
-  // 没有合计行（加载中 / 空表 / 该页无汇总）：清掉高度补偿，让表格吃满
-  if (!tfoot) {
-    view.style.setProperty('--biz-foot-h', '0px')
-    if (hostTable.childElementCount) hostTable.replaceChildren()
-    state.lastSig = ''
+  if (state.disposed) return
+  const { view, hostTable } = state
+  const { content, table, tfoot, colgroup } = currentTableParts(view)
+  if (!content || !table) {
+    resetHost(state)
     return
   }
-  // 内联 display:none —— TDesign 的 `.t-table__footer--fixed` 自带 sticky 定位，
-  // 只靠类名可能被更高优先级的主题规则覆盖，真机出现过「两份合计行」。
-  tfoot.classList.add(HIDDEN_CLS)
-  if (tfoot.style.display !== 'none') tfoot.style.display = 'none'
+
+  // 没有合计行（加载中 / 空表 / 该页无汇总）：清掉高度补偿
+  if (!tfoot) {
+    resetHost(state)
+    return
+  }
+
+  // 双重隐藏原件：CSS 规则无条件隐藏；内联 !important 再兜一层
+  // （Vue 会重写 class/style，属性变化会被下方的 attributes 监听取到并重跑本函数）。
+  if (!tfoot.classList.contains(HIDDEN_CLS)) tfoot.classList.add(HIDDEN_CLS)
+  if (tfoot.style.getPropertyValue('display') !== 'none' || tfoot.style.getPropertyPriority('display') !== 'important') {
+    tfoot.style.setProperty('display', 'none', 'important')
+  }
 
   // 内容签名：只有合计行真的变了才重建克隆（避免自触发死循环）
-  const sig = `${tfoot.innerHTML}|${colgroup?.innerHTML || ''}`
+  const sig = `${tfoot.innerHTML}|${colgroup?.innerHTML || ''}|${tfoot.childElementCount}`
   if (sig !== state.lastSig) {
     state.lastSig = sig
     const frag = document.createDocumentFragment()
@@ -108,16 +154,18 @@ function hoistOnce(state: HoistState): void {
   // 与主表同宽（百分比列宽需要同一分母）
   const w = Math.round(table.getBoundingClientRect().width)
   if (w > 0 && hostTable.style.width !== `${w}px`) hostTable.style.width = `${w}px`
-  syncLeft(state)
+  syncLeft(state, content)
 }
 
 /** 横向滚动同步：数据体横向滚动时，合计行跟着平移。 */
-function syncLeft(state: HoistState): void {
-  const left = state.content.scrollLeft
+function syncLeft(state: HoistState, knownContent?: HTMLElement | null): void {
+  const content = knownContent || state.view.querySelector<HTMLElement>('.t-table__content')
+  if (!content) return
+  const left = content.scrollLeft
   if (left === state.lastLeft) return
   state.lastLeft = left
-  const inner = state.hostTable
-  if (inner) inner.style.transform = left ? `translateX(${-left}px)` : ''
+  const next = left ? `translateX(${-left}px)` : ''
+  if (state.hostTable.style.transform !== next) state.hostTable.style.transform = next
 }
 
 /**
@@ -127,32 +175,51 @@ function syncLeft(state: HoistState): void {
  */
 export function installListFootHoist(view: HTMLElement | null | undefined): void {
   if (!view || states.has(view)) return
-  const content = view.querySelector<HTMLElement>('.t-table__content')
-  if (!content) return
   const { host, hostTable } = ensureHost(view)
 
   const state: HoistState = {
-    view, content, host, hostTable, lastLeft: -1, lastSig: '',
-    ro: null, mo: null, onScroll: () => syncLeft(state),
+    view, host, hostTable, lastLeft: -1, lastSig: '',
+    ro: null, mo: null, onScroll: () => {}, rafId: 0, disposed: false,
   }
   states.set(view, state)
 
-  hoistOnce(state)
+  const schedule = () => {
+    if (state.disposed || state.rafId) return
+    state.rafId = requestAnimationFrame(() => {
+      state.rafId = 0
+      hoistOnce(state)
+    })
+  }
+  state.onScroll = () => {
+    if (!state.disposed) syncLeft(state)
+  }
 
-  content.addEventListener('scroll', state.onScroll, { passive: true })
+  // 捕获阶段监听：scroll 不冒泡，但捕获阶段可以在父节点收到子滚动容器的 scroll；
+  // 表格被整体重建后也无需重新绑定。
+  view.addEventListener('scroll', state.onScroll, true)
 
   if (typeof ResizeObserver !== 'undefined') {
     state.ro = new ResizeObserver(() => hoistOnce(state))
-    state.ro.observe(content)
     state.ro.observe(view)
   }
   if (typeof MutationObserver !== 'undefined') {
-    // tbody / tfoot 被 TDesign 重建时（列变化、数据刷新）重新搬一次
-    state.mo = new MutationObserver(() => hoistOnce(state))
-    state.mo.observe(content, { childList: true, subtree: true })
+    state.mo = new MutationObserver((mutations) => {
+      // 忽略 host 自身（克隆/宽度/位移）引起的变更，避免自触发循环
+      const external = mutations.some((m) => !state.host.contains(m.target))
+      if (external) schedule()
+    })
+    state.mo.observe(view, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class', 'style', 'hidden'],
+    })
   }
+
+  hoistOnce(state)
   // 首次布局尚未稳定（字体/列宽异步计算），下一帧再校一次
-  requestAnimationFrame(() => hoistOnce(state))
+  requestAnimationFrame(() => { if (!state.disposed) hoistOnce(state) })
 }
 
 /** 卸载监听（页面卸载时调用）。 */
@@ -160,7 +227,9 @@ export function disposeListFootHoist(view: HTMLElement | null | undefined): void
   if (!view) return
   const state = states.get(view)
   if (!state) return
-  state.content.removeEventListener('scroll', state.onScroll)
+  state.disposed = true
+  if (state.rafId) cancelAnimationFrame(state.rafId)
+  view.removeEventListener('scroll', state.onScroll, true)
   state.ro?.disconnect()
   state.mo?.disconnect()
   state.hostTable.replaceChildren()
@@ -168,13 +237,6 @@ export function disposeListFootHoist(view: HTMLElement | null | undefined): void
   states.delete(view)
 }
 
-/**
- * 全站安装：扫描当前文档里所有 `.doc-list-view` 并逐个接管。
- *
- * 各业务页只需在 onMounted 调一次 —— 页面切换时 Vue 会重建列表节点，
- * 这里用一个全局 MutationObserver 把新出现的节点也接上，避免每个页面
- * 各自维护 ref + 生命周期。
- */
 /**
  * 注入结构样式（幂等）。
  *
@@ -205,6 +267,8 @@ const STRUCT_CSS = `
   margin-bottom: var(--biz-foot-h);
 }
 .biz-page .doc-list-view .t-table__content > table { flex: 1 1 auto; }
+/* 第 117-B8 轮：无条件隐藏滚动容器内的原始 tfoot（不依赖会被 Vue 覆盖的 class） */
+.biz-page .doc-list-view .t-table__content tfoot,
 .biz-page .doc-list-view .t-table__content tfoot.biz-foot-hidden { display: none !important; }
 .biz-page .doc-list-view .biz-foot-host {
   position: absolute; left: 0; right: 0; bottom: 0;

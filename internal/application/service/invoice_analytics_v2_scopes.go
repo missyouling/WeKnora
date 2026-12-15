@@ -103,12 +103,11 @@ func ParseScopeKey(key string) (typ, id string) {
 // 参数：kbID, tenantID, from, to
 // 输出：每个分类一行（含空分类归「未分类」）。
 // 卡片层级在 Go 侧按分类字典聚合（卡片数很少，且归属关系只在字典里）。
-const analyticsScopesSQLPostgres = `
+var analyticsScopesSQLPostgres = fmt.Sprintf(`
 WITH flat AS (
   SELECT
-    COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''),
-             NULLIF(k.custom_metadata->>'fleet_cert_type',''),
-             NULLIF(inv->>'category','')) AS cat,
+    %s AS cat,
+    %s AS d,
     COALESCE((inv->>'total_amount')::numeric, 0) AS amt
   FROM knowledges k
   CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
@@ -116,31 +115,48 @@ WITH flat AS (
     AND k.knowledge_base_id = $1
     AND k.tenant_id = $2
     AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
-    AND COALESCE(inv->>'invoice_date','') >= $3
-    AND COALESCE(inv->>'invoice_date','') <= $4
 )
 SELECT
   CASE WHEN COALESCE(cat,'') = '' THEN '未分类' ELSE cat END AS category,
   count(*) AS cnt,
   COALESCE(sum(amt), 0) AS sum_total
 FROM flat
+WHERE d >= $3 AND d <= $4
 GROUP BY 1
-ORDER BY 3 DESC, 1 ASC`
+ORDER BY 3 DESC, 1 ASC`,
+	analyticsCategoryExprSQL,
+	analyticsEffectiveDateSQL("COALESCE(inv->>'invoice_date','')", analyticsCategoryExprSQL),
+)
 
 // analyticsYearsSQLPostgres 提取库内真实有数据的年份（降序）。
 //
 // 只看「有发票日期」的记录：没有日期的票无法归入任何年份，
 // 让它参与年份列表只会产生一个点了什么都没有的选项。
-const analyticsYearsSQLPostgres = `
-SELECT DISTINCT substring(inv->>'invoice_date', 1, 4) AS y
-FROM knowledges k
-CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
-WHERE k.deleted_at IS NULL
-  AND k.knowledge_base_id = $1
-  AND k.tenant_id = $2
-  AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
-  AND COALESCE(inv->>'invoice_date','') ~ '^[0-9]{4}'
-ORDER BY 1 DESC`
+//
+// 第 117-B8 轮：按分析归属日期取年份（水电气次月开票归属上月），
+// 否则 2026-01 的电费票会让 2025 年被误判成「无数据」。
+var analyticsYearsSQLPostgres = fmt.Sprintf(`
+WITH flat AS (
+  SELECT
+    %s AS cat,
+    COALESCE(inv->>'invoice_date','') AS d_raw
+  FROM knowledges k
+  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
+  WHERE k.deleted_at IS NULL
+    AND k.knowledge_base_id = $1
+    AND k.tenant_id = $2
+    AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
+),
+eff AS (
+  SELECT %s AS d FROM flat
+)
+SELECT DISTINCT substring(d, 1, 4) AS y
+FROM eff
+WHERE COALESCE(d,'') ~ '^[0-9]{4}'
+ORDER BY 1 DESC`,
+	analyticsCategoryExprSQL,
+	analyticsEffectiveDateSQL("d_raw", "cat"),
+)
 
 // analyticsScopesRow 是 scopes SQL 的单行。
 type analyticsScopesRow struct {

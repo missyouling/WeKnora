@@ -100,12 +100,12 @@ func (p AnalyticsScopeProfile) SchemaHash() string {
 //
 // 注意：分类归属用与 resolveInvoiceCategory 同序的 COALESCE 链，
 // 且排除排除桶「其它票据」，保证画像口径与列表/概览一致。
+// 第 117-B8 轮：WHERE 与 month_span/year_span 均按分析归属日期 d 统计
+// （水电气次月开票归属上月），与 scopes / query / drill / ask 同一口径。
 const analyticsScopeSQLPostgres = `
-WITH flat AS (
+WITH base AS (
   SELECT
-    COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''),
-             NULLIF(k.custom_metadata->>'fleet_cert_type',''),
-             NULLIF(inv->>'category','')) AS cat,
+    %s AS cat,
     COALESCE(inv->>'seller_name','') AS seller,
     COALESCE(
       NULLIF(upper(btrim(COALESCE(inv->'fields'->>'plate_no', inv->'fields'->>'车牌号',''))), ''),
@@ -121,7 +121,7 @@ WITH flat AS (
       ), ''))), ''),
       ''
     ) AS plate,
-    COALESCE(inv->>'invoice_date','') AS d,
+    COALESCE(inv->>'invoice_date','') AS d_raw,
     COALESCE((inv->>'total_amount')::numeric, 0) AS amt,
     inv->'items' AS items
   FROM knowledges k
@@ -130,8 +130,13 @@ WITH flat AS (
     AND k.knowledge_base_id = $1
     AND k.tenant_id = $2
     AND COALESCE(k.custom_metadata->>'kind','') = 'invoice'
-    AND COALESCE(inv->>'invoice_date','') >= $3
-    AND COALESCE(inv->>'invoice_date','') <= $4%s
+),
+dated AS (
+  SELECT base.*, %s AS d FROM base
+),
+flat AS (
+  SELECT * FROM dated
+  WHERE d >= $3 AND d <= $4%s
 ),
 catagg AS (
   SELECT COALESCE(NULLIF(cat,''), '未分类') AS c, sum(amt) AS s
@@ -205,7 +210,10 @@ func (s *InvoiceAnalyticsService) ProfileScope(
 	scopeSQL, scopeArgs := scopeFilterForCard(scope, s.scopeCardCategories(ctx, scope), nil, 4)
 	args := []any{kbID, tenantID, from, to}
 	args = append(args, scopeArgs...)
-	sqlText := fmt.Sprintf(analyticsScopeSQLPostgres, scopeSQL)
+	sqlText := fmt.Sprintf(analyticsScopeSQLPostgres,
+		analyticsCategoryExprSQL,
+		analyticsEffectiveDateSQL("d_raw", "cat"),
+		scopeSQL)
 	if err := s.db.WithContext(ctx).
 		Raw(sqlText, args...).
 		Scan(&row).Error; err != nil {

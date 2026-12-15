@@ -206,8 +206,14 @@ cur AS (
 ),
 prev AS (
   SELECT
-    %s AS period_key,
-    sum(total_amount) AS amt
+    -- 第 117-B8 轮 P0：去年同期 CTE 必须产出**本期年份**的 period_key。
+    -- 旧实现与 cur 共用 periodExprFor（含年份），prev 产出 2025-01、cur 产出
+    -- 2026-01，FULL OUTER JOIN 永远匹配不上 → prev_amt 全为 0（表格同期全 0、
+    -- 主图灰柱全空）。现在把年份替换成当前查询年的前缀（$3 的前 4 位），
+    -- 只保留月/季/半年后缀，使去年同月能落到本期同一行。
+    (substring($3,1,4) || %s) AS period_key,
+    sum(total_amount) AS amt,
+    sum(amount) AS amt_ex
   FROM dedup
   WHERE COALESCE(d,'') >= $5 AND COALESCE(d,'') <= $6 %s
   GROUP BY 1
@@ -217,26 +223,38 @@ SELECT COALESCE(c.period_key, p.period_key) AS period_key,
        COALESCE(c.amt_ex, 0) AS amt_ex,
        COALESCE(c.tax_amt, 0) AS tax_amt,
        COALESCE(c.cnt, 0) AS cnt,
-       COALESCE(p.amt, 0) AS prev_amt
+       COALESCE(p.amt, 0) AS prev_amt,
+       COALESCE(p.amt_ex, 0) AS prev_amt_ex
 FROM cur c
 FULL OUTER JOIN prev p ON p.period_key = c.period_key
 ORDER BY 1`
 
-// periodExprFor 返回该粒度的 SQL 分期表达式。
+// periodSuffixExprFor 返回**不含年份**的分期后缀表达式（以 '-' 开头，按年为 ''）。
+//
+// 第 117-B8 轮拆分：cur 的 period_key 需要带年份（2026-01 / 2026-Q1 / 2026），
+// 而 prev（去年同期）必须映射回本期同一把 key，否则无法 JOIN。
+func periodSuffixExprFor(granularity string) string {
+	switch granularity {
+	case "quarter":
+		// '-Q' + 季度号
+		return `('-Q' || ((CAST(substring(d,6,2) AS int) - 1) / 3 + 1)::text)`
+	case "half_year":
+		// '-H' + 半年号
+		return `('-H' || ((CAST(substring(d,6,2) AS int) - 1) / 6 + 1)::text)`
+	case "year":
+		// 年度粒度只有一年一柱：后缀为空，key 即年份本身
+		return `''`
+	default:
+		// '-MM'
+		return `('-' || substring(d,6,2))`
+	}
+}
+
+// periodExprFor 返回该粒度的 SQL 分期表达式（带年份）。
 //
 // 注意：只用 `$n` 参数化的「值」，表达式本身是固定字面量（无注入面）。
 func periodExprFor(granularity string) string {
-	switch granularity {
-	case "quarter":
-		// YYYY-Qn
-		return `(substring(d,1,4) || '-Q' || ((CAST(substring(d,6,2) AS int) - 1) / 3 + 1)::text)`
-	case "half_year":
-		return `(substring(d,1,4) || '-H' || ((CAST(substring(d,6,2) AS int) - 1) / 6 + 1)::text)`
-	case "year":
-		return `substring(d,1,4)`
-	default:
-		return `substring(d,1,7)`
-	}
+	return `(substring(d,1,4) || ` + periodSuffixExprFor(granularity) + `)`
 }
 
 // analyticsPeriodRow 是分期聚合的单行。
@@ -247,6 +265,7 @@ type analyticsPeriodRow struct {
 	TaxAmt    float64 `gorm:"column:tax_amt"`
 	Cnt       int     `gorm:"column:cnt"`
 	PrevAmt   float64 `gorm:"column:prev_amt"`
+	PrevAmtEx float64 `gorm:"column:prev_amt_ex"`
 }
 
 // buildPeriodCompare 构造 period_compare 的数据。
@@ -268,8 +287,9 @@ func (s *InvoiceAnalyticsService) buildPeriodCompare(
 	args = append(args, scopeArgs...)
 
 	pe := periodExprFor(gran)
+	prevSuffix := periodSuffixExprFor(gran)
 	sqlText := fmt.Sprintf(analyticsPeriodAggSQL,
-		analyticsBaseCTE(), scopeSQL, pe, pe, scopeSQL)
+		analyticsBaseCTE(), scopeSQL, pe, prevSuffix, scopeSQL)
 
 	var rows []analyticsPeriodRow
 	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
@@ -293,13 +313,15 @@ func (s *InvoiceAnalyticsService) buildPeriodCompare(
 		key := periodKeyForLabel(lb, req.Year, gran)
 		row := byKey[key]
 		cur := row.Amt
+		prevAmt := row.PrevAmt
 		if req.Basis == "amount" {
 			cur = row.AmtEx
+			prevAmt = row.PrevAmtEx
 		}
 		data.Current[i] = analyticsRound(cur)
-		data.Previous[i] = analyticsRound(row.PrevAmt)
-		if row.PrevAmt > 0 {
-			data.YoYPcts[i] = growthPercent(cur, row.PrevAmt)
+		data.Previous[i] = analyticsRound(prevAmt)
+		if prevAmt > 0 {
+			data.YoYPcts[i] = growthPercent(cur, prevAmt)
 		}
 		if i > 0 && prevVal > 0 {
 			data.MoMPcts[i] = growthPercent(cur, prevVal)
