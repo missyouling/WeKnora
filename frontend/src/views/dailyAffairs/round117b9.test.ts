@@ -67,17 +67,17 @@ test('R117B9-1 工具栏上提到灰底容器上方，灰底容器左缘对齐�
   assert.match(SHELL, /\.ssa__toolbar\s*\{[\s\S]{0,160}height:\s*36px/, '工具栏层高度 36px')
 })
 
-test('R117B9-2 工具栏控件顺序：粒度 → 年份 → 视角 → 同比，右侧仍是打印+生成报告', () => {
+test('R117B9-2 工具栏控件顺序（第 117-B10 轮：同比与打印均已移出工具栏）', () => {
   const tpl = stripComments(FILTER)
   const iGran = tpl.indexOf('data-analytics-granularity')
   const iYear = tpl.indexOf('data-analytics-year')
   const iScope = tpl.indexOf('data-analytics-scope-select')
-  const iCmp = tpl.indexOf('data-analytics-compare')
-  assert.ok(iGran > 0 && iGran < iYear && iYear < iScope && iScope < iCmp,
-    '左侧控件顺序必须是 按月|按季|半年|按年 → 年份 → 视角 → 同比')
-  const iPrint = tpl.indexOf('data-analytics-print')
-  const iReport = tpl.indexOf('data-analytics-report')
-  assert.ok(iPrint > iCmp && iReport > iPrint, '右侧必须是 打印 → 生成报告')
+  assert.ok(iGran > 0 && iGran < iYear && iYear < iScope,
+    '左侧控件顺序必须是 按月|按季|半年|按年 → 年份 → 视角')
+  // 同比移入走势图卡片、打印删除：工具栏只剩生成报告
+  assert.ok(!tpl.includes('data-analytics-compare'), '工具栏不得再有同比开关')
+  assert.ok(!tpl.includes('data-analytics-print'), '工具栏不得再有打印按钮')
+  assert.ok(tpl.indexOf('data-analytics-report') > iScope, '右侧必须是生成报告')
   // 粒度文案完整
   for (const g of ['按月', '按季', '半年', '按年']) assert.ok(FILTER.includes(g), `缺少粒度：${g}`)
 })
@@ -175,11 +175,13 @@ test('R117B9-7 双轴 Tooltip：金额带元、用量按视角语义单位、单
 // ⑥ 环形图引线标签
 // ---------------------------------------------------------------------------
 
-test('R117B9-8 环形图：42%/62% 安全留白 + 16/22/smooth 0.15 引线 + 富文本标签', () => {
+test('R117B9-8 环形图：分档半径 + 引线 + 富文本标签（第 117-B10 轮微调参数）', () => {
   const code = stripComments(DONUT)
-  assert.match(DONUT, /radius:\s*\['42%',\s*'62%'\]/, '半径必须收为 42%/62%')
-  assert.match(DONUT, /center:\s*\['50%',\s*'50%'\]/, '圆心回正 50%/50%')
-  assert.match(DONUT, /length:\s*16,[\s\S]{0,60}length2:\s*22,[\s\S]{0,60}smooth:\s*0\.15/, '引线参数必须是 16/22/smooth 0.15')
+  // 第 117-B10 轮：半径按常显分档；常显引线收到 14/16 以容纳 12 条标签
+  assert.match(DONUT, /radius:\s*props\.alwaysLabel \? \['36%',\s*'54%'\] : \['36%',\s*'58%'\]/,
+    '半径必须按是否常显分档')
+  assert.match(DONUT, /center:\s*\['48%',\s*'50%'\]/, '圆心左移 48% 给标签让位')
+  assert.match(DONUT, /length:\s*14,[\s\S]{0,60}length2:\s*16,[\s\S]{0,60}smooth:\s*0\.15/, '引线参数必须是 14/16/smooth 0.15')
   // 关键修复：position/formatter/rich 必须写在 series.label（ECharts 计算外侧标签坐标用），
   // emphasis.label 只负责打开 show —— 否则文字飘顶部、引线甩底部。
   const labelBlock = code.slice(code.indexOf('label: {'), code.indexOf('labelLine: {'))

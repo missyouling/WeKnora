@@ -73,11 +73,11 @@
       <div class="rp__footer">
         <t-button variant="outline" data-report-print @click="onPrint">
           <template #icon><t-icon name="print" size="14px" /></template>
-          打印 / 另存为 PDF
+          打印
         </t-button>
         <t-button variant="outline" data-report-download @click="onDownload">
           <template #icon><t-icon name="download" size="14px" /></template>
-          导出 HTML 报告
+          导出
         </t-button>
       </div>
     </template>

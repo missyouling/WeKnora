@@ -20,6 +20,17 @@
   第 117-B9 轮：本工具栏已上提到顶部 5 张大卡正下方、灰底容器外部，
   左右边距与页面内容区齐平，不再占用灰底容器内部高度。
 
+  ============================ 第 117-B10 轮：再瘦两格 ============================
+
+    · 粒度切换从「灰底胶囊」改为**连体方框**（TDesign radio-button outline），
+      与业务页二级子分类标签（`电费发票 | 水费发票 | …`）完全同款：
+      未选中白底 + 1px 描边 + 深色文字，选中实心品牌绿 + 白字。
+      灰底胶囊在本页是「唯一一处灰色块」，和满屏白卡放一起显脏。
+    · `同比` 开关**移到「月度支出走势」卡片右上角**（与 `数值` 并排）——
+      它只影响走势图灰柱与对比表同期列，属于「这张图怎么读」，不是「查哪些数据」。
+    · `打印` 按钮删除：工具栏只留 `生成报告` 一个主按钮（§10）。
+      打印入口仍在报告弹窗内（先看报告，再决定打印或导出）。
+
   ============================ 第 117-B8 轮：移除口径切换 ============================
 
   `价税合计 / 不含税` 分段控件已删除：查询口径固定为 `basis: 'total'`（价税合计）。
@@ -40,9 +51,10 @@
 
   ============================ §10 唯一实心绿底 ============================
 
-  `生成报告` 承担唯一主按钮（`theme="primary"`），`打印` 为描边按钮。
-  `AI 规划` 与 `导出` 已下线：前者依赖 AI 规划链路（问数条已移除），
-  后者与「打印 / 生成报告」共用同一份对比表数据，三个出口并存只会让用户犹豫。
+  `生成报告` 是工具栏**唯一**按钮，也是全页唯一实心绿底。
+  `AI 规划` / `导出`（第 117-B7 轮）与 `打印`（第 117-B10 轮）均已下线：
+  打印与导出都是「报告生成之后」的动作，放在报告弹窗里更合顺序 ——
+  用户在弹窗里已经看到成品，再决定打印还是导出。
 -->
 <template>
   <div class="fb" data-analytics-filter-bar>
@@ -53,8 +65,12 @@
         从左到右先定「怎么切」「看哪年」「看什么范围」「要不要对比」，
         与业务列表页「先筛选后动作」的阅读顺序一致。
       -->
+      <!--
+        粒度切换（第 117-B10 轮）：`variant="outline"` 与业务页二级子分类标签同款。
+        `default-filled` 会渲染成灰底胶囊，在本页是唯一一块灰 —— 与满屏白卡不协调。
+      -->
       <t-radio-group
-        :value="granularity" variant="default-filled" size="small"
+        :value="granularity" variant="outline" size="small"
         data-analytics-granularity @change="onGranularity"
       >
         <t-radio-button value="month">按月</t-radio-button>
@@ -89,17 +105,9 @@
         @change="onScope"
       />
 
-      <label class="fb__switch" title="叠加去年同期数据">
-        <t-switch :value="comparePrevYear" size="small" data-analytics-compare @change="onCompare" />
-        <span class="fb__switch-label">同比</span>
-      </label>
     </div>
 
     <div class="fb__right">
-      <t-button size="small" variant="outline" data-analytics-print @click="emit('print')">
-        <template #icon><t-icon name="print" size="14px" /></template>
-        打印
-      </t-button>
       <t-button
         size="small" theme="primary" variant="base" :loading="reporting"
         data-analytics-report @click="emit('report')"
@@ -126,7 +134,6 @@ const props = withDefaults(defineProps<{
   granularity: AnalyticsGranularity
   year: number
   yearOptions: number[]
-  comparePrevYear: boolean
   reporting?: boolean
 }>(), {
   scopeRoot: null,
@@ -138,8 +145,6 @@ const emit = defineEmits<{
   (e: 'select-scope', key: string): void
   (e: 'change-granularity', value: AnalyticsGranularity): void
   (e: 'change-year', value: number): void
-  (e: 'change-compare', value: boolean): void
-  (e: 'print'): void
   (e: 'report'): void
 }>()
 
@@ -212,9 +217,6 @@ function onYear(v: any) {
   if (Number.isFinite(n) && n > 0) emit('change-year', n)
 }
 
-function onCompare(v: any) {
-  emit('change-compare', !!v)
-}
 </script>
 
 <style scoped>
@@ -244,19 +246,6 @@ function onCompare(v: any) {
   width: 1px;
   height: 16px;
   background: var(--td-component-stroke);
-}
-.fb__switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  cursor: pointer;
-}
-.fb__switch-label {
-  font-size: var(--app-text-sm);
-  line-height: 1;
-  color: var(--td-text-color-secondary);
-  white-space: nowrap;
 }
 .fb__right {
   display: flex;

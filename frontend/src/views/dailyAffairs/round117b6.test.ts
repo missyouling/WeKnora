@@ -108,8 +108,10 @@ test('R117B6-3 柱图「数值」开关默认关闭', () => {
 // ---------------------------------------------------------------------------
 
 test('R117B6-4 环形图（第 117-B7 轮：并入宽表卡后放大，浮窗关闭）', () => {
-  assert.match(DONUT, /radius:\s*\['42%',\s*'62%'\]/, '第 117-B9 轮半径收为 42%/62%（给引线留安全区）')
-  assert.match(DONUT, /center:\s*\['50%',\s*'50%'\]/, '圆心回正 50%/50%')
+  // 第 117-B10 轮：常显模式 36/54、常规 36/58；圆心左移 48% 给右侧标签让位
+  assert.match(DONUT, /radius:\s*props\.alwaysLabel \? \['36%',\s*'54%'\] : \['36%',\s*'58%'\]/,
+    '半径必须按是否常显分档')
+  assert.match(DONUT, /center:\s*\['48%',\s*'50%'\]/, '圆心必须左移 48% 给标签让位')
   // 第 117-B7 轮：tooltip 整体关闭（引线标签已给出同一信息，浮窗只会遮挡圆环）
   assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '浮窗必须关闭')
   assert.match(DONUT, /emphasis:\s*\{[\s\S]{0,400}label:\s*\{[\s\S]{0,120}show:\s*true/, '激活扇区必须引线')
@@ -134,7 +136,9 @@ test('R117B6-5 表格行底色统一 + 吸左首列实体底色与 z-index（第
   assert.match(TABLE, /:deep\(\.t-table td\.t-table__cell--fixed-left\)\s*\{[\s\S]{0,260}border-right:\s*1px solid var\(--td-component-stroke\)/,
     '吸左首列必须有右侧细分隔线')
   // 表头吸顶必须高于首列（否则 body 首列会盖住表头）
-  assert.match(TABLE, /:deep\(\.t-table thead\)\s*\{[^}]*z-index:\s*4/, '表头吸顶必须 z-index 4')
+  // 第 117-B10 轮：表体不再内部滚动 → 取消 sticky 表头（否则会吸附到外层画布顶）
+  assert.doesNotMatch(stripComments(TABLE), /\.t-table thead\)\s*\{\s*position:\s*sticky/,
+    '表头不得再 sticky（表体已完整展开）')
 })
 
 test('R117B6-6 表格每个分类拆出独立金额列 + 独立占比列', () => {

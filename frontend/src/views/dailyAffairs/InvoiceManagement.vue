@@ -830,11 +830,22 @@ async function loadAnalyticsTotal() {
       basis: 'total',
     })
     const total = Number(tree?.scopes?.[0]?.total_amount)
-    analyticsTotalText.value = Number.isFinite(total) && total > 0
-      ? `¥${total >= 10000 ? `${(total / 10000).toFixed(1)}万` : total.toFixed(2)}`
-      : '--'
+    if (Number.isFinite(total) && total > 0) {
+      // 拆成「数字 + 单位」两段：≥1 万走「万」，否则按元并去掉 `.00` 尾巴。
+      if (total >= 10000) {
+        analyticsTotalNum.value = `¥${(total / 10000).toFixed(1)}`
+        analyticsTotalUnit.value = '万'
+      } else {
+        analyticsTotalNum.value = `¥${total.toFixed(2)}`
+        analyticsTotalUnit.value = '元'
+      }
+    } else {
+      analyticsTotalNum.value = '--'
+      analyticsTotalUnit.value = ''
+    }
   } catch {
-    analyticsTotalText.value = '--'
+    analyticsTotalNum.value = '--'
+    analyticsTotalUnit.value = ''
   }
 }
 // ---- 卡片 / 子标签状态（第 97 轮静态四卡 → 第 98 轮动态卡片） ----
@@ -887,8 +898,17 @@ const reloadInvoiceCards = async (force = false) => {
   }
 }
 
-/** 数据分析卡主数值：本年累计价税合计（未就绪占位 `--`）。 */
-const analyticsTotalText = ref('--')
+/**
+ * 数据分析卡主数值：本年累计价税合计（未就绪占位 `--`）。
+ *
+ * 第 117-B10 轮：数字与单位**分开存**。旧实现把 `万` 直接拼进字符串，
+ * 整串都吃 `.dash-kpi-card__num` 的 20px 品牌绿，于是「¥609.6万」的 `万`
+ * 比其它 4 张卡的 `张` / `份` 大一号且同色 —— 5 张卡的单位样式不统一。
+ * 现在数字走主数值样式、单位走 `.dash-kpi-card__num span`（12px 浅灰），
+ * 与「张」「份」完全同款。
+ */
+const analyticsTotalNum = ref('--')
+const analyticsTotalUnit = ref('')
 /** 分析面板是否已挂载（首次点击才拉数据，避免拖慢首屏）。 */
 const analyticsMounted = ref(false)
 
@@ -961,8 +981,8 @@ const overviewCards = computed(() => {
       key: ANALYTICS_CARD_KEY,
       label: '数据分析',
       icon: 'chart',
-      value: analyticsTotalText.value,
-      unit: '',
+      value: analyticsTotalNum.value,
+      unit: analyticsTotalUnit.value,
       sub: '',
       cls: 'is-type is-analytics',
       // 注意：**不能设 `static: true`** —— 中台组件的 onCardClick 对 static 卡直接

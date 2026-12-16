@@ -83,7 +83,12 @@ type AnalyticsWidgetData struct {
 	Previous  []float64  `json:"previous,omitempty"`
 	YoYPcts   []*float64 `json:"yoy_pct,omitempty"`
 	MoMPcts   []*float64 `json:"mom_pct,omitempty"`
-	MeanValue *float64   `json:"mean_value,omitempty"`
+	// Counts 每期票据张数（与 labels 同序，第 117-B10 轮）。
+	//
+	// 修「图文报告 / 打印预览的票据数列全为 0」：分期聚合 SQL 一直在算
+	// `count(*) AS cnt`，但结构体没有承接字段，联动表与报告只能拿到 0。
+	Counts    []int    `json:"counts,omitempty"`
+	MeanValue *float64 `json:"mean_value,omitempty"`
 	// 多序列（multi_series_trend）
 	Series []AnalyticsSeries `json:"series,omitempty"`
 	// 双轴（dual_axis_metric）

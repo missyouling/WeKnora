@@ -98,14 +98,14 @@ test('R117B5-3 一体化工具栏内容齐备（左筛选 + 右输出）', () =>
   }
   assert.match(FILTER, /data-analytics-scope-select/, '必须有视角分组下拉')
   assert.match(FILTER, /data-analytics-year/, '必须有年份下拉')
-  assert.match(FILTER, /data-analytics-compare/, '必须有同比开关')
+  // 第 117-B10 轮：同比开关移到「月度支出走势」卡片右上角，工具栏不再有它
+  assert.ok(!/data-analytics-compare/.test(stripComments(FILTER)), '工具栏不得再有同比开关')
   // 第 117-B8 轮：价税合计 / 不含税 分段切换已删除，口径固定为价税合计
   assert.ok(!/data-analytics-basis/.test(stripComments(FILTER)), '不得再渲染口径切换控件')
   assert.ok(!/change-basis/.test(stripComments(FILTER)), '不得再声明 change-basis 事件')
-  // 第 117-B7 轮：AI 规划 / 导出 下线，只保留 打印 / 生成报告
-  for (const t of ['打印', '生成报告']) {
-    assert.ok(FILTER.includes(t), `输出动作缺少：${t}`)
-  }
+  // 第 117-B10 轮：打印也下线，工具栏右侧只剩「生成报告」
+  assert.ok(FILTER.includes('生成报告'), '输出动作缺少：生成报告')
+  assert.ok(!stripComments(FILTER).includes('data-analytics-print'), '打印按钮必须已删除')
   // §10：全页只有「生成报告」是实心绿。
   const cleanFilter = stripComments(FILTER)
   assert.equal((cleanFilter.match(/theme="primary"/g) || []).length, 1, '整页只允许一个实心主按钮')
@@ -181,9 +181,11 @@ test('R117B5-9 环形图激活扇区引出标签（第 117-B7 轮：浮窗已关
   assert.match(DONUT, /emphasis:\s*\{[\s\S]{0,400}label:\s*\{[\s\S]{0,120}show:\s*true/, '激活扇区必须引出标签')
   assert.match(DONUT, /position:\s*'outside'/, '引线标签必须在扇区外侧')
   assert.match(DONUT, /labelLine:\s*\{[\s\S]{0,120}show:\s*true/, '必须显示引导线')
-  // 平时不显示（避免 8 条线糊成一圈）；第 117-B9 轮起 series.label 还带
-  // position/formatter/rich（ECharts 外侧标签定位需要），show 仍为 false。
-  assert.match(DONUT, /label:\s*\{\s*show:\s*false/, '常规态不得常显标签')
+  // 常规态不常显（避免 8 条线糊成一圈）；第 117-B10 轮 series.label 的 show
+  // 改为受 `alwaysLabel` 控制（单分类分期饼图要常显全部非零月份），
+  // 默认值 false 保证常规分类占比图仍只在激活时引线。
+  assert.match(DONUT, /show:\s*!!props\.alwaysLabel/, '常显必须由 alwaysLabel 控制')
+  assert.match(DONUT, /alwaysLabel:\s*false/, 'alwaysLabel 默认必须关闭')
 })
 
 // ---------------------------------------------------------------------------

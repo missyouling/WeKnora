@@ -212,7 +212,10 @@ test('R116-13 数据分析为系统内置卡：static + builtin，位于历史�
 })
 
 test('R116-14 分析卡主数值取本年累计价税合计，未就绪占位 --', () => {
-  assert.match(MGMT, /analyticsTotalText/, '必须有总额状态')
+  // 第 117-B10 轮：数字与单位拆成两个状态（单位走 12px 浅灰 span，
+  // 与其它 4 张卡的「张」「份」同款），不再是拼好的单串。
+  assert.match(MGMT, /analyticsTotalNum/, '必须有总额数字状态')
+  assert.match(MGMT, /analyticsTotalUnit/, '必须有总额单位状态')
   assert.match(MGMT, /loadAnalyticsTotal/, '必须加载总额')
   assert.match(MGMT, /'--'/, '未就绪必须占位 --')
 })

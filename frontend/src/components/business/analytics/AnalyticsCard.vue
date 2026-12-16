@@ -31,7 +31,13 @@
       </div>
     </header>
 
-    <div class="ac__body" :style="{ height: `${height}px` }">
+    <!--
+      高度两种模式（第 117-B10 轮）：
+        · 默认固定 `height` px —— 图表要确定画布高度才能 init；
+        · `auto-height` —— 表格类内容按行数自然撑开，不再出现卡片内部滚动条。
+          此时不写内联高度（内联 0 会被当成显式 0），交给 `.ac__body--auto`。
+    -->
+    <div class="ac__body" :class="{ 'ac__body--auto': autoHeight }" :style="bodyStyle">
       <div class="ac__slot">
         <slot />
       </div>
@@ -52,14 +58,24 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{
+import { computed } from 'vue'
+
+const props = withDefaults(defineProps<{
   /** 图表标识（E2E 定位与快照登记用）。 */
   chartKey?: string
   title: string
   /** 单位或辅助说明（如 `元`、`前5占 91.8%`），与标题同一行。 */
   meta?: string
-  /** 图表区高度（px）。 */
+  /** 图表区高度（px）。`autoHeight` 为真时忽略。 */
   height?: number
+  /**
+   * 高度自适应内容（第 117-B10 轮）。
+   *
+   * 表格类卡片用它：12 期 + 合计约 470px，固定 240px 会在卡片内部再开一条
+   * 滚动条 —— 页面里出现第二条滚动条，读者分不清该滚哪个。自适应后整页
+   * 只由外层画布统一滚动。
+   */
+  autoHeight?: boolean
   loading?: boolean
   empty?: boolean
   emptyText?: string
@@ -67,10 +83,13 @@ withDefaults(defineProps<{
   chartKey: '',
   meta: '',
   height: 240,
+  autoHeight: false,
   loading: false,
   empty: false,
   emptyText: '当前范围内没有可分析的数据',
 })
+
+const bodyStyle = computed(() => (props.autoHeight ? undefined : { height: `${props.height}px` }))
 </script>
 
 <style scoped>
@@ -126,7 +145,10 @@ withDefaults(defineProps<{
 }
 
 .ac__body { position: relative; min-width: 0; }
+/* 自适应高度：高度由内容决定，配合表格/列表取消内部滚动 */
+.ac__body--auto { height: auto; }
 .ac__slot { width: 100%; height: 100%; }
+.ac__body--auto > .ac__slot { height: auto; }
 
 .ac__overlay {
   position: absolute;

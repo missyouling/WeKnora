@@ -45,13 +45,10 @@
         :granularity="ws.granularity.value"
         :year="ws.year.value"
         :year-options="ws.yearOptions.value"
-        :compare-prev-year="ws.comparePrevYear.value"
         :reporting="reporting"
         @select-scope="onSelectScope"
         @change-granularity="onGranularity"
         @change-year="onYear"
-        @change-compare="ws.setComparePrevYear"
-        @print="onPrint"
         @report="onReport"
       />
     </div>
@@ -102,6 +99,7 @@
           @select-category="onSelectCategory"
           @drill-seller="onDrillSeller"
           @toggle-exclude="ws.toggleExclude"
+          @toggle-compare="ws.setComparePrevYear"
           @open-detail="onOpenDetail"
         />
       </div>
@@ -159,7 +157,6 @@ import AnalyticsDrillDrawer from './overlays/AnalyticsDrillDrawer.vue'
 import AnalyticsReportDialog from './overlays/AnalyticsReportDialog.vue'
 import { useAnalyticsWorkspace } from './useAnalyticsWorkspace'
 import { collectChartSnapshots, type ChartSnapshot } from './useChartHost'
-import { buildAnalyticsPrintHtml, printHtml } from './analyticsExport'
 
 const props = withDefaults(defineProps<{
   kbId: string
@@ -512,24 +509,14 @@ async function openSpikeMonth(item: AnalyticsExceptionItem) {
   没有「保留但不用」的中间态：这些函数只被上述 UI 触发，留着就是死代码。
 */
 
-/** 打印：抓当前画布 2x 快照 + 对比表，生成 A4 排版。 */
-function onPrint() {
-  const snapshots = collectChartSnapshots(2)
-  printHtml(buildAnalyticsPrintHtml({
-    companyName: props.companyName,
-    title: `${ws.scopeTitle.value}发票支出分析`,
-    scopeLabel: ws.scopeTitle.value,
-    year: ws.year.value,
-    granularity: ws.granularity.value,
-    basisLabel: ws.basis.value === 'amount' ? '不含税金额' : '价税合计',
-    generatedAt: nowText(),
-    conclusions: [],
-    snapshots,
-    tableRows: ws.tableRows.value,
-    tableTotal: ws.tableTotal.value,
-    sourceLabel: '规则生成结论',
-  }))
-}
+/*
+  第 117-B10 轮：`onPrint` 随工具栏「打印」按钮一起删除。
+
+  打印不再有「直接打当前画布」这个入口 —— 唯一入口在报告弹窗里
+  （先看到成品报告，再决定打印或导出）。这样「打印」不会打出一份
+  没有结论的裸图表，也不会出现「工具栏打印」与「报告弹窗打印」
+  两份排版不一致的产物。
+*/
 
 /** 图文报告：先开窗（快照立即可见），再等结论回来填进去。 */
 async function onReport() {

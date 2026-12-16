@@ -41,6 +41,23 @@
         >
           <template #actions>
             <!--
+              同比开关（第 117-B10 轮：从工具栏移入本卡右上角）。
+
+              它只影响「这张图怎么读」（灰柱、对比表同期/同比列），
+              不属于「查哪些数据」，放在筛选工具栏里语义错位；
+              与 `数值` 并排后，读者在这一张卡上就能调完两种读法。
+              仍绑定工作台全局 comparePrevYear，切换会联动下方表格。
+            -->
+            <label
+              v-if="card.view.widget.type === 'period_compare'"
+              class="bp__toggle" data-analytics-compare-toggle
+              role="switch" :aria-checked="showPrevYear ? 'true' : 'false'"
+              title="叠加去年同期数据"
+            >
+              <t-switch :value="showPrevYear" size="small" @change="onToggleCompare" />
+              <span class="bp__toggle-label">同比</span>
+            </label>
+            <!--
               柱顶数值开关：分期柱图与双轴图都提供（第 117-B9 轮补齐双轴图）。
               ARIA：TDesign 的 t-switch 渲染成 div（非原生 input），
               读屏与自动化都读不到状态 —— 显式声明 role/aria-checked。
@@ -123,9 +140,17 @@
       默认「表格视图」：宽表信息密度更高，是主视图。
     -->
     <section v-if="tableNode" class="bp__wide" data-blueprint-slot="table_12">
+      <!--
+        宽表卡（第 117-B10 轮：高度自适应）。
+
+        表格视图下 12 期 + 合计约 470px，固定 240px 会在卡片里再开一条内部
+        滚动条；饼图视图仍需要确定画布高度（ECharts 要尺寸），因此
+        `auto-height` 只在表格视图开启，切到饼图时回落 320px。
+      -->
       <AnalyticsCard
         :chart-key="tableNode.widget.id" :title="wideTitle" :meta="wideMeta"
-        :loading="loading" :empty="isEmpty(tableNode)" :height="240"
+        :loading="loading" :empty="isEmpty(tableNode)"
+        :auto-height="wideAutoHeight" :height="320"
       >
         <template #actions>
           <div v-if="donutNode && !singleSplitView" class="bp__seg" data-analytics-view-toggle>
@@ -167,9 +192,16 @@
           -->
           <div v-if="singleSplitView" class="bp__split" data-analytics-single-split>
             <div class="bp__split-donut" data-analytics-single-donut>
+              <!--
+                左环（第 117-B10 轮）：`always-label` 常显全部非零月份引出标签。
+
+                真机反馈：12 个非零月份里只有 5 个有标签（其余要靠逐个悬浮），
+                而「哪几个月占比大」正是这张图唯一要回答的问题。
+                现在所有非零扇区一次性引线标注；0 值月份不出标签（无占比意义）。
+              -->
               <BreakdownDonutWidget
                 :widget-id="`${tableNode.widget.id}_period_donut`"
-                :data="periodDonutData" :show-legend="false"
+                :data="periodDonutData" :show-legend="false" :always-label="true"
                 :hover-index="splitHoverIndex"
                 @hover="onSplitHover" @leave="onSplitLeave" @select="onSplitSelect"
               />
@@ -263,6 +295,8 @@ const emit = defineEmits<{
   (e: 'select-category', name: string): void
   (e: 'drill-seller', name: string): void
   (e: 'toggle-exclude'): void
+  /** 同比开关（第 117-B10 轮：开关在走势图卡片头，状态仍归工作台）。 */
+  (e: 'toggle-compare', value: boolean): void
   (e: 'open-detail', record: AnalyticsDrillRecord): void
 }>()
 
@@ -427,6 +461,16 @@ function cardTitle(view: AnalyticsWidgetView): string {
 function cardMeta(view: AnalyticsWidgetView): string {
   return view === primary.value ? primaryMeta.value : auxMeta(view)
 }
+
+/**
+ * 宽表卡是否高度自适应（第 117-B10 轮）。
+ *
+ * 三种情况都自适应：
+ *   · 单分类左饼右表（左右两栏都不应内部滚动）；
+ *   · 表格视图（行数决定高度）；
+ * 只有「饼图视图」需要固定高度给 ECharts 画布。
+ */
+const wideAutoHeight = computed(() => singleSplitView.value || wideView.value === 'table')
 
 /** 宽表卡标题 / 说明：表格视图用表标题，饼图视图用环形标题。 */
 const wideTitle = computed(() => {
@@ -651,6 +695,11 @@ function isEmpty(view: AnalyticsWidgetView): boolean {
  */
 const showValueLabel = ref(false)
 
+/** 同比开关：上抛给工作台（它持有 comparePrevYear 并驱动重查）。 */
+function onToggleCompare(v: any) {
+  emit('toggle-compare', !!v)
+}
+
 function onToggleValueLabel(v: any) {
   showValueLabel.value = !!v
 }
@@ -711,20 +760,40 @@ function onRankSelect(view: AnalyticsWidgetView, index: number) {
 /* 全宽宽表（12 列）：独占一整行，与上下卡片左右边界一致 */
 .bp__wide { min-width: 0; display: flex; }
 .bp__wide > :deep(.ac) { flex: 1; min-width: 0; }
+/*
+  宽表卡内容区（第 117-B10 轮）。
+
+  `height: 100%` 必须保留：饼图视图靠它把 320px 的卡片体传给 ECharts 画布。
+  删掉后画布高度塌到 `min-height: 150px`，环半径按 150 算只剩 ~87px
+  （真机：圆环缩成一个小圈，右侧列表却撑满整宽）。
+  表格视图走 `auto-height`，父级 `.ac__slot` 是 auto，`height: 100%` 自然退化成
+  auto，不会反过来限制表格撑开。
+*/
 .bp__wide-body { height: 100%; min-height: 0; }
 
 /* 单分类分期对比：左饼图 42% + 右紧凑表 58%（第 117-B9 轮） */
+/*
+  单分类左饼右表（第 117-B10 轮：等高自适应）。
+
+  右表 12 期 + 合计约 470px，左环跟着这一高度居中 —— 用 `align-items: stretch`
+  让两栏等高，左环再在自身容器里垂直居中（环不会因为右边变高而贴顶）。
+  两栏都不再内部滚动。
+*/
 .bp__split {
   display: grid;
   grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
   gap: 16px;
-  height: 100%;
-  min-height: 0;
   align-items: stretch;
 }
-.bp__split-donut { min-width: 0; min-height: 0; height: 100%; }
-.bp__split-donut > :deep(.bd-widget) { height: 100%; }
-.bp__split-table { min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
+.bp__split-donut {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 300px;
+}
+.bp__split-donut > :deep(.bd-widget) { width: 100%; height: 100%; }
+.bp__split-table { min-width: 0; }
 
 /* 表格 / 饼图双图标切换（第 117-B7 轮）：克制的小型分段控件，只放两个图标 */
 .bp__seg {

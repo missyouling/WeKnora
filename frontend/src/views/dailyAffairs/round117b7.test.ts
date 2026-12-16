@@ -67,15 +67,14 @@ test('R117B7-1 顶部结构（第 117-B9 轮：工具栏上提到灰底容器上
   assert.ok(!/AnalyticsScopeBar/.test(stripComments(SHELL)), '不得再引用视角胶囊组件')
 })
 
-test('R117B7-2 视角分组下拉在工具栏内（第 117-B9 轮顺序：粒度 → 年份 → 视角 → 同比）', () => {
+test('R117B7-2 视角分组下拉在工具栏内（第 117-B10 轮顺序：粒度 → 年份 → 视角）', () => {
   assert.match(FILTER, /data-analytics-scope-select/, '工具栏必须有视角下拉')
-  // 第 117-B9 轮调整顺序：粒度 → 年份 → 视角 → 同比
+  // 第 117-B10 轮：同比开关已移入走势图卡片，工具栏只剩 粒度 → 年份 → 视角
   const iGran = FILTER.indexOf('data-analytics-granularity')
   const iYear = FILTER.indexOf('data-analytics-year')
   const iScope = FILTER.indexOf('data-analytics-scope-select')
-  const iCmp = FILTER.indexOf('data-analytics-compare')
-  assert.ok(iGran > 0 && iGran < iYear && iYear < iScope && iScope < iCmp,
-    '筛选顺序必须是 粒度 → 年份 → 视角 → 同比')
+  assert.ok(iGran > 0 && iGran < iYear && iYear < iScope,
+    '筛选顺序必须是 粒度 → 年份 → 视角')
   // 用 `:options` 数组（插槽会被 TDesign 把分组排到普通选项之前，全局总览会掉到最后）
   assert.match(FILTER, /:options="scopeOptions"/, '视角下拉必须传 options 数组')
   assert.match(FILTER, /group: card\.label/, '必须用分组表达层级')
@@ -105,7 +104,8 @@ test('R117B7-3 AI 问数条、AI 规划、导出已下线', () => {
   assert.ok(!/data-analytics-ai-plan/.test(filter), '不得再有 AI 规划按钮')
   assert.ok(!/data-analytics-export/.test(filter), '不得再有导出按钮')
   assert.ok(!/AI 规划/.test(filter), '不得再出现「AI 规划」文案')
-  assert.match(filter, /data-analytics-print/, '必须保留打印按钮')
+  // 第 117-B10 轮：打印也下线，工具栏只剩「生成报告」
+  assert.ok(!/data-analytics-print/.test(filter), '工具栏打印按钮必须已删除')
   assert.match(filter, /data-analytics-report/, '必须保留生成报告按钮')
 
   // 三个组件文件与导出必须一并删除（否则就是死代码 / 构建期悬空引用）
@@ -179,7 +179,8 @@ test('R117B7-9 表格首列防穿透：实体底色 + z-index + 右侧 1px 细�
     '默认态必须是实体白底（吸左首列才不会透出下层文字）')
   assert.match(code, /:deep\(\.t-table td\.t-table__cell--fixed-left\)\s*\{[\s\S]{0,160}z-index:\s*3/, '吸左首列 z-index 3')
   assert.match(code, /border-right:\s*1px solid var\(--td-component-stroke\)/, '吸左首列必须有右侧细分隔线')
-  assert.match(code, /:deep\(\.t-table thead\)\s*\{[^}]*z-index:\s*4/, '表头吸顶必须 z-index 4')
+  // 第 117-B10 轮：表体不再内部滚动 → 取消 sticky 表头
+  assert.doesNotMatch(code, /\.t-table thead\)\s*\{\s*position:\s*sticky/, '表头不得再 sticky')
 })
 
 // ---------------------------------------------------------------------------
@@ -205,8 +206,10 @@ test('R117B7-10 宽表卡右上角双图标切换（表格 / 饼图）', () => {
 
 test('R117B7-11 环形图：浮窗关闭 + 半径放大 + 表头三列', () => {
   assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '浮窗必须彻底关闭')
-  assert.match(DONUT, /radius:\s*\['42%',\s*'62%'\]/, '第 117-B9 轮半径收为 42%/62%')
-  assert.match(DONUT, /center:\s*\['50%',\s*'50%'\]/, '圆心回正')
+  // 第 117-B10 轮：半径按是否常显分档（36/54 或 36/58），圆心左移 48%
+  assert.match(DONUT, /radius:\s*props\.alwaysLabel \? \['36%',\s*'54%'\] : \['36%',\s*'58%'\]/,
+    '半径必须按常显分档')
+  assert.match(DONUT, /center:\s*\['48%',\s*'50%'\]/, '圆心左移 48% 给标签让位')
   // 表头三列
   assert.match(DONUT, /data-breakdown-head/, '必须有表头行')
   for (const label of ['分类', '金额', '占比']) {

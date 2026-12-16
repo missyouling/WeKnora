@@ -223,8 +223,9 @@ test('R117B-11 报告弹窗：抬头 / 可编辑结论 / 2x 快照 / 对比表 /
   assert.match(REPORT, /data-report-figures/, '必须渲染图表快照')
   assert.match(REPORT, /:src="s\.dataUrl"/, '快照必须用 data:image/png')
   assert.match(REPORT, /data-report-table/, '必须渲染分期对比表')
-  assert.match(REPORT, /打印 \/ 另存为 PDF/, '必须有打印出口')
-  assert.match(REPORT, /导出 HTML 报告/, '必须有 HTML 导出出口')
+  // 第 117-B10 轮：两个出口文案简化为「打印」「导出」（弹窗内已有成品，不必再解释格式）
+  assert.match(REPORT, /data-report-print[\s\S]{0,120}打印/, '必须有打印出口')
+  assert.match(REPORT, /data-report-download[\s\S]{0,120}导出/, '必须有导出出口')
   assert.match(SHELL, /collectChartSnapshots\(2\)/, '快照必须是 2x 高清')
 })
 
@@ -435,16 +436,15 @@ test('R117B-22 工作台是「单列纵向」：无左侧竖栏，控制头吸�
   assert.match(NAV, /data-analytics-scope-select/, '视角分组下拉必须有锚点')
 })
 
-test('R117B-23 工具栏只有一个实心绿底（§10），且只保留「打印 / 生成报告」', () => {
-  // 第 117-B7 轮：AI 规划 / 导出 下线，实心主按钮由「生成报告」承担。
+test('R117B-23 工具栏只有一个实心绿底（§10），且只剩「生成报告」', () => {
+  // 第 117-B10 轮：`打印` 也下线 —— 工具栏只剩唯一主按钮 `生成报告`。
   const solid = (BAR.match(/theme="primary"\s+variant="base"/g) || []).length
   assert.equal(solid, 1, `实心主色按钮必须只有 1 个，实际 ${solid}`)
-  const outline = (BAR.match(/variant="outline"/g) || []).length
-  assert.equal(outline, 1, `其余 1 个动作必须是描边按钮，实际 ${outline}`)
-  // 极简文案词典：打印 / 生成报告（不再是「导出对比表」「生成图文报告」）
-  for (const label of ['打印', '生成报告']) {
-    assert.ok(BAR.includes(label), `工具栏必须有「${label}」`)
-  }
+  // 工具栏内不再有描边**按钮**（打印已移除）；粒度单选组的 variant="outline" 不算
+  const barCode = stripComments(BAR)
+  assert.ok(!/t-button[^>]*variant="outline"/.test(barCode), '工具栏不得再有描边按钮（打印已下线）')
+  assert.ok(BAR.includes('生成报告'), '工具栏必须有「生成报告」')
+  assert.ok(!barCode.includes('data-analytics-print'), '打印按钮锚点必须已删除')
   // AI 规划与导出已下线（第 117-B7 轮）—— 注释里会解释「为什么移除」，只查代码体
   assert.ok(!stripComments(BAR).includes('AI 规划'), '不得再出现「AI 规划」按钮')
   assert.ok(!stripComments(BAR).includes('data-analytics-ai-plan'), 'AI 规划按钮锚点必须已删除')

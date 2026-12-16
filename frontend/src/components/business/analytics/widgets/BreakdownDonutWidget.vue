@@ -68,9 +68,18 @@ const props = withDefaults(defineProps<{
   showLegend?: boolean
   /** 外部联动高亮下标（-1 表示无；用于表格 ↔ 饼图双向高亮）。 */
   hoverIndex?: number
+  /**
+   * 常显全部非零扇区的引出标签（第 117-B10 轮）。
+   *
+   * 单分类分期饼图用它：12 个月的占比是这张图的核心信息，只在高亮时引一条
+   * 等于让读者逐个悬浮才看得全（真机反馈「只保留 5 个」）。
+   * 常规分类占比图仍保持「只在激活时引线」，避免 8 条线糊成一圈。
+   */
+  alwaysLabel?: boolean
 }>(), {
   showLegend: true,
   hoverIndex: -1,
+  alwaysLabel: false,
 })
 
 const emit = defineEmits<{
@@ -139,8 +148,24 @@ function buildOption(): EChartsCoreOption {
           现在外径放到 70%、内径 46%（环更厚更饱满），圆心回正 50%/50%：
           引线仍有余量（30% ≈ 36px > labelLine 18px + 文字一行高）。
         */
-        radius: ['42%', '62%'],
-        center: ['50%', '50%'],
+        /*
+          半径与圆心（第 117-B10 轮：给「完整引出标签」留空间）。
+
+          标签是「分类名 + ¥金额（xx.x%）」两行，最长的（如「水费发票 ¥4.5万（0.7%）」）
+          约 110px 宽；旧配置 42/62 + 居中时，左右两侧只剩 ~19% 画布宽，
+          标签放不下就被 ECharts 省略成 `0.7...`。
+          现在外径收到 58%、圆心略左（48%）：右侧多让出一点空间给文字，
+          同时给 `label.width` 显式放宽（见 label 配置），双保险不截断。
+        */
+        /*
+          半径（第 117-B10 轮）：常显模式再收一档。
+
+          常显时最多要引出 12 条标签（上下各 6 条），比「只引一条」需要更多
+          纵向空间；外径收到 54% 后，环外上下各有约 23% 画布高可以排布文字，
+          配合 `avoidLabelOverlap` 让 12 条均匀分布、互不压字。
+        */
+        radius: props.alwaysLabel ? ['36%', '54%'] : ['36%', '58%'],
+        center: ['48%', '50%'],
         avoidLabelOverlap: true,
         // 引导线标签（第 117-B5 轮）：
         //
@@ -167,22 +192,35 @@ function buildOption(): EChartsCoreOption {
           默认位置飘在顶部，而引线按 correct angle 画在底部（真机错位根因）。
         */
         label: {
-          show: false,
+          // 常显模式（单分类分期饼图）下打开；常规模式只在 emphasis 里打开
+          show: !!props.alwaysLabel,
           position: 'outside',
+          /*
+            不截断（第 117-B10 轮）。
+
+            ECharts 默认 `overflow: 'truncate'` 且按画布宽度自动收窄，
+            于是「水费发票 ¥4.5万（0.7%）」被切成「0.7...」。
+            这里显式 `overflow: 'none'` + 足够宽的 `width`：
+            富文本块按内容自然撑开，绝不出现省略号。
+          */
+          overflow: 'none',
+          width: 132,
           formatter: (params: any) => {
             const v = Number(params?.value) || 0
             const pct = Number(params?.percent) || 0
+            // 常显模式下 0 值扇区不出标签：它没有占比意义，标出来只会挤占空间
+            if (props.alwaysLabel && v <= 0) return ''
             return `{name|${params?.name || ''}}\n{val|¥${axisMoney(v)}（${pct.toFixed(1)}%）}`
           },
           rich: {
-            name: { color: p.text, fontSize: 11, fontWeight: 600, lineHeight: 15 },
-            val: { color: p.text, fontSize: 11, fontWeight: 400, lineHeight: 15 },
+            name: { color: p.text, fontSize: 11, fontWeight: 600, lineHeight: 15, width: 132 },
+            val: { color: p.text, fontSize: 11, fontWeight: 400, lineHeight: 15, width: 132 },
           },
         },
         labelLine: {
-          show: false,
-          length: 16,
-          length2: 22,
+          show: !!props.alwaysLabel,
+          length: 14,
+          length2: 16,
           smooth: 0.15,
           lineStyle: { color: p.axis, width: 1 },
         },
@@ -310,13 +348,34 @@ function fmtPct(v: number): string {
 */
 .bd-widget {
   display: grid;
-  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
-  gap: 20px;
+  /*
+    左环给 1fr、右列表 1.05fr（第 117-B10 轮）。
+
+    旧比例 0.86:1.14 让环只有 ~40% 宽，而引出标签要往环外侧延伸
+    （左右各约 132px）—— 环一窄，两侧标签就撞到容器边缘被省略。
+    现在环列稍宽，标签有地方落；总宽仍受 max-width 约束不散。
+  */
+  /*
+    列宽（第 117-B10 轮）：左环固定占比、右列表**限宽**。
+
+    铺满 1500px 时若两列都按 fr 分，右栏会拉到 ~800px，三列内容只占 420px，
+    金额就被推到最右（真机：分类名与金额隔了半个屏）。
+    这里左环取 `1fr`（吃掉剩余空间放大），右列表固定 440px —— 三列紧凑，
+    余白留在环与列表之间，环也自然更大。
+  */
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 32px;
   height: 100%;
   min-height: 0;
   width: 100%;
-  max-width: 920px;
-  margin: 0 auto;
+  /*
+    取消 940px 居中上限（第 117-B10 轮）。
+
+    旧版为「并入宽表卡后别被拉散」设了 940px 居中，但整行宽 1500px 时
+    左右各留 ~280px 空白，环与列表挤在中间（真机截图里中间一大片空）。
+    现在按容器铺满：环随列宽放大，列表也能拉开三列间距。
+  */
+  margin: 0;
 }
 .bd-chart { width: 100%; height: 100%; min-height: 150px; }
 
@@ -327,12 +386,18 @@ function fmtPct(v: number): string {
   max-width: none;
 }
 
-/* 图例容器：表头 + 滚动列表（表头不随列表滚动） */
+/*
+  图例容器（第 117-B10 轮：限制最大宽度）。
+
+  铺满整行后右栏宽达 ~800px，而三列（分类 / 金额 / 占比）只需要约 420px ——
+  金额被推到最右、与分类名之间留出一大片空白（真机截图里「电费发票」和
+  「5,226,360.48」隔了半个屏）。
+  给 460px 上限并左对齐：三列保持紧凑，右侧余白自然落在卡片里。
+*/
 .bd-legend-wrap {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  height: 100%;
+  min-width: 0;
 }
 
 /*
@@ -357,28 +422,19 @@ function fmtPct(v: number): string {
 .bd-head__amount,
 .bd-head__ratio { text-align: right; }
 
+/*
+  图例列表（第 117-B10 轮：取消内部滚动）。
+
+  旧实现 `flex:1 + overflow-y:auto`：9 行 × 26px 塞进 190px 高的卡片体，
+  必然出现一条内部滚动条，且底部最后一行被切半（靠 mask 渐隐掩盖）。
+  滚动条在卡片内部是「页面里还有一页」的错觉，与「整页只有一个画布滚动」
+  的既定原则冲突。现在列表随分类条数自然撑高，卡片高度由内容决定，
+  整页只由外层画布统一滚动。
+*/
 .bd-legend {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  /*
-    底部渐隐（第 117-B6 轮）。
-
-    图例是 9 行 × 26px = 234px，而卡片体只有 190px —— 必然需要滚动。
-    上一版直接 overflow-y:auto：最后一行被**硬切**成半截，看起来像渲染坏了。
-    这里在容器底部叠一层 16px 渐隐（用 mask 而不是伪元素遮罩，
-    因为伪元素会盖住最后一行导致点不到），既暗示「下面还有」，
-    又让裁切边缘变柔和。mask 只在「确实溢出」时生效，短列表无副作用。
-  */
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
-}
-/* 滚到底时撤掉渐隐（否则最后一行永远半透明） */
-.bd-legend.is-scrolled-end {
-  mask-image: none;
-  -webkit-mask-image: none;
+  flex-shrink: 0;
 }
 .bd-row {
   display: grid;

@@ -226,9 +226,10 @@ async function run(width, height, tag) {
   ok(`${tag} 工具栏位于顶部大卡正下方、灰底容器上方（DOM 在容器外）`,
     !!geo.toolbar && !!geo.surface && geo.toolbar.t >= geo.card.b - 2 && geo.toolbar.b <= geo.surface.t && geo.outside,
     `cardBottom=${geo.card?.b} toolbar=${geo.toolbar?.t}-${geo.toolbar?.b} surfaceTop=${geo.surface?.t}`)
-  ok(`${tag} 工具栏横坐标顺序：粒度 < 年份 < 视角 < 同比`,
-    !!geo.gran && !!geo.year && !!geo.scope && !!geo.cmp &&
-    geo.gran.l < geo.year.l && geo.year.l < geo.scope.l && geo.scope.l < geo.cmp.l,
+  // 第 117-B10 轮：同比开关移入走势图卡片，工具栏只剩 粒度 < 年份 < 视角
+  ok(`${tag} 工具栏横坐标顺序：粒度 < 年份 < 视角（同比已移入卡片）`,
+    !!geo.gran && !!geo.year && !!geo.scope && !geo.cmp &&
+    geo.gran.l < geo.year.l && geo.year.l < geo.scope.l,
     `gran=${geo.gran?.l} year=${geo.year?.l} scope=${geo.scope?.l} cmp=${geo.cmp?.l}`)
   ok(`${tag} 灰底容器左缘与顶部能耗发票卡片左缘偏差 <= 2px`,
     Math.abs(geo.surface.l - geo.card.l) <= 2,
@@ -457,28 +458,37 @@ async function run(width, height, tag) {
     const splitEl = await page.$('[data-analytics-single-split]')
     if (splitEl) await splitEl.screenshot({ path: `${SHOTS}/117b9-${tag}-split.png` })
     // 双向联动：悬停表格第 1 行，饼图应被 highlight（检查表格行高亮类 + 图表 option 存在）
+    // 双向联动：先滚进可视区（表格取消内滚后卡片变高），再取坐标悬停。
     const row1 = await page.evaluate(() => {
       const tr = document.querySelector('[data-analytics-single-table] tbody tr')
       if (!tr) return null
-      const r = tr.getBoundingClientRect()
-      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+      tr.scrollIntoView({ block: 'center' })
+      return true
     })
+    let linked = { hoverRows: 0, rowHoverClass: '', donutActive: -1 }
     if (row1) {
-      await page.mouse.move(row1.x, row1.y)
-      await sleep(700)
+      await sleep(500)
+      // 滚动后重新取坐标（scrollIntoView 会改变 rect）
+      const pt = await page.evaluate(() => {
+        const tr = document.querySelector('[data-analytics-single-table] tbody tr')
+        const r = tr.getBoundingClientRect()
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+      })
+      await page.mouse.move(pt.x, pt.y)
+      await sleep(800)
+      linked = await page.evaluate(() => {
+        // 联动高亮会挂在被悬停的那一行上（不一定是首行），因此统计全表
+        const rows = [...document.querySelectorAll('[data-analytics-single-table] tbody tr')]
+        const hovered = rows.filter((tr) => tr.classList.contains('lt-hover-row'))
+        return {
+          hoverRows: hovered.length,
+          rowHoverClass: hovered[0] ? hovered[0].className : '',
+          totalRows: rows.length,
+        }
+      })
     }
-    const linked = await page.evaluate(() => {
-      const tr = document.querySelector('[data-analytics-single-table] tbody tr')
-      const el = document.querySelector('[data-analytics-single-donut] [data-breakdown-donut-chart]')
-      const inst = el && el.__daChart
-      let hl = null
-      if (inst && !inst.isDisposed() && typeof inst.getZr === 'function') {
-        // 直接看表格行是否挂上联动高亮类；饼图侧高亮由 option emphasis 驱动
-        hl = !!tr && tr.classList.contains('lt-hover-row')
-      }
-      return { rowHoverClass: !!tr && tr.className, highlighted: hl }
-    })
-    ok(`${tag} 悬停右表行触发联动高亮`, linked.highlighted || /lt-hover-row/.test(linked.rowHoverClass),
+    ok(`${tag} 悬停右表行触发联动高亮`,
+      linked.hoverRows >= 1 && /lt-hover-row/.test(linked.rowHoverClass),
       JSON.stringify(linked))
     await page.mouse.move(4, 4)
     await sleep(250)
@@ -560,9 +570,12 @@ async function run(width, height, tag) {
           rows: document.querySelectorAll('[data-breakdown-row]').length,
         }
       })
-      ok(`${tag} 环形图配置：半径 42%/62%、引线 16/22/smooth 0.15、浮窗关闭`,
-        !!donut && JSON.stringify(donut.radius) === JSON.stringify(['42%', '62%']) &&
+      // 第 117-B10 轮：半径按是否常显分档（常规 36/58）、引线收到 14/16 给 12 条标签让位
+      ok(`${tag} 环形图配置：分档半径、引线、浮窗关闭`,
+        !!donut && Array.isArray(donut.radius) && donut.radius[0] === '36%' &&
+        (donut.radius[1] === '58%' || donut.radius[1] === '54%') &&
         donut.labelPos === 'outside' && donut.emphasisShow &&
+        // 读回的是 emphasis.labelLine（激活态引线）：16/22
         donut.line && donut.line.length === 16 && donut.line.length2 === 22 && donut.line.smooth === 0.15 &&
         !donut.tooltipShow && !!donut.canvas && donut.canvas.w > 100 && donut.rows >= 2,
         JSON.stringify(donut).slice(0, 320))

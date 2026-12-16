@@ -95,7 +95,13 @@ function buildOption(): EChartsCoreOption {
   return {
     animationDuration: 400,
     animationDurationUpdate: 350,
-    grid: { left: 4, right: 8, top: showLabel ? 50 : 26, bottom: 0, containLabel: true },
+    grid: { left: 4, right: 8, top: showLabel ? 56 : 26, bottom: 0, containLabel: true },
+    /*
+      标签防重叠兜底（第 117-B10 轮）：柱内金额与折线顶部用量在极端月份
+      （柱极矮或折线点与柱顶重合）仍可能擦边，hideOverlap 让 ECharts
+      自动隐藏被压住的那个，宁可少一个数字也不糊成一团。
+    */
+    labelLayout: { hideOverlap: true },
     // 轴指示器改 `shadow`：只框住当前类目，不再画十字虚线 + Y 轴坐标值块（第 117-B7 轮）
     tooltip: {
       trigger: 'axis',
@@ -177,14 +183,21 @@ function buildOption(): EChartsCoreOption {
         barCategoryGap: '46%',
         itemStyle: { color: p.brand, borderRadius: [3, 3, 0, 0] },
         emphasis: { focus: 'series' },
-        // 柱顶数值（第 117-B9 轮）
+        /*
+          金额柱数值（第 117-B10 轮：改柱内顶部）。
+
+          旧版金额与用量都用 `position: 'top'` —— 折线点与柱顶几乎等高，
+          两串数字必然叠在一起（真机：3 月柱顶 `72.4万` 与折线 `558万` 糊成一团）。
+          现在金额放进柱体内部靠顶（`insideTop`，柱够高时绝对安全），
+          并用画布反色文字（`chartPalette().canvas` 即卡片底色）保证深绿柱上可读。
+        */
         label: showLabel
           ? {
               show: true,
-              position: 'top',
-              distance: 4,
+              position: 'insideTop',
+              distance: 6,
               fontSize: 10,
-              color: p.text,
+              color: p.canvas,
               formatter: (it: any) => {
                 const v = Number(it?.value)
                 if (!Number.isFinite(v) || v === 0) return ''
@@ -204,14 +217,21 @@ function buildOption(): EChartsCoreOption {
         lineStyle: { color: p.brandDeep, width: 1.5 },
         itemStyle: { color: p.brandDeep },
         emphasis: { focus: 'series' },
-        // 折线关键点数值（第 117-B9 轮）：开启时与柱体同步显示
+        /*
+          用量折线数值（第 117-B10 轮）：点正上方 + 2px 画布色描边。
+
+          描边不是装饰：折线本身会从文字背后穿过，纯深绿文字压在深绿线上就糊了；
+          2px 卡片底色描边把文字从线和柱里「抠」出来。
+        */
         label: showLabel
           ? {
               show: true,
               position: 'top',
-              distance: 4,
+              distance: 10,
               fontSize: 10,
               color: p.brandDeep,
+              textBorderColor: p.canvas,
+              textBorderWidth: 2,
               formatter: (it: any) => {
                 const v = Number(it?.value)
                 if (!Number.isFinite(v) || v === 0) return ''

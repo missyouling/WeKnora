@@ -422,14 +422,21 @@ func (s *InvoiceAnalyticsService) buildLinkedTable(
 		data := AnalyticsWidgetData{ID: w.ID, Type: w.Type}
 		data.TableRows = make([]AnalyticsTableRow, 0, len(pc.Labels))
 		var sumCur, sumPrev float64
+		var sumCnt int
 		for i, lb := range pc.Labels {
 			cur := pc.Current[i]
 			prev := pc.Previous[i]
+			// 第 117-B10 轮：每行票据张数取 pc.Counts（报告「票据数」列的数据源）。
+			cnt := 0
+			if i < len(pc.Counts) {
+				cnt = pc.Counts[i]
+			}
 			row := AnalyticsTableRow{
 				RowKey:    "p:" + periodKeyForLabel(lb, req.Year, gran),
 				PeriodKey: periodKeyForLabel(lb, req.Year, gran),
 				Label:     lb, Current: cur, Previous: prev,
 				Diff: analyticsRound(cur - prev),
+				Count: cnt,
 			}
 			if i < len(pc.YoYPcts) {
 				row.YoYPct = pc.YoYPcts[i]
@@ -440,11 +447,12 @@ func (s *InvoiceAnalyticsService) buildLinkedTable(
 			data.TableRows = append(data.TableRows, row)
 			sumCur += cur
 			sumPrev += prev
+			sumCnt += cnt
 		}
 		total := &AnalyticsTableRow{
 			RowKey: "p:__total__", Label: "合计",
 			Current: analyticsRound(sumCur), Previous: analyticsRound(sumPrev),
-			Diff: analyticsRound(sumCur - sumPrev),
+			Diff: analyticsRound(sumCur - sumPrev), Count: sumCnt,
 		}
 		if sumPrev > 0 {
 			total.YoYPct = growthPercent(sumCur, sumPrev)
@@ -484,6 +492,7 @@ func (s *InvoiceAnalyticsService) buildLinkedTableFromCache(
 	data := AnalyticsWidgetData{ID: w.ID, Type: w.Type}
 	data.TableRows = make([]AnalyticsTableRow, 0, len(pc.Labels))
 	var sumCur, sumPrev float64
+	var sumCnt int
 	for i, lb := range pc.Labels {
 		cur := float64(0)
 		prev := float64(0)
@@ -493,11 +502,17 @@ func (s *InvoiceAnalyticsService) buildLinkedTableFromCache(
 		if i < len(pc.Previous) {
 			prev = pc.Previous[i]
 		}
+		// 第 117-B10 轮：缓存路径同样要带张数（否则走缓存时「票据数」还是 0）。
+		cnt := 0
+		if i < len(pc.Counts) {
+			cnt = pc.Counts[i]
+		}
 		row := AnalyticsTableRow{
 			RowKey:    "p:" + periodKeyForLabel(lb, req.Year, gran),
 			PeriodKey: periodKeyForLabel(lb, req.Year, gran),
 			Label:     lb, Current: cur, Previous: prev,
 			Diff: analyticsRound(cur - prev),
+			Count: cnt,
 		}
 		if i < len(pc.YoYPcts) {
 			row.YoYPct = pc.YoYPcts[i]
@@ -508,11 +523,12 @@ func (s *InvoiceAnalyticsService) buildLinkedTableFromCache(
 		data.TableRows = append(data.TableRows, row)
 		sumCur += cur
 		sumPrev += prev
+		sumCnt += cnt
 	}
 	total := &AnalyticsTableRow{
 		RowKey: "p:__total__", Label: "合计",
 		Current: analyticsRound(sumCur), Previous: analyticsRound(sumPrev),
-		Diff: analyticsRound(sumCur - sumPrev),
+		Diff: analyticsRound(sumCur - sumPrev), Count: sumCnt,
 	}
 	if sumPrev > 0 {
 		total.YoYPct = growthPercent(sumCur, sumPrev)

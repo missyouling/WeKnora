@@ -513,10 +513,20 @@ function onRowClick(ctx: { row: DisplayRow }) {
 </script>
 
 <style scoped>
+/*
+  容器（第 117-B10 轮：取消内部垂直滚动）。
+
+  旧写法 `height:100% + overflow:auto`：卡片体 240px，12 期 + 合计约 470px，
+  于是表格内部自己滚 —— 页面里出现第二条滚动条，读者分不清滚哪个，
+  且「合计」行永远要拖到底才看得见。
+  现在容器高度随内容（`height:auto`），只在**横向**溢出时滚（列多时仍需），
+  纵向完全交给外层画布。
+*/
 .lt {
-  height: 100%;
+  height: auto;
   min-height: 0;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
 }
 .lt-num { font-variant-numeric: tabular-nums; }
 .lt-num.is-up { color: var(--td-brand-color); }
@@ -568,7 +578,13 @@ function onRowClick(ctx: { row: DisplayRow }) {
   text-overflow: ellipsis;
 }
 :deep(.t-table__content) { background: transparent; }
-:deep(.t-table thead) { position: sticky; top: 0; z-index: 4; }
+/*
+  表头（第 117-B10 轮：取消 sticky）。
+
+  表体不再内部滚动后，sticky 表头会吸附到**外层画布**顶部 ——
+  滚到一半时表头浮在卡片外面，看起来像从别的卡里掉出来的。
+  表体完整展开后表头本就在卡片顶部，不需要吸顶。
+*/
 :deep(.t-table thead th) { background: var(--td-bg-color-container); }
 :deep(.t-table__body tr) { height: 34px; }
 :deep(.t-table td) {

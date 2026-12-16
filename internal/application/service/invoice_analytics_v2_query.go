@@ -306,6 +306,8 @@ func (s *InvoiceAnalyticsService) buildPeriodCompare(
 	data.Previous = make([]float64, len(labels))
 	data.YoYPcts = make([]*float64, len(labels))
 	data.MoMPcts = make([]*float64, len(labels))
+	// 第 117-B10 轮：每期票据张数一并回填（报告与联动表的「票据数」列取它）。
+	data.Counts = make([]int, len(labels))
 	var sum float64
 	var active int
 	prevVal := 0.0
@@ -320,6 +322,7 @@ func (s *InvoiceAnalyticsService) buildPeriodCompare(
 		}
 		data.Current[i] = analyticsRound(cur)
 		data.Previous[i] = analyticsRound(prevAmt)
+		data.Counts[i] = row.Cnt
 		if prevAmt > 0 {
 			data.YoYPcts[i] = growthPercent(cur, prevAmt)
 		}
