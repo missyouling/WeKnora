@@ -201,3 +201,29 @@ test('R117B10-10 分析目录零硬编码色值', () => {
     assert.ok(!m, `分析目录不得硬编码色值：${m ? m.slice(0, 4).join(',') : ''}`)
   }
 })
+
+// ---------------------------------------------------------------------------
+// ⑩ 折叠交互与工具栏高度（第 117-B10 轮补验项）
+// ---------------------------------------------------------------------------
+
+test('R117B10-11 表格变高后折叠交互仍保留（收/展用 max-height，非 v-if）', () => {
+  const SHELL = read('StandardSmartAnalytics.vue')
+  // 折叠必须是过渡而不是卸载：卸载会丢下拉展开态并触发重算
+  assert.match(SHELL, /max-height:\s*110px/, '折叠头部必须有 max-height 上限')
+  assert.match(SHELL, /is-tucked/, '必须有收起态类')
+  assert.match(SHELL, /max-height:\s*0/, '收起态必须把 max-height 归 0')
+  assert.ok(!/v-if="!headTucked"/.test(stripComments(SHELL)), '不得用 v-if 卸载折叠区')
+  // 余量判据与 wheel 兜底（防死锁）必须仍在
+  assert.match(SHELL, /function onCanvasWheel/, '必须有 wheel 兜底')
+})
+
+test('R117B10-12 粒度组与年份/视角下拉同尺寸（24px 小号）', () => {
+  const code = stripComments(FILTER)
+  // 三者在模板里都必须是 size="small"，否则高度不一致
+  assert.match(code, /variant="outline"\s+size="small"[\s\S]{0,120}data-analytics-granularity|data-analytics-granularity[\s\S]{0,120}size="small"/,
+    '粒度组必须 size=small')
+  const yearBlock = code.slice(code.indexOf('data-analytics-year') - 200, code.indexOf('data-analytics-year') + 20)
+  assert.match(yearBlock, /size="small"/, '年份下拉必须 size=small')
+  const scopeBlock = code.slice(code.indexOf('data-analytics-scope-select') - 200, code.indexOf('data-analytics-scope-select') + 30)
+  assert.match(scopeBlock, /size="small"/, '视角下拉必须 size=small')
+})

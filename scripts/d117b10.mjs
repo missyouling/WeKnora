@@ -207,6 +207,26 @@ async function run(width, height, tag) {
     !!toolbar && toolbar.buttons.length === 1 && toolbar.buttons[0] === '生成报告',
     toolbar ? JSON.stringify(toolbar.buttons) : 'n/a')
 
+  // 指令 §2：粒度组高度必须与右侧年份 / 视角下拉齐平
+  const ctrlH = await page.evaluate(() => {
+    const h = (sel) => {
+      const el = document.querySelector(sel)
+      if (!el) return null
+      return Math.round(el.getBoundingClientRect().height)
+    }
+    const gran = document.querySelector('[data-analytics-granularity]')
+    const radio = gran ? gran.querySelector('.t-radio-button') : null
+    return {
+      radio: radio ? Math.round(radio.getBoundingClientRect().height) : null,
+      year: h('[data-analytics-year]'),
+      scope: h('[data-analytics-scope-select]'),
+    }
+  })
+  ok(`${tag} 粒度按钮高度与年份/视角下拉齐平（±1px）`,
+    !!ctrlH && ctrlH.radio !== null && ctrlH.year !== null && ctrlH.scope !== null &&
+    Math.abs(ctrlH.radio - ctrlH.year) <= 1 && Math.abs(ctrlH.radio - ctrlH.scope) <= 1,
+    JSON.stringify(ctrlH))
+
   // 同比开关在走势图卡片头
   const cmpToggle = await page.evaluate(() => {
     const el = document.querySelector('[data-analytics-compare-toggle]')
@@ -500,6 +520,70 @@ async function run(width, height, tag) {
     ok(`${tag} 1280 工具栏完整可见（粒度组未溢出）`,
       narrow.granW > 0 && narrow.granW <= narrow.barW, JSON.stringify({ g: narrow.granW, b: narrow.barW }))
     await page.screenshot({ path: `${SHOTS}/117b10-1280-global.png` })
+
+    // =======================================================================
+    // 断言 2c：表格自适应变高后，折叠交互仍无死锁（指令 §7 明确要求）
+    // =======================================================================
+    // 表格从固定 240px 变成 481px 自适应，画布可滚余量随之改变 ——
+    // 必须确认「下滚收 KPI / 上滚恢复」在新余量下仍然成立且不会卡死。
+    const foldState = () => page.evaluate(() => {
+      const c = document.querySelector('[data-analytics-canvas]')
+      const head = document.querySelector('[data-analytics-head]')
+      const r = head.getBoundingClientRect()
+      return {
+        scrollTop: Math.round(c.scrollTop),
+        room: Math.round(c.scrollHeight - c.clientHeight),
+        headH: Math.round(r.height),
+        tucked: head.classList.contains('is-tucked'),
+      }
+    })
+    /*
+      基准必须取「展开态」而不是「当前态」：1920 下表格变高后画布初始就处于
+      收起态（余量足够时组件会主动收），若把当前态当基准，恢复后反而判失败。
+      这里先显式滚到顶部让头部展开，再采样展开高度作为基准。
+    */
+    await page.evaluate(() => {
+      const c = document.querySelector('[data-analytics-canvas]')
+      c.scrollTop = 0
+    })
+    await sleep(1200)
+    const f0 = await foldState()
+    await page.evaluate(() => {
+      const c = document.querySelector('[data-analytics-canvas]')
+      c.scrollTop = c.scrollHeight
+    })
+    await sleep(1400)
+    const f1 = await foldState()
+    await page.evaluate(() => {
+      const c = document.querySelector('[data-analytics-canvas]')
+      c.scrollTop = 0
+    })
+    await sleep(1200)
+    const f2 = await foldState()
+
+    ok(`${tag} 表格变高后画布仍有可滚余量（折叠有空间）`, f0.room > f0.headH + 80,
+      `room=${f0.room} headH=${f0.headH}`)
+    ok(`${tag} 下滚到底 KPI 行自动收起`, f1.tucked === true && f1.headH === 0,
+      JSON.stringify(f1))
+    ok(`${tag} 上滚到顶 KPI 行 100% 恢复`, f2.tucked === false && f2.headH === f0.headH,
+      JSON.stringify(f2))
+
+    // 死锁兜底：到底后用 wheel 上滚，必须能恢复（B6 修的死锁路径不得回归）
+    await page.evaluate(() => {
+      const c = document.querySelector('[data-analytics-canvas]')
+      c.scrollTop = c.scrollHeight
+    })
+    await sleep(1200)
+    const cv = await page.evaluate(() => {
+      const r = document.querySelector('[data-analytics-canvas]').getBoundingClientRect()
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+    })
+    await page.mouse.move(cv.x, cv.y)
+    await page.mouse.wheel(0, -400)
+    await sleep(900)
+    const f3 = await foldState()
+    ok(`${tag} wheel 上滚可恢复（无死锁）`, f3.tucked === false && f3.headH === f0.headH,
+      JSON.stringify(f3))
   }
 
   ok(`${tag} 无 console.error`, consoleErrors.length === 0, consoleErrors.slice(0, 2).join(' | '))
