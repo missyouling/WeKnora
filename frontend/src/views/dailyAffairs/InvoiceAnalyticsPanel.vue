@@ -29,7 +29,7 @@
   -->
   <div class="ia-host" data-invoice-analytics-host>
     <StandardSmartAnalytics
-      :kb-id="kbId" :company-name="companyName"
+      :kb-id="kbId" :company-name="companyName" :initial-context="initialContext"
       @drill="(payload) => emit('drill', payload)"
       @open-detail="(record) => emit('open-detail', record)"
     />
@@ -39,13 +39,21 @@
 <script setup lang="ts">
 import { StandardSmartAnalytics } from '@/components/business/standard'
 import type { AnalyticsDrillRecord } from '@/api/invoice-analytics'
+import type { AnalyticsContextSnapshot } from '@/components/business/analytics/useAnalyticsWorkspace'
 
 withDefaults(defineProps<{
   kbId: string
   /** 报告抬头公司名（默认「本组织」，页面可从组织设置传入）。 */
   companyName?: string
+  /**
+   * 初始分析上下文（第 117-B11 轮）。
+   *
+   * 业务列表点「← 返回数据分析」时传入穿透前的快照，工作台据此恢复原视角。
+   */
+  initialContext?: AnalyticsContextSnapshot | null
 }>(), {
   companyName: '本组织',
+  initialContext: null,
 })
 
 const emit = defineEmits<{
@@ -56,6 +64,7 @@ const emit = defineEmits<{
     seller?: string
     keyword?: string
     history?: boolean
+    context?: AnalyticsContextSnapshot
   }): void
   /** 打开某张原始票据的详情抽屉（由页面复用既有抽屉）。 */
   (e: 'open-detail', record: AnalyticsDrillRecord): void

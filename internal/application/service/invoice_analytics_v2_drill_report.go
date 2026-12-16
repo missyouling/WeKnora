@@ -245,6 +245,17 @@ type AnalyticsReportSummary struct {
 	// TopCategory / TopCategoryRatio 最大分类。
 	TopCategory      string  `json:"top_category"`
 	TopCategoryRatio float64 `json:"top_category_ratio"`
+	/*
+		SingleCategory 表示当前视角本身就是单一分类（如 `cat:办公费`，第 117-B11 轮）。
+
+		为什么需要它：单分类视角下 TopCategoryRatio 恒为 100%，若沿用
+		「占比最高 / 建议剔除」模板，会输出
+		「支出结构上『办公费』占比最高，达 100.0%。单一分类占比过半，
+		建议剔除后观察日常开支的真实变化趋势。」——
+		用户已经在看办公费，却被告知「建议剔除办公费」，纯属语义倒错。
+		单分类视角改说峰值期、环比/同比与供应商集中度。
+	*/
+	SingleCategory bool `json:"single_category"`
 	// TopSeller / CR5。
 	TopSeller string   `json:"top_seller"`
 	CR5Ratio  *float64 `json:"cr5_ratio"`
@@ -291,6 +302,8 @@ func (s *InvoiceAnalyticsService) BuildReportSummary(
 	scope := s.resolveScope(ctx, req.ScopeKey)
 	out := AnalyticsReportSummary{
 		ScopeLabel: scope.Label, Year: req.Year, Granularity: req.Granularity,
+		// 第 117-B11 轮：单分类视角（cat:xxx）跳过「占比最高 / 建议剔除」结构段。
+		SingleCategory: scope.Type == "category" && strings.TrimSpace(scope.Category) != "",
 	}
 	if out.ScopeLabel == "" {
 		out.ScopeLabel = "当前视角"
@@ -449,7 +462,11 @@ func ruleReportConclusions(s AnalyticsReportSummary) []string {
 	out = append(out, line)
 
 	// ② 结构：最大分类占比。
-	if s.TopCategory != "" && s.TopCategoryRatio > 0 {
+	//
+	// 单分类视角跳过本段（第 117-B11 轮）：`cat:办公费` 下占比恒为 100%，
+	// 「占比最高 + 建议剔除」是语义倒错 —— 用户已经在看这一类。
+	// 单分类改由 ③ 峰值期与 ④ 供应商集中度承担洞察，不再输出结构段。
+	if !s.SingleCategory && s.TopCategory != "" && s.TopCategoryRatio > 0 {
 		pct := s.TopCategoryRatio * 100
 		line = fmt.Sprintf("支出结构上「%s」占比最高，达 %.1f%%。", s.TopCategory, pct)
 		if pct >= 50 {

@@ -60,18 +60,22 @@ func tollMeta(category string) types.JSON {
 	return types.JSON(b)
 }
 
-// miscMeta 构造一份真「其它发票」（办公用品，不应被恢复）。
+// miscMeta 构造一份真「其它」（办公用品，不应被恢复）。
+//
+// 第 117-B11 轮：字典把「其它发票」改名为「其它」，fixture 必须用当前名，
+// 否则它与 ClassifyMiscInvoice 的返回值（常量 InvoiceSubOtherInvoice = 其它）
+// 不一致，测试会误判为「被误改」。
 func miscMeta() types.JSON {
 	raw := map[string]interface{}{
 		"kind":             "invoice",
-		"invoice_category": "其它发票",
-		"fleet_cert_type":  "其它发票",
+		"invoice_category": "其它",
+		"fleet_cert_type":  "其它",
 		"extract_status":   "success",
 		"invoices": []interface{}{
 			map[string]interface{}{
 				"invoice_no":   "26507000000111111111",
-				"invoice_type": "其它发票",
-				"category":     "其它发票",
+				"invoice_type": "其它",
+				"category":     "其它",
 				"invoice_date": "2026-10-01",
 				"seller_name":  "某某文具店",
 				"total_amount": 88.00,

@@ -178,8 +178,8 @@ test('R117B9-7 双轴 Tooltip：金额带元、用量按视角语义单位、单
 test('R117B9-8 环形图：分档半径 + 引线 + 富文本标签（第 117-B10 轮微调参数）', () => {
   const code = stripComments(DONUT)
   // 第 117-B10 轮：半径按常显分档；常显引线收到 14/16 以容纳 12 条标签
-  assert.match(DONUT, /radius:\s*props\.alwaysLabel \? \['36%',\s*'54%'\] : \['36%',\s*'58%'\]/,
-    '半径必须按是否常显分档')
+  // 第 117-B11 轮：半径统一 36/54（所有饼图默认全引出）
+  assert.match(DONUT, /radius:\s*\['36%',\s*'54%'\]/, '半径必须统一 36%/54%')
   assert.match(DONUT, /center:\s*\['48%',\s*'50%'\]/, '圆心左移 48% 给标签让位')
   assert.match(DONUT, /length:\s*14,[\s\S]{0,60}length2:\s*16,[\s\S]{0,60}smooth:\s*0\.15/, '引线参数必须是 14/16/smooth 0.15')
   // 关键修复：position/formatter/rich 必须写在 series.label（ECharts 计算外侧标签坐标用），
@@ -190,7 +190,10 @@ test('R117B9-8 环形图：分档半径 + 引线 + 富文本标签（第 117-B10
   assert.match(labelBlock, /rich:\s*\{/, '富文本 rich 必须在 series.label 上')
   assert.match(labelBlock, /\{name\|/, '富文本必须含分类名')
   assert.match(labelBlock, /pct\.toFixed\(1\)/, '富文本必须含占比')
-  assert.match(code, /label:\s*\{\s*show:\s*true\s*\}/, 'emphasis.label 只负责 show:true')
+  // 第 117-B11 轮：emphasis 不再单独打开标签（会与焦点独显逻辑打架），
+  // 显隐统一由 series 层 show 函数按 activeIndex 决定。
+  assert.match(code, /show:\s*\(params: any\)\s*=>\s*\{[\s\S]{0,300}activeIndex\.value < 0/,
+    '标签显隐必须由 activeIndex 驱动')
   assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '浮窗必须保持关闭')
   // 无图例模式（单分类左饼右表用）
   assert.match(DONUT, /'is-chart-only':\s*!showLegend/, '必须有仅环形（无图例）模式')

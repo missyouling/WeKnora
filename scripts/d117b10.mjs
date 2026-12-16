@@ -376,10 +376,21 @@ async function run(width, height, tag) {
       const s = inst ? (inst.getOption().series || [])[0] : null
       const data = (s && s.data) || []
       const nonZero = data.filter((d) => Number(d && d.value) > 0).length
+      /*
+        第 117-B11 轮：label.show 改为函数（默认全显 / 焦点独显），
+        直接读布尔会得到 undefined。这里调用该函数统计「会显示的标签数」。
+      */
+      let visibleLabels = 0
+      if (s && s.label && typeof s.label.show === 'function') {
+        data.forEach((d, i) => {
+          if (s.label.show({ dataIndex: i, value: Number(d && d.value) || 0 })) visibleLabels += 1
+        })
+      }
       return {
         has: true,
         canvas: cv ? { w: Math.round(cv.getBoundingClientRect().width), h: Math.round(cv.getBoundingClientRect().height) } : null,
-        labelShow: s ? s.label && s.label.show : null,
+        labelShow: s ? typeof s.label?.show : null,
+        visibleLabels,
         dataCount: data.length,
         nonZero,
         tableScroll: content ? content.scrollHeight : 0,
@@ -389,8 +400,9 @@ async function run(width, height, tag) {
       }
     })
     ok(`${tag} 单分类呈现「左饼 + 右表」两栏`, !!splitInfo && !!splitInfo.canvas, JSON.stringify(splitInfo && splitInfo.canvas))
-    ok(`${tag} 左饼图常显引出标签`,
-      !!splitInfo && splitInfo.labelShow === true, splitInfo && `show=${splitInfo.labelShow}`)
+    ok(`${tag} 左饼图默认全引出（可见标签数 == 非零月份数）`,
+      !!splitInfo && splitInfo.visibleLabels === splitInfo.nonZero && splitInfo.nonZero > 0,
+      splitInfo && `visible=${splitInfo.visibleLabels} nonZero=${splitInfo.nonZero}`)
     ok(`${tag} 左饼图标签覆盖全部非零月份（>5 个）`,
       !!splitInfo && splitInfo.nonZero > 5, splitInfo && `nonZero=${splitInfo.nonZero}/${splitInfo.dataCount}`)
     ok(`${tag} 右侧表格无内部滚动且含 12 期 + 合计`,

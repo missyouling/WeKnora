@@ -74,7 +74,8 @@ func invoiceBuiltinCards() []invoiceBuiltinCardSpec {
 		},
 		{
 			ID: InvoiceCardMiscID, Name: InvoiceCatMisc, SortOrder: 30,
-			CategoryNames: []string{InvoiceSubOffice, InvoiceSubExpress, InvoiceSubReceipt, InvoiceSubOtherInvoice},
+			// 第 117-B11 轮：补 电话费（字典 5 个子分类）
+			CategoryNames: []string{InvoiceSubOffice, InvoiceSubExpress, InvoiceSubReceipt, InvoiceSubPhone, InvoiceSubOtherInvoice},
 		},
 		{
 			ID: InvoiceCardHistoryID, Name: InvoiceCardHistoryName, SortOrder: 40,

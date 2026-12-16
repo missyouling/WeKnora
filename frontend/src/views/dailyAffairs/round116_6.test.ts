@@ -45,7 +45,9 @@ test('R116_6-2 不得残留旧版双参数与前端口径过滤层', () => {
 test('R116_6-3 卡片与分类在同一键轴上互斥（不会 AND 叠加）', () => {
   // 视角键是单一字符串，物理上不可能同时表达「整卡 + 单分类」。
   assert.match(API, /type:\s*'module' \| 'card' \| 'category'/, '视角类型必须三选一')
-  assert.match(WORKSPACE, /activeScopeKey = ref\('module:all'\)/, '默认视角必须是全局总览')
+  // 第 117-B11 轮：默认视角改为「有快照则恢复快照，否则全局总览」
+  assert.match(WORKSPACE, /activeScopeKey = ref\(bootCtx\?\.scopeKey \|\| 'module:all'\)/,
+    '默认视角必须是全局总览（有快照时恢复快照）')
   // 切视角只改一个键，且重算剔除集合（上一视角的剔除不该带到新视角）
   const idx = WORKSPACE.indexOf('async function selectScope')
   assert.ok(idx > 0, '必须有 selectScope')

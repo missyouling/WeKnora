@@ -69,11 +69,12 @@ const props = withDefaults(defineProps<{
   /** 外部联动高亮下标（-1 表示无；用于表格 ↔ 饼图双向高亮）。 */
   hoverIndex?: number
   /**
-   * 常显全部非零扇区的引出标签（第 117-B10 轮）。
+   * 兼容位（第 117-B11 轮起无实际作用）。
    *
-   * 单分类分期饼图用它：12 个月的占比是这张图的核心信息，只在高亮时引一条
-   * 等于让读者逐个悬浮才看得全（真机反馈「只保留 5 个」）。
-   * 常规分类占比图仍保持「只在激活时引线」，避免 8 条线糊成一圈。
+   * 第 117-B10 轮它控制「是否常显全部标签」；第 117-B11 轮改为**所有饼图
+   * 一律默认全引出 + 焦点独显**，因此这个开关不再需要分支。
+   * 保留 prop 只为不破坏既有调用方（BlueprintRenderer 仍传 `:always-label`），
+   * 后续清理时可一并移除。
    */
   alwaysLabel?: boolean
 }>(), {
@@ -164,7 +165,14 @@ function buildOption(): EChartsCoreOption {
           纵向空间；外径收到 54% 后，环外上下各有约 23% 画布高可以排布文字，
           配合 `avoidLabelOverlap` 让 12 条均匀分布、互不压字。
         */
-        radius: props.alwaysLabel ? ['36%', '54%'] : ['36%', '58%'],
+        /*
+          半径（第 117-B11 轮：所有饼图都默认全引出）。
+
+          默认态要引出全部非零扇区（分类占比最多 8 条、分期最多 12 条），
+          比「只引一条」需要更多环外空间，因此统一收到 36/54；
+          环外上下各约 23% 画布高用于排布文字，配合 avoidLabelOverlap 均分。
+        */
+        radius: ['36%', '54%'],
         center: ['48%', '50%'],
         avoidLabelOverlap: true,
         // 引导线标签（第 117-B5 轮）：
@@ -192,8 +200,24 @@ function buildOption(): EChartsCoreOption {
           默认位置飘在顶部，而引线按 correct angle 画在底部（真机错位根因）。
         */
         label: {
-          // 常显模式（单分类分期饼图）下打开；常规模式只在 emphasis 里打开
-          show: !!props.alwaysLabel,
+          /*
+            标签显隐（第 117-B11 轮：默认全引出 + 焦点独显）。
+
+            三种状态：
+              · 无焦点（activeIndex < 0）→ 全部非零扇区都显示引出标签；
+              · 有焦点（悬停某行/某扇区）→ **只**显示该扇区，其余隐藏；
+              · 退出焦点 → 回到全显。
+            用函数式 show 而不是布尔值：ECharts 会在每次 setOption 时逐扇区
+            调用它，因此 `activeIndex` 变化后重渲染即可完成「独显/恢复」，
+            不必手写两套 option。
+          */
+          show: (params: any) => {
+            const idx = params?.dataIndex
+            const v = Number(params?.value) || 0
+            if (v <= 0) return false // 0 值扇区无占比意义，永不标
+            if (activeIndex.value < 0) return true // 无焦点 → 全显
+            return idx === activeIndex.value // 有焦点 → 只显焦点项
+          },
           position: 'outside',
           /*
             不截断（第 117-B10 轮）。
@@ -208,8 +232,6 @@ function buildOption(): EChartsCoreOption {
           formatter: (params: any) => {
             const v = Number(params?.value) || 0
             const pct = Number(params?.percent) || 0
-            // 常显模式下 0 值扇区不出标签：它没有占比意义，标出来只会挤占空间
-            if (props.alwaysLabel && v <= 0) return ''
             return `{name|${params?.name || ''}}\n{val|¥${axisMoney(v)}（${pct.toFixed(1)}%）}`
           },
           rich: {
@@ -218,7 +240,14 @@ function buildOption(): EChartsCoreOption {
           },
         },
         labelLine: {
-          show: !!props.alwaysLabel,
+          // 与 label 同步：显隐由同一个 activeIndex 决定
+          show: (params: any) => {
+            const idx = params?.dataIndex
+            const v = Number(params?.value) || 0
+            if (v <= 0) return false
+            if (activeIndex.value < 0) return true
+            return idx === activeIndex.value
+          },
           length: 14,
           length2: 16,
           smooth: 0.15,
@@ -226,15 +255,10 @@ function buildOption(): EChartsCoreOption {
         },
         emphasis: {
           scaleSize: 4,
+          // label / labelLine 的显隐已由 series 层的 show 函数统一控制，
+          // 这里只负责「焦点扇区轻度放大」，不再重复开关标签（否则会与
+          // 焦点独显逻辑打架：emphasis 会把别的扇区也点亮）。
           itemStyle: { shadowBlur: 0 },
-          label: { show: true },
-          labelLine: {
-            show: true,
-            length: 16,
-            length2: 22,
-            smooth: 0.15,
-            lineStyle: { color: p.axis, width: 1 },
-          },
         },
         // 扇区之间留 1px 白缝：多色相邻时靠缝隙切分，不靠描边色（描边会脏）
         itemStyle: { borderColor: p.canvas, borderWidth: 1 },
@@ -291,6 +315,21 @@ function onRowLeave() {
 }
 
 watch(() => props.data, render, { deep: true, immediate: true, flush: 'post' })
+
+/*
+  焦点变化必须重渲染（第 117-B11 轮）。
+
+  label.show / labelLine.show 是函数式配置，ECharts 只在 setOption 时逐扇区
+  求值。若只改 activeIndex 而不重渲染，画面上不会发生任何变化 ——
+  「焦点独显」就失效了。这里用 flush:'post' 保证在 DOM/高亮更新后重算，
+  并跳过 -1 → -1 之类的无意义重复。
+*/
+let lastActive = -1
+watch(activeIndex, (idx) => {
+  if (idx === lastActive) return
+  lastActive = idx
+  render()
+})
 
 /** 外部联动（表格行 hover → 饼图扇区高亮 / 引线标签）。 */
 watch(() => props.hoverIndex, (idx) => {

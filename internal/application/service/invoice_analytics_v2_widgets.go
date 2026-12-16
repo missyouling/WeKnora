@@ -307,17 +307,36 @@ func (s *InvoiceAnalyticsService) buildMultiSeries(
 	from := fmt.Sprintf("%d-01-01", req.Year)
 	to := fmt.Sprintf("%d-12-31", req.Year)
 	topN := w.TopN
-	if topN <= 0 {
+	/*
+		车牌维度**忽略蓝图里的 top_n**（第 117-B11 轮 P0）。
+
+		真机事故：通行费分期表已正确列出 8 个车牌（含 渝A75R1C / 川AE75938 /
+		京AN8145），但上方「车牌通行费」折线图只有 5 个胶囊 —— 因为已落库的
+		蓝图里写着 `"top_n": 5`，它走了下面「显式指定」的分支，把第 6 名以后
+		全截掉了。
+
+		车牌是有界维度（一个车队的车辆数有限，实测 8 个），全量返回不会撑爆
+		图例；而少一个车牌就是「数据看起来缺失」，用户会怀疑统计错了。
+		因此这里对 plate_no 强制走全量上限，前端只默认勾选前 5 条保持曲线清爽。
+	*/
+	isPlateDim := strings.TrimSpace(dim) == "plate_no"
+	if isPlateDim {
+		topN = 50
+	} else if topN <= 0 {
 		// 第 117-B4 轮：默认上限从 5 放宽到 30。
 		//
 		// 真库取证：通行费 2026 年共 8 个有效车牌，旧默认 5 条按金额降序取
 		// 渝D95256 / 渝C87567 / 渝C81022 / 渝ADH6307 / (空) —— 正好把
 		// 渝AAU0092、川AE75938、渝A75R1C 全部截掉，用户以为「车牌缺失」。
-		// 车牌是有界维度（一个车队的车辆数有限），全量返回不会撑爆图例。
 		topN = 30
 	}
-	if topN > 30 {
-		topN = 30
+	// 上限：车牌 50，其它维度 30（避免分类/供应商这类高基数列拖慢查询）
+	maxTopN := 30
+	if isPlateDim {
+		maxTopN = 50
+	}
+	if topN > maxTopN {
+		topN = maxTopN
 	}
 	args := []any{kbID, tenantID, from, to}
 	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))

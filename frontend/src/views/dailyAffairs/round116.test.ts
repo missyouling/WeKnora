@@ -147,7 +147,9 @@ test('R116-8 图表卡内置 ResizeObserver（侧栏拖拽不靠 window.resize�
 // ---------------------------------------------------------------------------
 
 test('R116-9 默认粒度为「按月」且提供 4 档粒度', () => {
-  assert.match(WORKSPACE, /granularity = ref<AnalyticsGranularity>\('month'\)/, '默认必须是按月')
+  // 第 117-B11 轮：粒度默认值改为「有上下文快照则用快照，否则按月」
+  assert.match(WORKSPACE, /granularity = ref<AnalyticsGranularity>\(bootCtx\?\.granularity \|\| 'month'\)/,
+    '默认必须是按月（有快照时用快照）')
   // 第 117-B2 轮：粒度文案统一为 2 字（按半年 → 半年），四档并排才不挤
   for (const label of ['按月', '按季', '半年', '按年']) {
     assert.ok(CONTROL_BAR.includes(label), `控制条必须有「${label}」`)

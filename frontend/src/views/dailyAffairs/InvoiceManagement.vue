@@ -129,7 +129,7 @@
 
       <!-- 数据分析（第 117-B 轮）：薄适配层 + 中台工作台；首次进入才拉聚合数据 -->
       <InvoiceAnalyticsPanel v-else-if="activeCard === ANALYTICS_CARD_KEY"
-        :kb-id="kbId || ''"
+        :kb-id="kbId || ''" :initial-context="analyticsReturnContext"
         @drill="onAnalyticsDrill"
         @open-detail="onAnalyticsOpenDetail" />
 
@@ -573,6 +573,7 @@ import InvoiceHistoryPanel from './InvoiceHistoryPanel.vue'
 import InvoiceCardSettingsDrawer from './InvoiceCardSettingsDrawer.vue'
 import InvoiceTransferDialog from './InvoiceTransferDialog.vue'
 import InvoiceAnalyticsPanel from './InvoiceAnalyticsPanel.vue'
+import type { AnalyticsContextSnapshot } from '@/components/business/analytics/useAnalyticsWorkspace'
 import {
   HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultRollingMonthRange,
   useInvoiceCards, cardOfCards, cardCountOfCards, cardKeyOfCategoryIn, defaultCategoryOfCards,
@@ -598,7 +599,8 @@ const KB_NAME = '日常事务-发票'
 const PAGE_SIZE = 20
 
 // 发票类型兜底枚举（仅当分类接口不可用时使用；第 97 轮起与子标签同名）
-const INVOICE_TYPES = ['电费发票', '水费发票', '气费发票', '油费发票', '通行费发票', '办公费', '快递费', '收据类', '其它发票']
+// 第 117-B11 轮：与 fleet_categories 字典对齐（`其它发票`→`其它`，补 `电话费`）
+const INVOICE_TYPES = ['电费发票', '水费发票', '气费发票', '油费发票', '通行费发票', '办公费', '快递费', '收据类', '电话费', '其它']
 
 // 字段定义（列显隐设置）
 import { useBusinessList, type ColumnDef } from '@/composables/useBusinessList'
@@ -867,7 +869,20 @@ const activeCard = ref<string>(DEFAULT_CARD_KEY)
  */
 const cameFromAnalytics = ref(false)
 
-/** 返回数据分析：切回分析卡片，并清掉穿透标记（避免下次进列表还显示返回带）。 */
+/**
+ * 穿透前的分析上下文快照（第 117-B11 轮）。
+ *
+ * 真机事故：在「办公费」视角点供应商穿透到列表，再点「← 返回数据分析」
+ * 却回到「全局总览」—— 因为返回只做了 `switchCard(analytics)`，
+ * 分析面板重新挂载时用默认值初始化，原视角丢失。
+ *
+ * 现在 drill 时把工作台上抛的 `context` 存下来，返回时作为 `initialContext`
+ * 传回面板；清空时机是「用户主动切到别的卡片」，而不是返回后立刻清 ——
+ * 否则连续两次返回会第二次丢失视角。
+ */
+const analyticsReturnContext = ref<AnalyticsContextSnapshot | null>(null)
+
+/** 返回数据分析：切回分析卡片，并按快照恢复原视角。 */
 function backToAnalytics() {
   cameFromAnalytics.value = false
   switchCard(ANALYTICS_CARD_KEY)
@@ -1034,7 +1049,11 @@ function onAnalyticsDrill(payload: {
   seller?: string
   keyword?: string
   history?: boolean
+  context?: AnalyticsContextSnapshot
 }) {
+  // 第 117-B11 轮：先把分析上下文存下来，返回时据此恢复原视角。
+  if (payload.context) analyticsReturnContext.value = payload.context
+
   // ① 提取异常 → 切历史记录并按文件名搜索
   if (payload.history) {
     activeCard.value = HISTORY_CARD_KEY

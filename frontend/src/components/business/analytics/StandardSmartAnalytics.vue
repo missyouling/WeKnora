@@ -155,15 +155,23 @@ import BlueprintRenderer from './BlueprintRenderer.vue'
 import AnalyticsExceptionDrawer from './overlays/AnalyticsExceptionDrawer.vue'
 import AnalyticsDrillDrawer from './overlays/AnalyticsDrillDrawer.vue'
 import AnalyticsReportDialog from './overlays/AnalyticsReportDialog.vue'
-import { useAnalyticsWorkspace } from './useAnalyticsWorkspace'
+import { useAnalyticsWorkspace, type AnalyticsContextSnapshot } from './useAnalyticsWorkspace'
 import { collectChartSnapshots, type ChartSnapshot } from './useChartHost'
 
 const props = withDefaults(defineProps<{
   kbId: string
   /** 报告抬头里的公司名（页面从租户/组织设置传进来，缺省用「本组织」）。 */
   companyName?: string
+  /**
+   * 初始上下文（第 117-B11 轮）。
+   *
+   * 从业务列表点「← 返回数据分析」时，页面把穿透前的视角/年份/粒度传回来，
+   * 组件重新挂载即可落回原视角，而不是重置成「全局总览」。
+   */
+  initialContext?: AnalyticsContextSnapshot | null
 }>(), {
   companyName: '本组织',
+  initialContext: null,
 })
 
 const emit = defineEmits<{
@@ -174,12 +182,30 @@ const emit = defineEmits<{
     seller?: string
     keyword?: string
     history?: boolean
+    /** 穿透前的分析上下文（第 117-B11 轮：返回时据此恢复原视角）。 */
+    context?: AnalyticsContextSnapshot
   }): void
   /** 打开某张原始票据的详情抽屉。 */
   (e: 'open-detail', record: AnalyticsDrillRecord): void
 }>()
 
-const ws = useAnalyticsWorkspace({ kbId: () => props.kbId })
+const ws = useAnalyticsWorkspace({ kbId: () => props.kbId, initialContext: props.initialContext })
+
+/**
+ * 当前分析上下文快照（第 117-B11 轮）。
+ *
+ * 穿透跳转时随 drill 一起上抛，业务页保存后用于「← 返回数据分析」的恢复。
+ * 必须在这里取（而不是页面层），因为视角/年份/粒度只存在于工作台内部。
+ */
+function currentContext(): AnalyticsContextSnapshot {
+  return {
+    scopeKey: ws.activeScopeKey.value,
+    year: ws.year.value,
+    granularity: ws.granularity.value,
+    comparePrevYear: ws.comparePrevYear.value,
+    excludeTop: ws.excludeActive.value,
+  }
+}
 
 // ---- 布局 ----
 let rootRo: ResizeObserver | null = null
@@ -418,14 +444,14 @@ async function onDrillSeller(name: string) {
   // ① 已在具体子分类：分类已知，直接跳（页面层会激活对应子标签）
   const activeCat = ws.activeScope.value?.category || ''
   if (activeCat) {
-    emit('drill', { seller, category: activeCat })
+    emit('drill', { seller, category: activeCat, context: currentContext() })
     return
   }
 
   // ② 全局 / 整卡：解析唯一归属分类
   const cat = await ws.resolveSellerCategory(seller)
   if (cat) {
-    emit('drill', { seller, category: cat })
+    emit('drill', { seller, category: cat, context: currentContext() })
     return
   }
 
@@ -452,7 +478,7 @@ function onOpenDetail(record: AnalyticsDrillRecord) {
 async function onHandleException(item: AnalyticsExceptionItem) {
   exceptionVisible.value = false
   if (item.kind === 'extract_failed') {
-    emit('drill', { history: true, keyword: item.title })
+    emit('drill', { history: true, keyword: item.title, context: currentContext() })
     return
   }
   if (item.kind === 'monthly_spike') {
@@ -578,6 +604,15 @@ function nowText(): string {
   flex-shrink: 0;
   height: 36px;
   min-height: 36px;
+  /*
+    左缘必须与灰底容器 / 顶部首卡 0px 对齐（第 117-B11 轮）。
+
+    真机偏移根因：`.ssa` 有 `margin-left: 8px`（对齐 `.dash-kpi-group` 的
+    8px 内边距），而工具栏在 `.ssa-root` 里没有这 8px —— 于是工具栏左缘比
+    灰底容器与顶部大卡各偏左 8px，截图上看就是「工具栏略微突出」。
+    给同样的 8px 后三者左边缘严格同一条垂线。
+  */
+  margin-left: 8px;
 }
 
 .ssa {
@@ -653,9 +688,44 @@ function nowText(): string {
   background: var(--td-bg-color-page);
   border-radius: var(--app-radius-xl);
   scrollbar-gutter: stable;
+  /*
+    精致细滚动条（第 117-B11 轮）。
+
+    真机问题：Windows 默认滚动条 17px 宽、带上下箭头按钮，在 12px 圆角的
+    灰底容器里既粗又「顶穿」圆角，右下角看起来像破损。
+    现在：6px 宽、透明轨道、半透明圆角滑块、隐藏箭头按钮 ——
+    滑块整条收在圆角安全区内，视觉上与卡片体系一致。
+    `scrollbar-width: thin` 供 Firefox；`::-webkit-scrollbar` 供 Chrome/Edge。
+  */
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-component-border) transparent;
+}
+.ssa__scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.ssa__scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ssa__scroll::-webkit-scrollbar-thumb {
+  background: var(--td-component-border);
+  border-radius: 999px;
+}
+.ssa__scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--td-text-color-placeholder);
+}
+/* 隐藏上下/左右箭头按钮（默认会画出两个小方块，破坏细条的整体感） */
+.ssa__scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.ssa__scroll::-webkit-scrollbar-corner {
+  background: transparent;
 }
 @media (max-width: 1320px) {
   .ssa-root { gap: 8px; }
+  .ssa__toolbar { margin-left: 8px; }
   .ssa__head { padding-left: 12px; padding-right: calc(12px + var(--ssa-gutter, 0px)); }
   .ssa__scroll { margin: 0 12px 12px; padding: 12px 0 20px; }
 }

@@ -225,7 +225,9 @@ test('R117B3-13 供应商穿透：先解析归属分类，解析不到改开明�
   assert.match(handler, /activeCat/, '必须先判断是否已在具体子分类')
   assert.match(handler, /resolveSellerCategory/, '全局/整卡必须先解析归属分类')
   assert.match(handler, /openSellerDrill/, '解析不到必须改开明细抽屉（绝不跳空表）')
-  assert.match(handler, /emit\('drill', \{ seller, category: cat \}\)/, '解析到分类必须带分类跳转')
+  // 第 117-B11 轮：drill 额外带 context（返回时恢复原视角）
+  assert.match(handler, /emit\('drill', \{ seller, category: cat, context: currentContext\(\) \}\)/,
+    '解析到分类必须带分类跳转（并附上下文快照）')
 })
 
 test('R117B3-14 页面穿透：先 switchCard 再覆盖子标签（不被默认值重置）', () => {

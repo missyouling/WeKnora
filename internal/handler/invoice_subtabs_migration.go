@@ -29,7 +29,12 @@ const (
 	InvoiceSubOffice    = "办公费"
 	InvoiceSubExpress   = "快递费"
 	InvoiceSubReceipt   = "收据类"
-	InvoiceSubOtherInvoice = "其它发票"
+	// InvoiceSubOtherInvoice 字典当前名（第 117-B11 轮：由「其它发票」改名为「其它」）。
+	// 常量名保留以避免大面积重命名，但值必须与 fleet_categories 一致 ——
+	// 否则前端子标签与后端分类集合失配，80 张存量票掉进兜底桶。
+	InvoiceSubOtherInvoice = "其它"
+	// InvoiceSubPhone 电话费（字典 sort_order=33，此前常量缺失导致该子标签不出现）。
+	InvoiceSubPhone = "电话费"
 	// 无子标签的卡片
 	InvoiceCatToll     = "通行费发票"
 	InvoiceCatEnergy   = "能耗发票"
@@ -45,7 +50,7 @@ var InvoiceEnergySubTabs = []string{
 }
 
 var InvoiceMiscSubTabs = []string{
-	InvoiceSubOffice, InvoiceSubExpress, InvoiceSubReceipt, InvoiceSubOtherInvoice,
+	InvoiceSubOffice, InvoiceSubExpress, InvoiceSubReceipt, InvoiceSubPhone, InvoiceSubOtherInvoice,
 }
 
 // InvoiceLegacyCategories 是被本轮废弃的旧分类名（记录先归并、再清理定义）。

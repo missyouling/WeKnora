@@ -429,12 +429,18 @@ export function buildAnalyticsPrintHtml(input: AnalyticsPrintInput): string {
         <td class="n">${num(input.tableTotal.count)}</td>
       </tr>`
     : ''
+  /*
+    图表（第 117-B11 轮）：打印/导出是单列纵向，宽图天然铺满；
+    这里只补 `height: auto` 与宽高比属性，避免图片框被写死高度后在
+    A4 上留白（与弹窗内 `is-wide` 整行规则语义一致）。
+  */
   const figures = input.snapshots
-    .map(
-      (s) => `<figure class="fig">
-        <img src="${s.dataUrl}" alt="" />
-      </figure>`,
-    )
+    .map((s) => {
+      const ratio = s.width && s.height ? ` aspect-ratio:${s.width}/${s.height};` : ''
+      return `<figure class="fig">
+        <img src="${s.dataUrl}" alt="" style="width:100%;height:auto;${ratio}" />
+      </figure>`
+    })
     .join('')
   const conclusions = input.conclusions.length
     ? `<section class="sec">
@@ -466,7 +472,7 @@ export function buildAnalyticsPrintHtml(input: AnalyticsPrintInput): string {
   .sec p { margin: 0 0 6px; text-indent: 0; }
   .note { color: ${PRINT_INK.inkMuted}; font-size: 9px; }
   .fig { margin: 8px 0 0; break-inside: avoid; }
-  .fig img { width: 100%; display: block; border: 1px solid ${PRINT_INK.hair}; }
+  .fig img { width: 100%; height: auto; display: block; border: 1px solid ${PRINT_INK.hair}; }
   table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   th, td { border-bottom: 1px solid ${PRINT_INK.hair}; padding: 4px 6px; text-align: left; }
   th { font-weight: 500; color: ${PRINT_INK.inkSoft}; background: ${PRINT_INK.head}; }

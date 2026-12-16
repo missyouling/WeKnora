@@ -204,7 +204,7 @@ const FALLBACK_ROWS: InvoiceCardRow[] = [
   },
   {
     id: 'invoice-card-misc', name: '其它票据', builtin: true, system: false, sort_order: 30,
-    categories: ['办公费', '快递费', '收据类', '其它发票'].map((n, i) => ({
+    categories: ['办公费', '快递费', '收据类', '电话费', '其它'].map((n, i) => ({
       id: `fallback-misc-${i}`, name: n, sort_order: i, field_count: 0, record_count: 0,
     })),
   },

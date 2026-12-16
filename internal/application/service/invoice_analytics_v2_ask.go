@@ -1496,7 +1496,9 @@ func matchAskCategory(text string) string {
 	candidates := []string{
 		"通行费发票", "通行费", "电费发票", "电费", "水费发票", "水费",
 		"气费发票", "气费", "油费发票", "油费", "办公费", "快递费", "电话费",
-		"收据类", "其它发票", "其它票据", "能耗发票",
+		// 第 117-B11 轮：分类改名「其它发票」→「其它」后，问句里两种说法都要认，
+		// 统一规范化到字典当前名（见下方 switch），否则问「其它发票多少」会漏。
+		"收据类", "其它发票", "其它", "其它票据", "能耗发票",
 	}
 	for _, c := range candidates {
 		if strings.Contains(text, c) {
@@ -1508,6 +1510,9 @@ func matchAskCategory(text string) string {
 				return "电费发票"
 			case "水费":
 				return "水费发票"
+			case "其它发票":
+				// 历史名 → 字典当前名（改名后库内值已统一为「其它」）
+				return "其它"
 			case "气费":
 				return "气费发票"
 			case "油费":

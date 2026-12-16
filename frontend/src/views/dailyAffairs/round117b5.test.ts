@@ -174,18 +174,16 @@ test('R117B5-8 合计行逐列累加（消灭 --）', () => {
 // ⑥ 环形图引线
 // ---------------------------------------------------------------------------
 
-test('R117B5-9 环形图激活扇区引出标签（第 117-B7 轮：浮窗已关闭）', () => {
-  // 第 117-B7 轮：tooltip 整体关闭（引线标签已给出同一信息，浮窗只会遮挡圆环），
-  // 因此 confine 不再需要 —— 断言改为「tooltip.show === false」。
+test('R117B5-9 环形图引出标签（第 117-B11 轮：默认全引出 + 焦点独显）', () => {
   assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '环形图浮窗必须关闭')
-  assert.match(DONUT, /emphasis:\s*\{[\s\S]{0,400}label:\s*\{[\s\S]{0,120}show:\s*true/, '激活扇区必须引出标签')
   assert.match(DONUT, /position:\s*'outside'/, '引线标签必须在扇区外侧')
-  assert.match(DONUT, /labelLine:\s*\{[\s\S]{0,120}show:\s*true/, '必须显示引导线')
-  // 常规态不常显（避免 8 条线糊成一圈）；第 117-B10 轮 series.label 的 show
-  // 改为受 `alwaysLabel` 控制（单分类分期饼图要常显全部非零月份），
-  // 默认值 false 保证常规分类占比图仍只在激活时引线。
-  assert.match(DONUT, /show:\s*!!props\.alwaysLabel/, '常显必须由 alwaysLabel 控制')
-  assert.match(DONUT, /alwaysLabel:\s*false/, 'alwaysLabel 默认必须关闭')
+  // 第 117-B11 轮：label / labelLine 的 show 改为函数，按 activeIndex 决定
+  // 「无焦点全显 / 有焦点只显焦点项 / 退出恢复全显」。
+  assert.match(DONUT, /show:\s*\(params: any\)\s*=>\s*\{[\s\S]{0,300}activeIndex\.value < 0/,
+    '标签显隐必须由 activeIndex 驱动')
+  assert.match(DONUT, /idx === activeIndex\.value/, '有焦点时只显焦点项')
+  // 兼容位保留但已无分支作用
+  assert.match(DONUT, /alwaysLabel\?: boolean/, 'alwaysLabel 兼容位保留')
 })
 
 // ---------------------------------------------------------------------------

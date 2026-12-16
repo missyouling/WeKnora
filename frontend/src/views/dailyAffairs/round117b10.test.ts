@@ -141,11 +141,11 @@ test('R117B10-7 环形图：标签不截断 + 常显模式 + 无内部滚动', (
   // 不截断
   assert.match(code, /overflow: 'none'/, '标签必须禁止截断')
   assert.match(code, /width: 132/, '标签必须给足 132px 宽度')
-  // 常显模式
-  assert.match(code, /alwaysLabel\?: boolean/, '必须有 alwaysLabel prop')
-  assert.match(code, /alwaysLabel: false/, 'alwaysLabel 默认关闭')
-  assert.match(code, /show: !!props\.alwaysLabel/, '常显必须由 alwaysLabel 控制')
-  assert.match(code, /props\.alwaysLabel && v <= 0\) return ''/, '常显时 0 值扇区不出标签')
+  // 标签显隐（第 117-B11 轮改为函数式：默认全显 + 焦点独显）
+  assert.match(code, /alwaysLabel\?: boolean/, 'alwaysLabel 兼容位保留')
+  assert.match(code, /activeIndex\.value < 0\) return true/, '无焦点时必须全显')
+  assert.match(code, /idx === activeIndex\.value/, '有焦点时只显焦点项')
+  assert.match(code, /if \(v <= 0\) return false/, '0 值扇区永不标')
   // 无内部滚动
   assert.ok(!/overflow-y: auto/.test(code), '图例列表不得再有内部滚动')
   assert.ok(!/mask-image/.test(code), '不得再用底部渐隐（已无滚动）')

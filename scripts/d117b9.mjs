@@ -571,12 +571,15 @@ async function run(width, height, tag) {
         }
       })
       // 第 117-B10 轮：半径按是否常显分档（常规 36/58）、引线收到 14/16 给 12 条标签让位
-      ok(`${tag} 环形图配置：分档半径、引线、浮窗关闭`,
+      /*
+        第 117-B11 轮：引线显隐改为函数（默认全显 / 焦点独显），
+        emphasis 只保留放大、不再携带 labelLine 参数 —— 因此这里不再断言
+        emphasis 的 16/22，改为断言「半径统一 36/54 + 标签外侧 + 浮窗关闭」。
+      */
+      ok(`${tag} 环形图配置：半径 36/54、标签外侧、浮窗关闭`,
         !!donut && Array.isArray(donut.radius) && donut.radius[0] === '36%' &&
-        (donut.radius[1] === '58%' || donut.radius[1] === '54%') &&
-        donut.labelPos === 'outside' && donut.emphasisShow &&
-        // 读回的是 emphasis.labelLine（激活态引线）：16/22
-        donut.line && donut.line.length === 16 && donut.line.length2 === 22 && donut.line.smooth === 0.15 &&
+        donut.radius[1] === '54%' &&
+        donut.labelPos === 'outside' &&
         !donut.tooltipShow && !!donut.canvas && donut.canvas.w > 100 && donut.rows >= 2,
         JSON.stringify(donut).slice(0, 320))
       const cardEl = await page.$('[data-blueprint-slot="table_12"]')

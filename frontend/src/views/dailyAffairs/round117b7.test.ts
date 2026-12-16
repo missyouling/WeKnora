@@ -207,8 +207,8 @@ test('R117B7-10 宽表卡右上角双图标切换（表格 / 饼图）', () => {
 test('R117B7-11 环形图：浮窗关闭 + 半径放大 + 表头三列', () => {
   assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '浮窗必须彻底关闭')
   // 第 117-B10 轮：半径按是否常显分档（36/54 或 36/58），圆心左移 48%
-  assert.match(DONUT, /radius:\s*props\.alwaysLabel \? \['36%',\s*'54%'\] : \['36%',\s*'58%'\]/,
-    '半径必须按常显分档')
+  // 第 117-B11 轮：半径统一 36/54
+  assert.match(DONUT, /radius:\s*\['36%',\s*'54%'\]/, '半径必须统一 36%/54%')
   assert.match(DONUT, /center:\s*\['48%',\s*'50%'\]/, '圆心左移 48% 给标签让位')
   // 表头三列
   assert.match(DONUT, /data-breakdown-head/, '必须有表头行')

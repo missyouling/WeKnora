@@ -109,13 +109,17 @@ test('R117B6-3 柱图「数值」开关默认关闭', () => {
 
 test('R117B6-4 环形图（第 117-B7 轮：并入宽表卡后放大，浮窗关闭）', () => {
   // 第 117-B10 轮：常显模式 36/54、常规 36/58；圆心左移 48% 给右侧标签让位
-  assert.match(DONUT, /radius:\s*props\.alwaysLabel \? \['36%',\s*'54%'\] : \['36%',\s*'58%'\]/,
-    '半径必须按是否常显分档')
+  // 第 117-B11 轮：所有饼图默认全引出 → 半径统一 36/54（不再分档）
+  assert.match(DONUT, /radius:\s*\['36%',\s*'54%'\]/, '半径必须统一 36%/54%')
   assert.match(DONUT, /center:\s*\['48%',\s*'50%'\]/, '圆心必须左移 48% 给标签让位')
   // 第 117-B7 轮：tooltip 整体关闭（引线标签已给出同一信息，浮窗只会遮挡圆环）
   assert.match(DONUT, /tooltip:\s*\{\s*show:\s*false\s*\}/, '浮窗必须关闭')
-  assert.match(DONUT, /emphasis:\s*\{[\s\S]{0,400}label:\s*\{[\s\S]{0,120}show:\s*true/, '激活扇区必须引线')
-  assert.match(DONUT, /labelLine:\s*\{[\s\S]{0,120}show:\s*true/, '必须显示引导线')
+  // 第 117-B11 轮：显隐改由 series 层 show 函数统一控制（默认全显 / 焦点独显），
+  // emphasis 只保留放大，不再重复开关标签。
+  assert.match(DONUT, /show:\s*\(params: any\)\s*=>\s*\{[\s\S]{0,300}activeIndex\.value < 0/,
+    '标签显隐必须由 activeIndex 驱动')
+  // 第 117-B11 轮：labelLine 与 label 同步，show 也是函数
+  assert.match(DONUT, /labelLine:\s*\{[\s\S]{0,220}show:\s*\(params/, '引线显隐必须与标签同步')
 })
 
 // ---------------------------------------------------------------------------

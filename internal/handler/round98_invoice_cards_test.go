@@ -95,8 +95,9 @@ func TestRound98InvoiceCardMigrationIdempotent(t *testing.T) {
 	if got := len(byID[InvoiceCardTollID]); got != 1 {
 		t.Fatalf("通行费卡应有 1 个胶囊分组，实际 %d", got)
 	}
-	if got := len(byID[InvoiceCardMiscID]); got != 4 {
-		t.Fatalf("其它票据卡应有 4 个胶囊分组，实际 %d", got)
+	// 第 117-B11 轮：补 电话费 后为 5 个胶囊分组（与字典一致）
+	if got := len(byID[InvoiceCardMiscID]); got != 5 {
+		t.Fatalf("其它票据卡应有 5 个胶囊分组，实际 %d", got)
 	}
 }
 

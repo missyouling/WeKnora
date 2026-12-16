@@ -56,14 +56,18 @@ test('R97-2 页面不再出现「已收录发票」，历史卡不再打开抽�
 // ---------------------------------------------------------------------------
 // ② 子标签与后端常量一致
 
-test('R97-3 能耗 / 其它子标签各 4 项，与 Go 迁移常量逐字一致', () => {
+test('R97-3 能耗 4 项 / 其它 5 项，与 Go 迁移常量逐字一致', () => {
+  // 第 117-B11 轮：其它票据由 4 项改为 5 项 —— 补 `电话费`（字典 sort_order=33），
+  // 且末位由旧名 `其它发票` 改为字典当前名 `其它`。前端常量必须与后端逐字一致，
+  // 否则子标签与分类集合失配，存量票掉进兜底桶（真机事故根因）。
   assert.match(TABS, /export const ENERGY_SUB_TABS = \['电费发票', '水费发票', '气费发票', '油费发票'\] as const/)
-  assert.match(TABS, /export const MISC_SUB_TABS = \['办公费', '快递费', '收据类', '其它发票'\] as const/)
-  for (const n of ['电费发票', '水费发票', '气费发票', '油费发票', '办公费', '快递费', '收据类', '其它发票']) {
+  assert.match(TABS, /export const MISC_SUB_TABS = \['办公费', '快递费', '收据类', '电话费', '其它'\] as const/)
+  for (const n of ['电费发票', '水费发票', '气费发票', '油费发票', '办公费', '快递费', '收据类', '电话费', '其它']) {
     assert.ok(GO_MIG.includes(`"${n}"`), `后端迁移缺少子分类 ${n}（前后端漂移会导致记录丢失）`)
   }
   assert.match(GO_MIG, /InvoiceSubElectricity = "电费发票"/)
-  assert.match(GO_MIG, /InvoiceSubOtherInvoice = "其它发票"/)
+  assert.match(GO_MIG, /InvoiceSubPhone = "电话费"/)
+  assert.match(GO_MIG, /InvoiceSubOtherInvoice = "其它"/)
 })
 
 test('R97-4 默认选中与反查：能耗默认电费、其它默认办公费、通行费是自身', () => {

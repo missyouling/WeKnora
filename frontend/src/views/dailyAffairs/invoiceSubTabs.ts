@@ -29,8 +29,14 @@ export interface InvoiceCardDef {
 /** 能耗四子标签（与后端 InvoiceEnergySubTabs 一致）。 */
 export const ENERGY_SUB_TABS = ['电费发票', '水费发票', '气费发票', '油费发票'] as const
 
-/** 其它票据四子标签（与后端 InvoiceMiscSubTabs 一致）。 */
-export const MISC_SUB_TABS = ['办公费', '快递费', '收据类', '其它发票'] as const
+/**
+ * 其它票据五子标签（与后端 InvoiceMiscSubTabs 一致，第 117-B11 轮）。
+ *
+ * 修正两处：① `其它发票` → `其它`（字典已改名，硬编码旧名会让 80 张存量票
+ * 掉进兜底桶、子标签点开「暂无数据」）；② 补 `电话费`（字典 sort_order=33
+ * 真实存在，此前常量缺失导致该子标签不出现）。
+ */
+export const MISC_SUB_TABS = ['办公费', '快递费', '收据类', '电话费', '其它'] as const
 
 /** 历史记录卡片的 key（页面据此切换成文件台账视图）。 */
 export const HISTORY_CARD_KEY = 'history'

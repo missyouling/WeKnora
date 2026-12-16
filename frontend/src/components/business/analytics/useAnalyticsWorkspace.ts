@@ -76,9 +76,31 @@ const SLOT_FALLBACK: Record<string, 'primary_12' | 'table_12' | 'aux_left_6' | '
   breakdown_donut: 'aux_right_6',
 }
 
+/**
+ * 分析上下文快照（第 117-B11 轮）。
+ *
+ * 用途：从分析页穿透到业务列表后，点「← 返回数据分析」必须落回原视角，
+ * 而不是重置成「全局总览」。业务页在 drill 时保存这份快照，
+ * 返回时通过 `initialContext` 传回工作台。
+ */
+export interface AnalyticsContextSnapshot {
+  scopeKey: string
+  year: number
+  granularity: AnalyticsGranularity
+  comparePrevYear: boolean
+  excludeTop: boolean
+}
+
 export interface AnalyticsWorkspaceOptions {
   /** 知识库 id 取值器（页面里是 ref，取函数避免解构丢响应性）。 */
   kbId: () => string
+  /**
+   * 初始上下文（可选，第 117-B11 轮）。
+   *
+   * 组件重新挂载时用它恢复上次的视角/年份/粒度/同比/剔除开关；
+   * 缺省则走默认值（module:all + 当年 + 按月 + 开同比）。
+   */
+  initialContext?: AnalyticsContextSnapshot | null
 }
 
 /** 工作台状态机。 */
@@ -86,13 +108,16 @@ export function useAnalyticsWorkspace(opts: AnalyticsWorkspaceOptions) {
   // ---- 视角树 ----
   const scopeTree = ref<AnalyticsScopeTree | null>(null)
   const scopesLoading = ref(false)
-  const activeScopeKey = ref('module:all')
+  // 第 117-B11 轮：有快照就用快照的视角，否则默认全局总览。
+  // 变量名避开下方既有的 `init()` 函数（同名会 TS2300 冲突）。
+  const bootCtx = opts.initialContext || null
+  const activeScopeKey = ref(bootCtx?.scopeKey || 'module:all')
 
   // ---- 查询参数 ----
-  const granularity = ref<AnalyticsGranularity>('month')
-  const year = ref(new Date().getFullYear())
+  const granularity = ref<AnalyticsGranularity>(bootCtx?.granularity || 'month')
+  const year = ref(bootCtx?.year && bootCtx.year > 0 ? bootCtx.year : new Date().getFullYear())
   const basis = ref<AnalyticsBasis>('total')
-  const comparePrevYear = ref(true)
+  const comparePrevYear = ref(bootCtx ? bootCtx.comparePrevYear : true)
   const excludeCategories = ref<string[]>([])
 
   // ---- 结果 ----

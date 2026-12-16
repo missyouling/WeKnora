@@ -121,10 +121,13 @@ func TestRound97MiscClassifier(t *testing.T) {
 	}
 }
 
-// 四子标签必须恰好各 4 项且互不重复——前端 invoiceSubTabs.ts 与后端共用同一份名字。
+// 子标签必须互不重复——前端 invoiceSubTabs.ts 与后端共用同一份名字。
+//
+// 第 117-B11 轮：能耗 4 项不变；其它票据由 4 项改为 **5 项**
+// （补 `电话费`，字典 sort_order=33 真实存在，此前常量缺失）。
 func TestRound97SubTabSets(t *testing.T) {
-	if len(InvoiceEnergySubTabs) != 4 || len(InvoiceMiscSubTabs) != 4 {
-		t.Fatalf("子标签必须各 4 项，实际 %d / %d", len(InvoiceEnergySubTabs), len(InvoiceMiscSubTabs))
+	if len(InvoiceEnergySubTabs) != 4 || len(InvoiceMiscSubTabs) != 5 {
+		t.Fatalf("子标签必须为 能耗4 / 其它票据5，实际 %d / %d", len(InvoiceEnergySubTabs), len(InvoiceMiscSubTabs))
 	}
 	seen := map[string]bool{}
 	for _, n := range append(append([]string{}, InvoiceEnergySubTabs...), InvoiceMiscSubTabs...) {

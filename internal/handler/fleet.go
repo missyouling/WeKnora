@@ -2451,7 +2451,10 @@ func (h *FleetHandler) seedBusinessCategories() {
 		{"invoice", InvoiceSubOffice, "invoice-misc-office", 30, invoiceStandardSubs(false)},
 		{"invoice", InvoiceSubExpress, "invoice-misc-express", 31, invoiceStandardSubs(false)},
 		{"invoice", InvoiceSubReceipt, "invoice-misc-receipt", 32, invoiceStandardSubs(false)},
-		{"invoice", InvoiceSubOtherInvoice, "invoice-misc-other", 33, invoiceStandardSubs(true)},
+		// 第 117-B11 轮：字典里 电话费=33 / 其它=34，seed 必须与之一致，
+		// 否则「其它」会占 33 与电话费撞序，前端子标签顺序错乱。
+		{"invoice", InvoiceSubPhone, "invoice-misc-phone", 33, invoiceStandardSubs(false)},
+		{"invoice", InvoiceSubOtherInvoice, "invoice-misc-other", 34, invoiceStandardSubs(true)},
 		// 历史记录：不是发票分类，而是「已上传文件」台账的字段配置（scope=invoice-history，
 		// 单一分类）。前端「历史记录 -> 设置」直接复用 StandardSettingDrawer，六同步与
 		// 实时列宽预览零成本继承。
