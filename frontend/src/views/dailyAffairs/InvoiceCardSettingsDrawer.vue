@@ -395,7 +395,7 @@ const scope = computed(() => (props.historyScope ? 'invoice-history' : 'invoice'
 const dataTypeOptions = [
   { label: '单行文本', value: 'text' }, { label: '多行文本', value: 'textarea' },
   { label: '数字', value: 'number' }, { label: '金额', value: 'amount' },
-  { label: '日期', value: 'date' }, { label: '数组', value: 'array' },
+  { label: '日期', value: 'date' }, { label: '月份', value: 'month' }, { label: '数组', value: 'array' },
   { label: '明细', value: 'items' },
   // 第 108 轮：枚举。可选值在行内展开区里配（单选 / 多选 + 选项列表）。
   { label: '枚举', value: 'enum' },
@@ -1754,10 +1754,10 @@ defineExpose({ saveAll, activeGroup })
      非整数缩放 → 所有胶囊文字发糊（真机肉眼可见，计算样式里 transform
      是 none 但 willChange 仍是 transform）。
      现在只在回弹动效期间由 paintBounce 动态加/摘，静止态是 auto。 */
-  transition: transform 0.18s cubic-bezier(0.22, 1.2, 0.36, 1);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* 回弹过渡只在「松手」时启用：滚轮累积阶段若带过渡，位移会明显滞后于手指 */
-.ics-groups.is-snapping { transition: transform 0.18s cubic-bezier(0.22, 1.2, 0.36, 1); }
+.ics-groups.is-snapping { transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 @media (prefers-reduced-motion: reduce) {
   .ics-groups { transition: none; }
 }

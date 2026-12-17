@@ -15,6 +15,8 @@ export const STD_DATA_KEYS = [
   'invoiceNo', 'invoiceDate', 'invoiceType', 'amount', 'taxRate', 'tax', 'totalAmount',
   'buyerName', 'sellerName', 'issuer', 'remark', 'extractStatus', 'tags',
   'sellerTaxNo', 'buyerTaxNo', 'fileName',
+  // 第 117-B12 轮：所属期是标准字段（不是自定义动态字段），禁止被收进 fields 扩展桶
+  'accounting_period', 'accountingPeriod',
 ]
 const STD_DATA_KEY_SET = new Set(STD_DATA_KEYS)
 
@@ -356,6 +358,9 @@ export function fillDetailForm(ctx: FillDetailContext): DetailFormShape {
       sellerTaxNo: r.sellerTaxNo || '',
       buyerTaxNo: r.buyerTaxNo || '',
       fileName: r.fileName || '',
+      // 第 117-B12 轮：所属期（YYYY-MM）与锁定标记
+      accounting_period: r.accounting_period || r.accountingPeriod || '',
+      accounting_period_locked: !!r.accounting_period_locked,
       ...dynamic,
     },
   }
@@ -440,6 +445,9 @@ export function buildDetailPayload(ctx: PayloadContext): any {
     remark,
     tags: tagsFromText(d.tags),
     items: Array.isArray(ctx.items) ? ctx.items.map(itemToPayload) : [],
+    // 第 117-B12 轮：所属期与锁定标记随保存写回（后端会再校验 YYYY-MM）
+    accounting_period: String(d.accounting_period || ''),
+    accounting_period_locked: !!d.accounting_period_locked,
   }
   const dynamic = pickDynamicFields(d)
   if (Object.keys(dynamic).length > 0) updated.fields = dynamic
@@ -513,6 +521,9 @@ export function mergeRowAfterSave(row: any, updated: any, status: string, error:
     remark: updated?.remark,
     voidFlag: !!(row?.voidFlag),
     items: updated?.items,
+    // 第 117-B12 轮：保存后列表行同步所属期与锁定标记
+    accounting_period: updated?.accounting_period ?? row?.accounting_period ?? '',
+    accounting_period_locked: updated?.accounting_period_locked ?? row?.accounting_period_locked ?? false,
     fields: updated?.fields || row?.fields || {},
   }
 }

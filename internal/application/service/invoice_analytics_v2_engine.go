@@ -320,17 +320,30 @@ const analyticsDateShapeRegexSQL = `'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]
 // analyticsCategoryExprSQL 是分类归属链（与 resolveInvoiceCategory 同序）。
 const analyticsCategoryExprSQL = `COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type',''), NULLIF(inv->>'category',''))`
 
-// analyticsEffectiveDateSQL 返回「分析归属日期」SQL 表达式。
+// analyticsAccountingPeriodShapeSQL 是所属期的合法形状（YYYY-MM，01–12）。
+const analyticsAccountingPeriodShapeSQL = `'^[0-9]{4}-(0[1-9]|1[0-2])$'`
+
+// analyticsEffectiveDateSQL 返回「分析归属日期」SQL 表达式（第 117-B12 轮改造）。
 //
-//	· 水/电/气费且 invoice_date 为有效 YYYY-MM-DD → 回退 1 个月；
-//	· 其余分类 / 非法日期 → 原样返回 invoice_date。
+// 取值优先级：
+//  1. **accounting_period 合法**（YYYY-MM）→ 直接作为归属月（映射为 YYYY-MM-01）。
+//     第 117-B8 轮的「水电气硬编码回退 1 个月」只保留在兜底分支 —— 否则对已回填
+//     或用户手改过的水电气单据会**二次回退**（2026-01 的票归属已算成 2025-12，
+//     再回退一次变 2025-11）。
+//  2. accounting_period 为空/非法 → 兜底：
+//     · 水/电/气费且 invoice_date 有效 YYYY-MM-DD → 回退 1 个月；
+//     · 其余分类 / 非法日期 → 原样返回 invoice_date。
 //
-// dateCol / catCol 必须是可直接嵌入的 SQL 表达式（文本列/表达式）。
-func analyticsEffectiveDateSQL(dateCol, catCol string) string {
+// dateCol / catCol / periodCol 必须是可直接嵌入的 SQL 表达式（文本列/表达式）。
+func analyticsEffectiveDateSQL(dateCol, catCol, periodCol string) string {
 	return fmt.Sprintf(
-		`(CASE WHEN COALESCE(%s,'') IN %s AND COALESCE(%s,'') ~ %s `+
+		`(CASE WHEN COALESCE(%s,'') ~ %s `+
+			`THEN COALESCE(%s,'') || '-01' `+
+			`WHEN COALESCE(%s,'') IN %s AND COALESCE(%s,'') ~ %s `+
 			`THEN to_char(to_date(COALESCE(%s,''), 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM-DD') `+
 			`ELSE COALESCE(%s,'') END)`,
+		periodCol, analyticsAccountingPeriodShapeSQL,
+		periodCol,
 		catCol, analyticsUtilityCategoriesSQL,
 		dateCol, analyticsDateShapeRegexSQL,
 		dateCol, dateCol,
@@ -385,6 +398,8 @@ func analyticsBaseCTE() string {
     k.created_at,
     COALESCE(inv->>'invoice_no','')   AS no,
     COALESCE(inv->>'invoice_date','') AS d_raw,
+    -- 第 117-B12 轮：所属期（YYYY-MM，票级）。分析归属日期优先读它。
+    COALESCE(inv->>'accounting_period','') AS ap,
     COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''),
              NULLIF(k.custom_metadata->>'fleet_cert_type',''),
              NULLIF(inv->>'category','')) AS cat,
@@ -447,7 +462,7 @@ dedup AS (
   SELECT m.*, %s AS d
   FROM merged m
 )
-`, analyticsEffectiveDateSQL("m.d_raw", "m.cat"))
+`, analyticsEffectiveDateSQL("m.d_raw", "m.cat", "m.ap"))
 }
 
 // buildScopeFilter 生成视角过滤条件（追加到 WHERE）。

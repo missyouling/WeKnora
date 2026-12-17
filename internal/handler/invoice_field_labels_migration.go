@@ -31,9 +31,11 @@ import (
 // camelCase 与 snake_case 两种形态都列，避免 AI 标准字典链路写入 snake 键时漏映射。
 var invoiceFieldLabelSeed = map[string]string{
 	// camelCase（分类 subs 的实际形态）
-	"invoiceNo":     "发票号码",
-	"invoiceCode":   "发票代码",
-	"invoiceDate":   "开票日期",
+	"invoiceNo":          "发票号码",
+	"invoiceCode":        "发票代码",
+	"invoiceDate":        "开票日期",
+	"accounting_period":  "所属期",
+	"accountingPeriod":   "所属期",
 	"invoiceType":   "发票类型",
 	"amount":        "金额",
 	"taxRate":       "税率",

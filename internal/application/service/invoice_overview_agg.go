@@ -114,7 +114,13 @@ GROUP BY 1
 ORDER BY cnt DESC, category ASC`
 }
 
-// buildInvoiceOverviewTotalsSQL 汇总 + 本月看板。
+// buildInvoiceOverviewTotalsSQL 汇总 + 本月看板（第 117-B12 轮：月度口径改按所属期）。
+//
+// 「本月」不再按开票日期匹配 —— 与数据分析引擎同一口径（analyticsEffectiveDateSQL）：
+//   · accounting_period 合法 → 直接用该 YYYY-MM；
+//   · 否则兜底：水/电/气费 = 开票月前一月，其余 = 开票当月。
+//
+// 参数顺序：kbID, tenantID, 本月 YYYY-MM。
 func buildInvoiceOverviewTotalsSQL() string {
 	return `
 WITH flat AS (
@@ -122,6 +128,10 @@ WITH flat AS (
     k.id, k.created_at,
     COALESCE(inv->>'invoice_no', '')   AS no,
     COALESCE(inv->>'invoice_date', '') AS d,
+    COALESCE(inv->>'accounting_period', '') AS ap,
+    COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''),
+             NULLIF(k.custom_metadata->>'fleet_cert_type',''),
+             NULLIF(inv->>'category','')) AS cat,
     COALESCE((inv->>'total_amount')::numeric, 0) AS amt
   FROM knowledges k
   CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) inv
@@ -132,13 +142,25 @@ WITH flat AS (
 ),
 d1 AS (SELECT DISTINCT ON (no) * FROM flat WHERE no <> '' ORDER BY no, created_at DESC),
 d2 AS (SELECT * FROM flat WHERE no = ''),
-dedup AS (SELECT * FROM d1 UNION ALL SELECT * FROM d2)
+dedup AS (SELECT * FROM d1 UNION ALL SELECT * FROM d2),
+eff AS (
+  SELECT
+    CASE
+      WHEN ap ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' THEN ap
+      WHEN cat IN ('电费发票','水费发票','气费发票')
+           AND d ~ '^[0-9]{4}-(0[1-9]|1[0-2])-[0-9]{2}$'
+        THEN to_char(to_date(d, 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM')
+      ELSE substring(d, 1, 7)
+    END AS em,
+    amt
+  FROM dedup
+)
 SELECT
   count(*) AS total,
   COALESCE(sum(amt), 0) AS sum_total,
-  count(*) FILTER (WHERE d LIKE ? OR replace(d, '-', '') LIKE ?) AS cur_month_count,
-  COALESCE(sum(amt) FILTER (WHERE d LIKE ? OR replace(d, '-', '') LIKE ?), 0) AS cur_month_sum
-FROM dedup`
+  count(*) FILTER (WHERE em = ?) AS cur_month_count,
+  COALESCE(sum(amt) FILTER (WHERE em = ?), 0) AS cur_month_sum
+FROM eff`
 }
 
 // buildInvoiceOverviewFilesSQL 文件级计数（解析失败 / 提取失败 / 已上传文件数）。
@@ -185,14 +207,12 @@ func (s *InvoiceAnalyticsService) InvoiceOverviewStatsAggregated(
 		return nil, fmt.Errorf("invoice overview agg categories: %w", err)
 	}
 
-	// ② 汇总 + 本月
-	now := time.Now()
-	monthPrefix := now.Format("2006-01") + "%"   // YYYY-MM%
-	monthCompact := now.Format("200601") + "%"   // YYYYMM%
+	// ② 汇总 + 本月（第 117-B12 轮：月份精确匹配 YYYY-MM 的归属月）
+	curMonth := time.Now().Format("2006-01")
 	var totals invoiceOverviewTotalsRow
 	if err := s.db.WithContext(ctx).
 		Raw(buildInvoiceOverviewTotalsSQL(),
-			kbID, tenantID, monthPrefix, monthCompact, monthPrefix, monthCompact).
+			kbID, tenantID, curMonth, curMonth).
 		Scan(&totals).Error; err != nil {
 		return nil, fmt.Errorf("invoice overview agg totals: %w", err)
 	}

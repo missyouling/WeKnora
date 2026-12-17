@@ -122,6 +122,8 @@ WITH base AS (
       ''
     ) AS plate,
     COALESCE(inv->>'invoice_date','') AS d_raw,
+    -- 第 117-B12 轮：所属期（分析归属日期优先读它）
+    COALESCE(inv->>'accounting_period','') AS ap,
     COALESCE((inv->>'total_amount')::numeric, 0) AS amt,
     inv->'items' AS items
   FROM knowledges k
@@ -212,7 +214,7 @@ func (s *InvoiceAnalyticsService) ProfileScope(
 	args = append(args, scopeArgs...)
 	sqlText := fmt.Sprintf(analyticsScopeSQLPostgres,
 		analyticsCategoryExprSQL,
-		analyticsEffectiveDateSQL("d_raw", "cat"),
+		analyticsEffectiveDateSQL("d_raw", "cat", "ap"),
 		scopeSQL)
 	if err := s.db.WithContext(ctx).
 		Raw(sqlText, args...).

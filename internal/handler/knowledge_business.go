@@ -1807,6 +1807,10 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	// 文档级开票人回填（第 25 轮问题 2）：让 custom_metadata.issuer / drawer
 	// 与票级同源，详情抽屉在未选中具体行时也有值可读。
 	service.SyncDocumentIssuer(&meta)
+	// 第 117-B12 轮：内置字段「所属期」默认填充。
+	// 水/电/气费 = 开票日期前一月；其余分类 = 开票当月；开票日期缺失则留空。
+	// 同一份文档上一次已锁定的所属期原样继承（重提不得覆盖用户手改值）。
+	service.ApplyInvoiceAccountingPeriods(&meta, knowledge.CustomMetadata)
 
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {
@@ -2002,6 +2006,13 @@ func (h *BusinessExtractHandler) ExtractInvoicePage(c *gin.Context) {
 		upd = tmp.Invoices[0]
 		upd.Page = page
 	}
+	// 第 117-B12 轮：重提时所属期规则 —— 旧票已锁定则原样保留，否则按新开票日期重算。
+	oldInv := meta.Invoices[page-1]
+	pageCategory := strings.TrimSpace(upd.Category)
+	if pageCategory == "" {
+		pageCategory = strings.TrimSpace(upd.InvoiceType)
+	}
+	service.PreserveLockedAccountingPeriodOnPageReextract(&upd, &oldInv, pageCategory)
 	meta.Invoices[page-1] = upd
 	metaBytes, jerr := json.Marshal(meta)
 	if jerr != nil {
@@ -3312,6 +3323,8 @@ func (h *BusinessExtractHandler) UpdateInvoiceMetadata(c *gin.Context) {
 			// 「金额 × 税率 ≠ 税额」或「金额 + 税额 ≠ 价税合计」，按数学恒等式纠偏；
 			// 纠不动的留给下面的 RevalidateInvoiceIssues 标红。
 			service.ReconcileInvoiceFinancialsForDocument(invMeta.Invoices)
+			// 第 117-B12 轮：所属期格式校验（非 YYYY-MM 清空，避免脏值进入分析引擎）
+			service.NormalizeInvoiceAccountingPeriods(invMeta.Invoices)
 			invMeta.ExtractIssues = service.RevalidateInvoiceIssues(&invMeta)
 			if raw, merr := json.Marshal(invMeta); merr == nil {
 				body.CustomMetadata = raw

@@ -516,9 +516,10 @@ const primaryMeta = computed(() => {
   if (view.widget.type === 'dual_axis_metric') return `元 · 右轴${dualAxisUnit.value}`
   if (view.widget.type === 'multi_series_trend') return '元'
   const base = props.showPrevYear ? '元 · 灰柱为去年同期' : '元'
-  // 第 117-B8 轮：水电气费按「次月开票归属上月」统计，主图顶栏给极轻口径提示，
-  // 避免财务按票面开票日期核对时误以为月份错位。
-  return utilityAccrualHint.value ? `${base} · 按费用归属月（次月开票计入上月）` : base
+  // 第 117-B12 轮：分析归属月统一按「所属期」（水电气默认为开票前一月），
+  // 主图顶栏口径提示同步改为所属期措辞 —— 避免仍写「次月开票计入上月」，
+  // 与用户手改所属期后的实际归属不一致。
+  return utilityAccrualHint.value ? `${base} · 按所属期（水电气默认取开票前一月）` : base
 })
 
 const tableTitle = computed(() => {

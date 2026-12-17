@@ -376,8 +376,9 @@ async function run(width, height, tag) {
       }
     })
     ok(`${tag} 单分类电费不渲染「不含电费」开关`, !scopeInfo.hasExclude, JSON.stringify(scopeInfo))
+    // 第 117-B12 轮：归属月口径统一为「所属期」措辞（水电气默认取开票前一月）
     ok(`${tag} 主图顶栏副注含归属月口径提示`,
-      /按费用归属月（次月开票计入上月）/.test(scopeInfo.meta),
+      /按所属期（水电气默认取开票前一月）/.test(scopeInfo.meta),
       scopeInfo.meta)
 
     // 图表：2 个柱状系列（本期 + 去年同期灰柱），灰柱非全 0

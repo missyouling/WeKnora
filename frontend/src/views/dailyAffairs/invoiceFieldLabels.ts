@@ -10,6 +10,9 @@ export const INVOICE_FIELD_LABELS: Record<string, string> = {
   invoice_no: '发票号码',
   invoice_code: '发票代码',
   invoice_date: '开票日期',
+  // 第 117-B12 轮：内置字段「所属期」（YYYY-MM，唯一键名 accounting_period）
+  accounting_period: '所属期',
+  accounting_period_locked: '所属期锁定',
   invoice_type: '发票类型',
   buyer_name: '购买方',
   seller_name: '销售方',
@@ -76,6 +79,7 @@ export const INVOICE_FIELD_KEY_ALIASES: Record<string, string> = {
   收据编号: 'invoiceNo', 单据编号: 'invoiceNo', 发票号码: 'invoiceNo', 发票号: 'invoiceNo',
   发票代码: 'invoiceCode', 票据代码: 'invoiceCode',
   入账日期: 'invoiceDate', 开票日期: 'invoiceDate', 开票时间: 'invoiceDate', 单据日期: 'invoiceDate',
+  所属期: 'accounting_period', 会计期间: 'accounting_period',
   发票类型: 'invoiceType', 票据类型: 'invoiceType',
   价税合计: 'totalAmount', 价税合计金额: 'totalAmount', 价税总额: 'totalAmount',
   总金额: 'totalAmount', 总额: 'totalAmount', 合计金额: 'totalAmount',

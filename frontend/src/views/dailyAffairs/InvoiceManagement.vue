@@ -707,6 +707,10 @@ interface InvoiceRow extends Record<string, any> {
   // 缺失时由 pdfPageOf 回退 page。
   pageNo?: number
   invoiceDate?: string
+  /** 所属期（YYYY-MM，第 117-B12 轮内置字段） */
+  accounting_period?: string
+  /** 所属期是否被用户手动锁定（true = 重提不得覆盖） */
+  accounting_period_locked?: boolean
   /** 源文件上传时间（排序用；后端 knowledge_created_at 透传） */
   createdAt?: string
   /** 源文件展示名（重命名后的 title）—— 历史记录「文件名」引用取它 */
@@ -1657,6 +1661,8 @@ const taxRateFilter = ref<number | string>('')
 const taxRateOptions = ref<Array<{ value: string | number; label: string }>>([])
 // 第 97 轮：全发票卡片默认「当月开票日期」。清空后看全部历史（接口带 date_range_all）
 const dateRange = ref<Array<string>>(defaultRollingMonthRange())
+// 第 117-B12 轮：所属期筛选（YYYY-MM 单月；后端同时支持 period_from / period_to 区间）
+const periodMonth = ref('')
 
 // ---- BusinessFilterBar（P1-3）：4 个筛选器改为 FilterFieldSpec 声明 ----
 // 扁平筛选态与上面四个 ref 双向桥接，组件只发不可变更新；
@@ -1672,6 +1678,7 @@ const filterState = computed<FilterState>({
     invoiceType: filterInvoiceType.value,
     taxRate: taxRateFilter.value,
     dateRange: dateRange.value,
+    periodMonth: periodMonth.value,
     // 展开动态键，BusinessFilterBar 按 spec.key 直接读写
     ...fieldFilterValues.value,
   }),
@@ -1680,6 +1687,7 @@ const filterState = computed<FilterState>({
     filterInvoiceType.value = String(v?.invoiceType ?? '')
     taxRateFilter.value = v?.taxRate ?? ''
     dateRange.value = Array.isArray(v?.dateRange) ? v.dateRange : []
+    periodMonth.value = String(v?.periodMonth ?? '')
     fieldFilterValues.value = pickFieldFilterValues(v || {})
   },
 })
@@ -1697,6 +1705,8 @@ const filterFields = computed<FilterFieldSpec[]>(() => [
     ? [{ key: 'taxRate', type: 'select' as const, placeholder: '税率筛选', icon: 'percent', options: taxRateOptions.value }]
     : []),
   { key: 'dateRange', type: 'date-range', placeholders: ['开票开始', '开票结束'], icon: 'time' },
+  // 第 117-B12 轮：按所属期筛选（月粒度单控件 —— 1280 下两个起止控件会把工具栏挤溢出）
+  { key: 'periodMonth', type: 'month' as const, placeholder: '所属期', clearable: true },
 ])
 const onVisibleColKeysChange = (keys: string[]) => { visibleColKeys.value = keys }
 
@@ -2170,6 +2180,9 @@ const loadFiles = async (reset = false) => {
       // 用户清空日期框 = 要看全部历史。后端默认当月，必须显式告知不要注入默认区间
       // （否则「清空后还是只有本月」，被当成筛选失灵）。
       date_range_all: !dateRange.value?.length ? 1 : undefined,
+      // 第 117-B12 轮：所属期筛选（单月 → 区间两端同值）
+      period_from: periodMonth.value || undefined,
+      period_to: periodMonth.value || undefined,
       // 分类专属字段筛选（六同步第 ② 环）：`plate_no:渝A75R1C`。
       // 与关键词的区别是它只匹配指定字段，不会误命中备注里的同串。
       field_filters: buildFieldFiltersParam(filterState.value) || undefined,
@@ -2267,6 +2280,9 @@ const mapInvoiceRecord = (r: any): InvoiceRow => ({
   fields: r.fields && typeof r.fields === 'object' ? r.fields : {},
   page: Number(r.page) || 0,
   pageNo: Number(r.page_no ?? r.pageNo) || 0,
+  // 第 117-B12 轮：所属期与锁定标记（列表列 / 筛选 / 抽屉共用）
+  accounting_period: r.accounting_period || '',
+  accounting_period_locked: !!r.accounting_period_locked,
 })
 
 
@@ -2303,6 +2319,8 @@ const parseCustomMetadata = (item: KnowledgeItem): InvoiceRow[] => {
     ...base,
     invoiceNo: inv.invoice_no || '',
     invoiceDate: inv.invoice_date || '',
+    accounting_period: inv.accounting_period || '',
+    accounting_period_locked: !!inv.accounting_period_locked,
     invoiceType: inv.invoice_type || '',
     totalAmount: numOrUndef(inv.total_amount),
     amount: numOrUndef(inv.amount),
@@ -3029,6 +3047,18 @@ const persistEditForm = async (force: boolean) => {
       items: editForm.value.items,
       setRemarkPart,
     })
+    // 第 117-B12 轮：所属期锁定规则。
+    // 用户把所属期改成与原来不同的值 → 锁定（后续重提不得覆盖）；
+    // 未改动 → 保持原有锁定状态；清空 → 解锁（回到默认规则）。
+    const origPeriod = String((now as any).accounting_period || '')
+    const nextPeriod = String(updated.accounting_period || '')
+    if (nextPeriod && nextPeriod !== origPeriod) {
+      updated.accounting_period_locked = true
+    } else if (nextPeriod) {
+      updated.accounting_period_locked = !!(now as any).accounting_period_locked
+    } else {
+      updated.accounting_period_locked = false
+    }
     const nowPage = now.page && now.page >= 1 ? now.page : 0
     const targetIdx = findInvoiceIndex(invoices, nowPage, now.invoiceNo)
     if (targetIdx >= 0) {
@@ -3471,6 +3501,7 @@ const catalogValueOf = (row: InvoiceRow, key: string): string => {
   switch (key) {
     case 'invoiceNo': return row.invoiceNo || ''
     case 'invoiceDate': return row.invoiceDate || ''
+    case 'accounting_period': return row.accounting_period || ''
     case 'invoiceType': return row.invoiceType || ''
     case 'amount': return formatAmount(row.amount)
     case 'taxRate': return rateVariants(row).length ? rateVariants(row).map(formatRate).join('、') : formatRate(row.taxRate)

@@ -50,7 +50,7 @@ func TestRound117B8_UtilityAccrualMonthShift(t *testing.T) {
 	}
 
 	// SQL 表达式契约：三个水电气分类 + 回退 1 个月 + 格式保证。
-	eff := analyticsEffectiveDateSQL("d_raw", "cat")
+	eff := analyticsEffectiveDateSQL("d_raw", "cat", "ap")
 	for _, want := range []string{
 		"电费发票", "水费发票", "气费发票",
 		"INTERVAL '1 month'", "to_date", "YYYY-MM-DD",

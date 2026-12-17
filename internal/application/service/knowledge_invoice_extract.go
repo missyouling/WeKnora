@@ -89,6 +89,14 @@ type InvoiceExtractionItem struct {
 	// positions (pure-text engines), so the frontend can always prefer PageNo
 	// for preview jumps without losing the ordinal semantics of Page.
 	PageNo int `json:"page_no,omitempty"`
+	// AccountingPeriod 所属期（YYYY-MM，第 117-B12 轮内置字段）。
+	//
+	// 默认规则：水/电/气费 = 开票日期前一月；其余分类 = 开票当月；
+	// 开票日期为空/非法时留空。用户手改后 AccountingPeriodLocked 置 true，
+	// 重新提取必须原样保留。
+	AccountingPeriod string `json:"accounting_period,omitempty"`
+	// AccountingPeriodLocked 用户是否手动锁定所属期（true = 重提不得覆盖）。
+	AccountingPeriodLocked bool `json:"accounting_period_locked,omitempty"`
 }
 
 // InvoiceExtractionLine is one goods/service line inside an invoice.

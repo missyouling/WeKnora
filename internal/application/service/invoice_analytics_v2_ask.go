@@ -1046,7 +1046,7 @@ func (s *InvoiceAnalyticsService) sumPeriodFact(
 
 	// 第 117-B8 轮：问数按月汇总同样按「分析归属日期」过滤/分组
 	// （水电气次月开票归属上月），与主画布 / scopes / drill 同一口径。
-	effDate := analyticsEffectiveDateSQL("COALESCE(inv->>'invoice_date','')", analyticsCategoryExprSQL)
+	effDate := analyticsEffectiveDateSQL("COALESCE(inv->>'invoice_date','')", analyticsCategoryExprSQL, "COALESCE(inv->>'accounting_period','')")
 
 	sqlText := fmt.Sprintf(`
 WITH flat AS (

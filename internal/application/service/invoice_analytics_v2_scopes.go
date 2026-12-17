@@ -125,7 +125,7 @@ WHERE d >= $3 AND d <= $4
 GROUP BY 1
 ORDER BY 3 DESC, 1 ASC`,
 	analyticsCategoryExprSQL,
-	analyticsEffectiveDateSQL("COALESCE(inv->>'invoice_date','')", analyticsCategoryExprSQL),
+	analyticsEffectiveDateSQL("COALESCE(inv->>'invoice_date','')", analyticsCategoryExprSQL, "COALESCE(inv->>'accounting_period','')"),
 )
 
 // analyticsYearsSQLPostgres 提取库内真实有数据的年份（降序）。
@@ -139,7 +139,8 @@ var analyticsYearsSQLPostgres = fmt.Sprintf(`
 WITH flat AS (
   SELECT
     %s AS cat,
-    COALESCE(inv->>'invoice_date','') AS d_raw
+    COALESCE(inv->>'invoice_date','') AS d_raw,
+    COALESCE(inv->>'accounting_period','') AS ap
   FROM knowledges k
   CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
   WHERE k.deleted_at IS NULL
@@ -155,7 +156,7 @@ FROM eff
 WHERE COALESCE(d,'') ~ '^[0-9]{4}'
 ORDER BY 1 DESC`,
 	analyticsCategoryExprSQL,
-	analyticsEffectiveDateSQL("d_raw", "cat"),
+	analyticsEffectiveDateSQL("d_raw", "cat", "ap"),
 )
 
 // analyticsScopesRow 是 scopes SQL 的单行。

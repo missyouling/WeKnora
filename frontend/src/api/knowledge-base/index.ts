@@ -1056,6 +1056,9 @@ export function listInvoiceRecords(kbId: string, params: {
    * 用户清空日期框时前端显式传它，后端才返回全部历史。
    */
   date_range_all?: number;
+  /** 第 117-B12 轮：按所属期筛选（YYYY-MM 闭区间；单月时两端相同）。 */
+  period_from?: string;
+  period_to?: string;
   /**
    * 分类专属字段筛选（第 26 轮 O-3）：`key:value;key:value`，如 `plate_no:渝A75R1C`。
    * 后端按「票级 fields → 明细行 extra」做包含匹配，多条件 AND。

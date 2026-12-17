@@ -105,6 +105,9 @@ func (h *BusinessExtractHandler) ListInvoiceRecords(c *gin.Context) {
 		Status:       c.Query("status"),
 		DateFrom:     dateFrom,
 		DateTo:       dateTo,
+		// 第 117-B12 轮：按所属期筛选（YYYY-MM，闭区间；单月时两端相等）
+		AccountingPeriodFrom: strings.TrimSpace(c.Query("period_from")),
+		AccountingPeriodTo:   strings.TrimSpace(c.Query("period_to")),
 		SortBy:       sortBy,
 		SortOrder:    sortOrder,
 		Page:         page,

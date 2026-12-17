@@ -113,6 +113,12 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 			logger.Infof(ctx, "invoice items field migrate111: scanned=%d added=%d filled=%d",
 				st.Scanned, st.Added, st.Filled)
 		}
+		// 第 117-B12 轮：内置字段「所属期」的字段配置补齐（所有发票分类）。
+		// 放在 111（项目明细补齐）之后：两者都改 subs，顺序不影响结果，
+		// 但统一排在字段体系迁移的末尾，便于排查。
+		if err := h.DaMigrateInvoiceAccountingPeriod117B12(ctx); err != nil {
+			logger.Warnf(ctx, "invoice accounting period subs migrate117b12 failed: %v", err)
+		}
 		// 第 114 轮：存量发票文件按 `{销售方简称}{分类名}{YYYYMMDD}` 一次性重命名展示名。
 		// 排在 111 之后（字段补齐不影响命名），自带一次性标记，重启不会重复执行。
 		if st, err := h.DaMigrateInvoiceRenameExisting114(ctx); err != nil {
@@ -1120,6 +1126,8 @@ func invoiceDefaultStandardSubs() []types.FleetCategorySub {
 	subs := []types.FleetCategorySub{
 		{Name: "invoiceNo", Label: "发票号码", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
+		// 第 117-B12 轮：内置字段「所属期」（YYYY-MM），紧邻开票日期
+		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month"},
 		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
 		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},
@@ -2637,6 +2645,8 @@ func (h *FleetHandler) seedInvoiceMiscSubsBackfill(ctx context.Context) {
 	expected := []types.FleetCategorySub{
 		{Name: "invoiceNo", Label: "发票号码", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
+		// 第 117-B12 轮：内置字段「所属期」（YYYY-MM），紧邻开票日期
+		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month"},
 		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
 		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},

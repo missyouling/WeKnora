@@ -37,6 +37,11 @@ type InvoiceRecord struct {
 	// SourceLocators 或按票面页眉推算。前端预览/打印按它跳页，绝不能拿数组序号
 	// 冒充（真机 6 页 PDF 曾在列表里显示 P1~P4，用户据此翻原件必然翻错）。
 	PageNo         int       `json:"page_no"`
+	// AccountingPeriod 所属期（YYYY-MM，第 117-B12 轮内置字段）。
+	// 水/电/气费默认等于开票日期前一月，其余分类默认当月；开票日期缺失时为空。
+	AccountingPeriod string `json:"accounting_period"`
+	// AccountingPeriodLocked 用户是否手动锁定所属期（true = 重提不得覆盖）。
+	AccountingPeriodLocked bool `json:"accounting_period_locked"`
 	KnowledgeID    string    `json:"knowledge_id"`
 	KnowledgeTitle string    `json:"knowledge_title"`
 	FileName       string    `json:"file_name"`
@@ -101,6 +106,10 @@ type InvoiceListFilter struct {
 	Status            string   // extract_status
 	DateFrom          string   // YYYY-MM-DD（含）
 	DateTo            string   // YYYY-MM-DD（含）
+	// AccountingPeriodFrom / To 按所属期筛选（YYYY-MM，闭区间；单月时两者相等）。
+	// 第 117-B12 轮：空串表示不限。
+	AccountingPeriodFrom string
+	AccountingPeriodTo   string
 	SortBy            string   // 表头排序字段：invoice_no / invoice_date（空=默认创建时间倒序）
 	SortOrder         string   // asc / desc（默认 desc）
 	Page              int

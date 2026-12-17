@@ -71,6 +71,9 @@ type invoiceListFastQuery struct {
 	// DateFrom / DateTo 为「存在该区间发票」的文件级筛选（空表示不限）。
 	DateFrom string
 	DateTo   string
+	// PeriodFrom / PeriodTo 按所属期筛选（YYYY-MM，闭区间）。第 117-B12 轮。
+	PeriodFrom string
+	PeriodTo   string
 	// Category 目标分类（空表示不限）。非空时按权威链过滤。
 	Category string
 	// Keyword 文件名/标题模糊匹配（空表示不限）。
@@ -122,7 +125,10 @@ SELECT
       'v',  inv->>'void_flag',
       'p',  inv->>'page',
       'it', inv->'items',
-      'f',  inv->'fields'
+      'f',  inv->'fields',
+      -- 第 117-B12 轮：所属期（YYYY-MM）与锁定标记，列表列/抽屉/导出共用
+      'ap', inv->>'accounting_period',
+      'apl', inv->>'accounting_period_locked'
     ))
     FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) inv
   ), '[]'::jsonb)::text AS slim
@@ -146,6 +152,25 @@ WHERE k.deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) i
               WHERE COALESCE(i->>'invoice_date', '') <> ''
                 AND COALESCE(i->>'invoice_date', '') <= $%d)`, len(args))
+	}
+	// 所属期下推（第 117-B12 轮）：文件级 EXISTS，与内存过滤逐条等价。
+	// 未填所属期的记录在指定区间时被排除；单月时 PeriodFrom == PeriodTo。
+	if q.PeriodFrom != "" || q.PeriodTo != "" {
+		sqlText += `
+  AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) i
+              WHERE COALESCE(i->>'accounting_period', '') <> ''`
+		if q.PeriodFrom != "" {
+			args = append(args, q.PeriodFrom)
+			sqlText += fmt.Sprintf(`
+                AND i->>'accounting_period' >= $%d`, len(args))
+		}
+		if q.PeriodTo != "" {
+			args = append(args, q.PeriodTo)
+			sqlText += fmt.Sprintf(`
+                AND i->>'accounting_period' <= $%d`, len(args))
+		}
+		sqlText += `
+              )`
 	}
 	// 分类下推：权威链 + 排除桶 + 启用集合。
 	//
@@ -309,16 +334,19 @@ func invoiceMetadataFromListSlim(f invoiceListSlimFile) invoiceMetadata {
 	meta.Invoices = make([]InvoiceExtractionItem, 0, len(raw))
 	for _, m := range raw {
 		item := InvoiceExtractionItem{
-			InvoiceNo:   rawString(m["n"]),
-			InvoiceDate: rawString(m["d"]),
-			InvoiceType: rawString(m["t"]),
-			Category:    rawString(m["c"]),
-			SellerName:  rawString(m["s"]),
-			SellerTaxNo: rawString(m["st"]),
-			BuyerName:   rawString(m["b"]),
-			BuyerTaxNo:  rawString(m["bt"]),
-			Issuer:      rawString(m["i"]),
-			Remark:      rawString(m["m"]),
+			InvoiceNo:              rawString(m["n"]),
+			InvoiceDate:            rawString(m["d"]),
+			InvoiceType:            rawString(m["t"]),
+			Category:               rawString(m["c"]),
+			SellerName:             rawString(m["s"]),
+			SellerTaxNo:            rawString(m["st"]),
+			BuyerName:              rawString(m["b"]),
+			BuyerTaxNo:             rawString(m["bt"]),
+			Issuer:                 rawString(m["i"]),
+			Remark:                 rawString(m["m"]),
+			// 第 117-B12 轮：所属期与锁定标记随瘦身投影还原
+			AccountingPeriod:       rawString(m["ap"]),
+			AccountingPeriodLocked: rawString(m["apl"]) == "true",
 		}
 		if v := rawFloat(m["tt"]); v != nil {
 			item.TotalAmount = v

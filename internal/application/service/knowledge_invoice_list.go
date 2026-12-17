@@ -164,6 +164,8 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 		TenantID:          tenantID,
 		DateFrom:          strings.TrimSpace(filter.DateFrom),
 		DateTo:            strings.TrimSpace(filter.DateTo),
+		PeriodFrom:        strings.TrimSpace(filter.AccountingPeriodFrom),
+		PeriodTo:          strings.TrimSpace(filter.AccountingPeriodTo),
 		Category:          strings.TrimSpace(filter.InvoiceType),
 		Keyword:           strings.TrimSpace(filter.Keyword),
 		EnabledCategories: filter.EnabledCategories,
@@ -386,6 +388,9 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 					Fields:         inv.Fields,
 					Page:           inv.Page,
 					PageNo:         inv.PageNo,
+					// 第 117-B12 轮：所属期随行透传（列表列 / 筛选 / 抽屉共用）
+					AccountingPeriod:       inv.AccountingPeriod,
+					AccountingPeriodLocked: inv.AccountingPeriodLocked,
 					KnowledgeID:    k.id,
 					KnowledgeTitle: k.title,
 					FileName:       k.fileName,
@@ -449,6 +454,20 @@ func (s *BusinessExtractService) ListInvoiceRecords(ctx context.Context, kbID st
 		// 命中票级 fields 或明细行 extra（车牌号两处都可能落）。
 		if !invoiceRecordMatchFieldFilters(r, filter.FieldFilters) {
 			continue
+		}
+		// 所属期筛选（第 117-B12 轮）：闭区间 YYYY-MM，单月时 from=to。
+		// 未填所属期的记录在指定区间时被排除（与「按开票日期」筛选的空值口径一致）。
+		if filter.AccountingPeriodFrom != "" || filter.AccountingPeriodTo != "" {
+			p := strings.TrimSpace(r.AccountingPeriod)
+			if p == "" {
+				continue
+			}
+			if from := strings.TrimSpace(filter.AccountingPeriodFrom); from != "" && p < from {
+				continue
+			}
+			if to := strings.TrimSpace(filter.AccountingPeriodTo); to != "" && p > to {
+				continue
+			}
 		}
 		if filter.InvoiceType != "" {
 			if filter.InvoiceType == "其它票据" {
@@ -1118,6 +1137,9 @@ func (s *BusinessExtractService) InvoiceOverviewStats(ctx context.Context, kbID 
 					Items:         items,
 					VoidFlag:      inv.VoidFlag,
 					Page:          inv.Page,
+					// 第 117-B12 轮：所属期随行透传
+					AccountingPeriod:       inv.AccountingPeriod,
+					AccountingPeriodLocked: inv.AccountingPeriodLocked,
 					KnowledgeID:   src.id,
 					ExtractStatus: meta.ExtractStatus,
 					ExtractError:  meta.ExtractError,
