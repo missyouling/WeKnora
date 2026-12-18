@@ -196,7 +196,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
-  delKnowledgeDetails, reparseKnowledge, renameKnowledgeDisplayTitle, updateBusinessMetadata,
+  batchDeleteKnowledge, reparseKnowledge, renameKnowledgeDisplayTitle, updateBusinessMetadata,
 } from '@/api/knowledge-base'
 import { extractBusinessDocument } from '@/api/fleet'
 import { listFleetCategories } from '@/api/fleet'
@@ -917,39 +917,32 @@ async function retryExtractOnly() {
 // 打印清单的原文核对都指向它）。先删文件再删记录会让记录变成孤儿 ——
 // 详情页预览空白、无法核对原文，且用户无法自行恢复。
 const deleteConfirmText = computed(() => {
-  const blocked = selectedRows.value.filter((r) => r.linkedCount > 0)
-  if (blocked.length) {
-    const n = blocked.reduce((s, r) => s + r.linkedCount, 0)
-    return `所选文件中有 ${blocked.length} 个仍关联 ${n} 条发票记录，无法删除。请先清空对应发票记录后再删除源文件`
-  }
-  return `确定删除所选 ${selectedKeys.value.length} 个文件？已解析记录一并清除`
+  // 第 117-B12.1 轮：移除「仍关联 N 条发票记录」阻断，改为级联删除 + 二次确认。
+  // 发票记录与源文件同存一行（knowledges.custom_metadata.invoices[]），
+  // 删源文件即同时删掉其全部发票记录（不存在孤儿）；文案明确告知连带删除条数。
+  const n = selectedRows.value.reduce((sum, r) => sum + (Number(r.linkedCount) || 0), 0)
+  const x = selectedKeys.value.length
+  return n > 0
+    ? `确认删除选中的 ${x} 份源文件？将同时删除其解析关联的全部 ${n} 条发票记录，且不可恢复`
+    : `确认删除选中的 ${x} 份源文件？删除后不可恢复`
 })
 
 const removeSelected = async () => {
   const targets = selectedRows.value
   if (!targets.length) return
-  // 守卫：仍有关联发票记录的源文件一律拦截，一个都不删
-  const blocked = targets.filter((r) => r.linkedCount > 0)
-  if (blocked.length) {
-    const n = blocked.reduce((s, r) => s + r.linkedCount, 0)
-    MessagePlugin.warning(
-      `该源文件仍关联 ${n} 条发票记录，请先清空对应发票记录后再删除源文件`,
-    )
-    return
-  }
-  const deleted: string[] = []
+  // 第 117-B12.1 轮：级联删除。源文件与发票记录同存一行，删除源文件即同时删掉其
+  // 全部解析关联的发票记录（不存在孤儿）；走批量接口一次请求删除全部选中文件。
+  const ids = Array.from(new Set(targets.map((r) => r.id).filter(Boolean)))
+  if (!ids.length) return
   try {
-    for (const r of targets) {
-      await delKnowledgeDetails(r.id)
-      deleted.push(r.id)
-    }
+    await batchDeleteKnowledge(props.kbId, ids)
     selectedKeys.value = []
-    MessagePlugin.success(`已删除 ${deleted.length} 个文件`)
-    emit('changed', { deletedIds: deleted })
+    MessagePlugin.success(`已删除 ${ids.length} 个文件（含其关联发票记录）`)
+    emit('changed', { deletedIds: ids })
     await refresh()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '删除失败')
-    if (deleted.length) emit('changed', { deletedIds: deleted })
+    await refresh()
   }
 }
 

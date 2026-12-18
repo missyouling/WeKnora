@@ -147,8 +147,8 @@ eff AS (
   SELECT
     CASE
       WHEN ap ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' THEN ap
-      WHEN cat IN ('电费发票','水费发票','气费发票')
-           AND d ~ '^[0-9]{4}-(0[1-9]|1[0-2])-[0-9]{2}$'
+      -- 第 117-B12.1 轮：全部分类统一按开票日期上一月归属（与 analyticsEffectiveDateSQL 同口径）
+      WHEN d ~ '^[0-9]{4}-(0[1-9]|1[0-2])-[0-9]{2}$'
         THEN to_char(to_date(d, 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM')
       ELSE substring(d, 1, 7)
     END AS em,

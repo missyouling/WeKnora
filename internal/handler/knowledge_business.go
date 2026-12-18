@@ -3117,7 +3117,7 @@ func (h *BusinessExtractHandler) PreviewDeletedKnowledgeFile(c *gin.Context) {
 // checkDuplicateNo 校验本次保存的业务元数据中的单号（发票号码/合同编号）是否已在
 // 同一知识库的其它记录中存在。force=true 时跳过（前端二次确认后强制保存）。
 // 返回命中的重复单号、单号语义标签（用于冲突码与提示）与查询错误；无重复时 dupNo 为空。
-func (h *BusinessExtractHandler) checkDuplicateNo(ctx context.Context, kbID, knowledgeID string, meta map[string]interface{}, force bool) (dupNo, label string, err error) {
+func (h *BusinessExtractHandler) checkDuplicateNo(ctx context.Context, kbID, knowledgeID string, meta map[string]interface{}, force bool, prevNos map[string]bool) (dupNo, label string, err error) {
 	if force {
 		return "", "", nil
 	}
@@ -3149,6 +3149,13 @@ func (h *BusinessExtractHandler) checkDuplicateNo(ctx context.Context, kbID, kno
 			if v, ok := m[field].(string); ok && strings.TrimSpace(v) != "" {
 				nos[strings.TrimSpace(v)] = true
 			}
+		}
+	}
+	// 第 117-B12.1 轮：旧记录里已有的票号（本次未新增）不参与重复校验 ——
+	// 编辑已有发票保存时不再被同票号的其它记录拦下。
+	for no := range nos {
+		if prevNos[no] {
+			delete(nos, no)
 		}
 	}
 	if len(nos) == 0 {
@@ -3278,7 +3285,29 @@ func (h *BusinessExtractHandler) UpdateInvoiceMetadata(c *gin.Context) {
 	}
 	// 单号查重（发票号码/合同编号/制度编号/奖惩文号）：命中重复且未携带 force 时返回 409，
 	// 前端据此弹「是否强制保存」二次确认后再以 force=true 重试。
-	if dupNo, label, derr := h.checkDuplicateNo(ctx, kbID, knowledgeID, meta, body.Force); derr != nil {
+	//
+	// 第 117-B12.1 轮：**编辑已有发票保存不再触发重复校验**。
+	// 真机问题：库里存在同票号的两条记录（重复上传/重复提取），用户在详情抽屉里补填
+	// 开票人或修改所属期后点保存，被「发票号码重复」弹窗拦下。
+	// 规则：只对**本次新增的票号**（旧记录里没有的）做重复校验 —— 编辑已有票
+	// （票号未变）直接放行；新增/导入票号仍保留校验。读旧票号失败时放行（fail-open），
+	// 避免因读库异常误拦用户保存。
+	prevNos := map[string]bool{}
+	if oldKnow, kerr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID); kerr == nil && len(oldKnow.CustomMetadata) > 0 {
+		var oldMeta struct {
+			Invoices []struct {
+				InvoiceNo string `json:"invoice_no"`
+			} `json:"invoices"`
+		}
+		if jerr := json.Unmarshal(oldKnow.CustomMetadata, &oldMeta); jerr == nil {
+			for _, inv := range oldMeta.Invoices {
+				if no := strings.TrimSpace(inv.InvoiceNo); no != "" {
+					prevNos[no] = true
+				}
+			}
+		}
+	}
+	if dupNo, label, derr := h.checkDuplicateNo(ctx, kbID, knowledgeID, meta, body.Force, prevNos); derr != nil {
 		logger.Error(ctx, "Failed to check duplicate business number", derr)
 		c.Error(errors.NewInternalServerError("failed to check duplicate business number: " + derr.Error()))
 		return

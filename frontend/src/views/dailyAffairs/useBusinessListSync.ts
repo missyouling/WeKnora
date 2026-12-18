@@ -92,6 +92,9 @@ export function useBusinessListSync<T extends SyncRow>(rows: RowsRef<T>, opts: L
    */
   const deletePages = async (targets: T[]): Promise<void> => {
     const fileDeleteIds = new Set<string>()
+    // 第 117-B12.1 轮：后端反馈 deleted_file（删空时已级联删除源文件）时，
+    // 只做本地行移除，**不再**二次调用 deleteFiles（否则会对已删文件重复请求）。
+    const cascadeDeletedIds = new Set<string>()
     const pageKeys = new Set<string>()
     const pageDeletes: Array<{ knowledgeId: string; page: number }> = []
     for (const r of targets) {
@@ -102,7 +105,7 @@ export function useBusinessListSync<T extends SyncRow>(rows: RowsRef<T>, opts: L
     for (const pd of pageDeletes) {
       try {
         const res: any = await opts.deletePage?.(pd.knowledgeId, pd.page)
-        if (res?.deleted_file) fileDeleteIds.add(pd.knowledgeId)
+        if (res?.deleted_file) cascadeDeletedIds.add(pd.knowledgeId)
         else pageKeys.add(pageKeyOf(pd.knowledgeId, pd.page))
       } catch (e: any) {
         opts.onError?.(e, { knowledgeId: pd.knowledgeId, page: pd.page })
@@ -110,7 +113,7 @@ export function useBusinessListSync<T extends SyncRow>(rows: RowsRef<T>, opts: L
       }
     }
     if (fileDeleteIds.size) await opts.deleteFiles?.(Array.from(fileDeleteIds))
-    removeRows(fileDeleteIds, pageKeys)
+    removeRows(new Set([...fileDeleteIds, ...cascadeDeletedIds]), pageKeys)
   }
 
   /** 整份文件删除（批量） */

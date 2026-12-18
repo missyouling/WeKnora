@@ -106,8 +106,8 @@ test('R117B8-4 单分类电费视角不显示「不含电费」开关', () => {
 
 test('R117B8-5 水电气费单分类主图副注含归属月提示', () => {
   const code = stripComments(RENDERER)
-  // 第 117-B12 轮：归属月口径统一为「所属期」措辞（水电气默认取开票前一月）
-  assert.match(code, /按所属期（水电气默认取开票前一月）/, '主图副注必须有归属月口径提示')
+  // 第 117-B12.1 轮：全分类统一前一月 → 文案去掉「水电气」限定
+  assert.match(code, /按所属期（默认取开票前一月）/, '主图副注必须有归属月口径提示')
   assert.match(code, /电费发票\|水费发票\|气费发票/, '提示必须仅限水电气费三个分类')
   // 提示必须进 primaryMeta（主图顶栏副注），不能另起一行占位。
   const metaStart = code.indexOf('const primaryMeta = computed(')

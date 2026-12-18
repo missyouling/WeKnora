@@ -19,15 +19,16 @@ func TestRound117B12_DefaultAccountingPeriod(t *testing.T) {
 	cases := []struct {
 		cat, date, want string
 	}{
-		// 水/电/气费 = 开票前一月（跨年：2026-01 → 2025-12）
+		// 第 117-B12.1 轮：**全部分类统一** = 开票日期上一月（跨年：2026-01 → 2025-12）
 		{"电费发票", "2026-01-08", "2025-12"},
 		{"电费发票", "2026-12-06", "2026-11"},
 		{"水费发票", "2026-01-31", "2025-12"},
 		{"气费发票", "2026-03-31", "2026-02"},
-		// 其余分类 = 开票当月
-		{"油费发票", "2026-12-06", "2026-12"},
-		{"通行费发票", "2026-01-05", "2026-01"},
-		{"办公费", "2026-08-15", "2026-08"},
+		{"油费发票", "2026-12-06", "2026-11"},
+		{"通行费发票", "2026-01-05", "2025-12"},
+		{"办公费", "2026-08-15", "2026-07"},
+		{"快递费", "2026-12-04", "2026-11"},
+		{"电话费", "2026-12-14", "2026-11"},
 		// 空 / 非法日期 → 留空（绝不伪造）
 		{"电费发票", "", ""},
 		{"电费发票", "2026-1-5", ""},
@@ -135,20 +136,23 @@ func TestRound117B12_NormalizeOnSave(t *testing.T) {
 func TestRound117B12_EffectiveDateSQLPrefersAccountingPeriod(t *testing.T) {
 	eff := analyticsEffectiveDateSQL("d_raw", "cat", "ap")
 	for _, want := range []string{
-		"COALESCE(ap,'')",           // 优先读所属期
-		"|| '-01'",                   // 所属期映射为月初
-		"电费发票", "水费发票", "气费发票", // 兜底仍覆盖水电气
-		"INTERVAL '1 month'",         // 兜底回退一月（仅当所属期为空时）
+		"COALESCE(ap,'')",   // 优先读所属期
+		"|| '-01'",           // 所属期映射为月初
+		"INTERVAL '1 month'", // 兜底回退一月（仅当所属期为空时；全分类统一）
 	} {
 		if !strings.Contains(eff, want) {
 			t.Fatalf("归属日期 SQL 缺少 %q：%s", want, eff)
 		}
 	}
+	// 第 117-B12.1 轮：兜底不再按分类分支（全部分类统一回退一月）
+	if strings.Contains(eff, "电费发票") {
+		t.Fatalf("归属日期 SQL 不应再含分类分支：%s", eff)
+	}
 	// 所属期分支必须在兜底分支之前（CASE WHEN 顺序 = 优先级）
 	iPeriod := strings.Index(eff, "COALESCE(ap,'')")
-	iUtil := strings.Index(eff, "电费发票")
-	if iPeriod < 0 || iUtil < 0 || iPeriod > iUtil {
-		t.Fatalf("所属期分支必须优先于水电气兜底分支：%s", eff)
+	iBack := strings.Index(eff, "INTERVAL '1 month'")
+	if iPeriod < 0 || iBack < 0 || iPeriod > iBack {
+		t.Fatalf("所属期分支必须优先于回退兜底分支：%s", eff)
 	}
 }
 

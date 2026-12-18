@@ -311,8 +311,6 @@ func validateDimension(dim string, allowedFields map[string]struct{}) (expr stri
 //
 // 所有查询（基础 CTE / scopes / available_years / profile / ask）必须走
 // 同一个 `analyticsEffectiveDateSQL`，禁止各处手写不同口径。
-const analyticsUtilityCategoriesSQL = `('电费发票','水费发票','气费发票')`
-
 // analyticsDateShapeRegexSQL 先卡死 YYYY-MM-DD 形状再 cast，避免脏日期
 // （空串、缺日）让 to_date 抛错拖垮整条查询。
 const analyticsDateShapeRegexSQL = `'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'`
@@ -323,28 +321,27 @@ const analyticsCategoryExprSQL = `COALESCE(NULLIF(k.custom_metadata->>'invoice_c
 // analyticsAccountingPeriodShapeSQL 是所属期的合法形状（YYYY-MM，01–12）。
 const analyticsAccountingPeriodShapeSQL = `'^[0-9]{4}-(0[1-9]|1[0-2])$'`
 
-// analyticsEffectiveDateSQL 返回「分析归属日期」SQL 表达式（第 117-B12 轮改造）。
+// analyticsEffectiveDateSQL 返回「分析归属日期」SQL 表达式（第 117-B12.1 轮：全分类统一前一月）。
 //
 // 取值优先级：
-//  1. **accounting_period 合法**（YYYY-MM）→ 直接作为归属月（映射为 YYYY-MM-01）。
-//     第 117-B8 轮的「水电气硬编码回退 1 个月」只保留在兜底分支 —— 否则对已回填
-//     或用户手改过的水电气单据会**二次回退**（2026-01 的票归属已算成 2025-12，
-//     再回退一次变 2025-11）。
-//  2. accounting_period 为空/非法 → 兜底：
-//     · 水/电/气费且 invoice_date 有效 YYYY-MM-DD → 回退 1 个月；
-//     · 其余分类 / 非法日期 → 原样返回 invoice_date。
+//  1. **accounting_period 合法**（YYYY-MM）→ 直接作为归属月（映射为 YYYY-MM-01），
+//     绝不二次回退（已回填或用户手改的值优先）。
+//  2. accounting_period 为空/非法 → 兜底：全部分类统一按开票日期**上一月**
+//     （与后端 DefaultAccountingPeriod 同口径；跨年 2026-01 → 2025-12）。
+//     第 117-B12 轮之前只有水/电/气费回退、其余当月，导致油费/通行费等分类
+//     的归属月与所属期不一致。
 //
-// dateCol / catCol / periodCol 必须是可直接嵌入的 SQL 表达式（文本列/表达式）。
-func analyticsEffectiveDateSQL(dateCol, catCol, periodCol string) string {
+// dateCol / periodCol 必须是可直接嵌入的 SQL 表达式（文本列/表达式）。
+// catCol 参数保留以兼容既有调用方（全分类统一后不再参与判定）。
+func analyticsEffectiveDateSQL(dateCol, _ string, periodCol string) string {
 	return fmt.Sprintf(
 		`(CASE WHEN COALESCE(%s,'') ~ %s `+
 			`THEN COALESCE(%s,'') || '-01' `+
-			`WHEN COALESCE(%s,'') IN %s AND COALESCE(%s,'') ~ %s `+
+			`WHEN COALESCE(%s,'') ~ %s `+
 			`THEN to_char(to_date(COALESCE(%s,''), 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM-DD') `+
 			`ELSE COALESCE(%s,'') END)`,
 		periodCol, analyticsAccountingPeriodShapeSQL,
 		periodCol,
-		catCol, analyticsUtilityCategoriesSQL,
 		dateCol, analyticsDateShapeRegexSQL,
 		dateCol, dateCol,
 	)
@@ -353,14 +350,9 @@ func analyticsEffectiveDateSQL(dateCol, catCol, periodCol string) string {
 // analyticsShiftMonthBack 是 SQL 归属月规则在 Go 侧的等价实现（单测 / 口径对照）。
 //
 // 语义与 PostgreSQL `to_date(d,'YYYY-MM-DD') - INTERVAL '1 month'` 一致：
-// 回退一个自然月；目标月没有该日时夹到月末（如 2026-03-31 → 2026-02-28）。
-// 非法日期 / 非水电气分类原样返回。
-func analyticsShiftMonthBack(category, invoiceDate string) string {
-	switch category {
-	case "电费发票", "水费发票", "气费发票":
-	default:
-		return invoiceDate
-	}
+// 全部分类统一回退一个自然月（第 117-B12.1 轮：不再仅限水电气）；
+// 目标月没有该日时夹到月末（如 2026-03-31 → 2026-02-28）；非法日期原样返回。
+func analyticsShiftMonthBack(_ string, invoiceDate string) string {
 	t, err := time.Parse("2006-01-02", invoiceDate)
 	if err != nil || t.Format("2006-01-02") != invoiceDate {
 		return invoiceDate

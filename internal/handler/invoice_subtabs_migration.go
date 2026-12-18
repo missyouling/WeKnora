@@ -401,7 +401,7 @@ func invoiceStandardSubs(itemsDefault bool) []types.FleetCategorySub {
 		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
 		// 第 117-B12 轮：内置字段「所属期」（YYYY-MM），紧邻开票日期。
 		// 水/电/气费默认 = 开票前一月，其余分类默认 = 开票当月。
-		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month"},
+		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month", Builtin: true},
 		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
 		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},

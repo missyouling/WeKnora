@@ -219,6 +219,9 @@
                       选中的发票涉及 {{ delMultiCount }} 份多页文件，请选择删除范围：
                     </div>
                     <div v-else class="del-pop-title">确定删除所选 {{ selectedRowKeys.length }} 条发票记录吗？删除后不可恢复。</div>
+                    <div v-if="delCascadeFileCount > 0" class="del-pop-title" data-del-cascade-tip>
+                      其中 {{ delCascadeFileCount }} 份源文件删除后将无剩余发票，将连同源文件一并删除。
+                    </div>
                     <div class="del-pop-actions">
                       <!-- 第 93 轮：按钮顺序与原项目确认气泡一致 —— 取消在左（浅色底），
                            危险操作在右（实心红）；多页文件时把「删除此页 / 删除文件」放在右侧。 -->
@@ -446,8 +449,15 @@
     </BusinessSplitDetailDrawer>
 
     <!-- 单号重复二次确认：强制保存前询问（确认后带 force 重试，取消留在编辑态） -->
-    <t-dialog v-model:visible="dupConfirmVisible" header="发票号码重复" width="420" @confirm="onDupConfirm">
+    <!-- 第 117-B12.1 轮：z-index 必须高于详情抽屉（--z-drawer 2500），否则确认弹窗被抽屉盖住。
+         取 --z-popover 语义值 3000（TDesign dialog 默认 2500 与抽屉同级，后挂载的抽屉会盖住它）。 -->
+    <t-dialog v-model:visible="dupConfirmVisible" header="发票号码重复" width="420" :z-index="3000" @confirm="onDupConfirm">
       <span>系统已存在相同的发票号码「{{ dupNo }}」，是否强制保存？</span>
+    </t-dialog>
+
+    <!-- 第 117-B12.1 轮：详情抽屉内点删除 → 二次确认（单页/最后一条必须明确提醒连同源文件一并删除） -->
+    <t-dialog v-model:visible="detailDeleteVisible" header="删除确认" width="420" :z-index="3000" @confirm="onDetailDeleteConfirm">
+      <span>{{ detailDeleteText }}</span>
     </t-dialog>
 
     <!-- 标签编辑（复用原项目组件） -->
@@ -3118,8 +3128,26 @@ const persistEditForm = async (force: boolean) => {
 }
 
 // 抽屉底部动作：删除（按页/整份，走中台 listSync 的级联编排）与重新提取
-const onDetailDelete = async () => {
+// 第 117-B12.1 轮：抽屉删除改「二次确认」。
+// 情况 B（单页源文件 / 本次是最后一条剩余记录）必须在弹窗里明确提醒将连同源文件一并删除。
+const detailDeleteVisible = ref(false)
+const detailDeleteText = computed(() => {
   const r = currentRow.value
+  if (!r) return ''
+  const total = Number((r as any).linkedCount) || fileInvoiceCounts.value.get(r.knowledgeId) || 1
+  const selectedSameFile = invoiceRows.value.filter((x: any) => x.knowledgeId === r.knowledgeId).length || 1
+  if (total <= 1 || selectedSameFile <= 1) {
+    return '所选记录为源文件的唯一/最后一条发票，删除后将连同源文件一并删除，且不可恢复。'
+  }
+  return '确定删除该条发票记录吗？删除后不可恢复。'
+})
+const onDetailDelete = () => {
+  if (!currentRow.value) return
+  detailDeleteVisible.value = true
+}
+const onDetailDeleteConfirm = async () => {
+  const r = currentRow.value
+  detailDeleteVisible.value = false
   if (!r) return
   try {
     await doPageDelete([r])
@@ -3644,6 +3672,30 @@ const delMultiCount = computed(() => {
     if (count > 1) set.add(r.knowledgeId)
   }
   return set.size
+})
+/**
+ * 第 117-B12.1 轮：本次删除会让「源文件删后无剩余发票」的文件数（情况 B）。
+ *
+ * 判定：该文件的发票总数（行上 linkedCount = 后端 invoice_count，即该源文件
+ * invoices[] 张数；缺省回退当前列表统计）<= 本次选中该文件的行数 → 删除后归零，
+ * 后端会级联删除源文件。删除确认文案必须明确提醒用户。
+ */
+const delCascadeFileCount = computed(() => {
+  const total = new Map<string, number>()
+  const selected = new Map<string, number>()
+  for (const r of selectedRows.value) {
+    if (!r.knowledgeId) continue
+    selected.set(r.knowledgeId, (selected.get(r.knowledgeId) || 0) + 1)
+    if (!total.has(r.knowledgeId)) {
+      const n = Number((r as any).linkedCount) || 0
+      total.set(r.knowledgeId, n > 0 ? n : (fileInvoiceCounts.value.get(r.knowledgeId) || 1))
+    }
+  }
+  let n = 0
+  for (const [kid, sel] of selected) {
+    if ((total.get(kid) || 0) <= sel) n += 1
+  }
+  return n
 })
 const confirmPageDelete = async () => {
   closeDelPop()

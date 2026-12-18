@@ -152,7 +152,8 @@ test('R97-8 历史列表：浮动栏动作齐备且删除走 CompactConfirm、�
   // 串联流程内部仍调用这两个接口
   assert.match(HIST, /reparseKnowledge/)
   assert.match(HIST, /extractBusinessDocument/)
-  assert.match(HIST, /delKnowledgeDetails/)
+  // 第 117-B12.1 轮：历史记录删除改走批量接口级联删除源文件 + 关联发票记录
+  assert.match(HIST, /batchDeleteKnowledge/)
 })
 
 // ---------------------------------------------------------------------------

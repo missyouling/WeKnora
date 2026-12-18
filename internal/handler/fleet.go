@@ -1127,7 +1127,7 @@ func invoiceDefaultStandardSubs() []types.FleetCategorySub {
 		{Name: "invoiceNo", Label: "发票号码", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
 		// 第 117-B12 轮：内置字段「所属期」（YYYY-MM），紧邻开票日期
-		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month"},
+		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month", Builtin: true},
 		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
 		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},
@@ -2646,7 +2646,7 @@ func (h *FleetHandler) seedInvoiceMiscSubsBackfill(ctx context.Context) {
 		{Name: "invoiceNo", Label: "发票号码", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "invoiceDate", Label: "开票日期", Enabled: true, IsDefault: true, DataType: "date"},
 		// 第 117-B12 轮：内置字段「所属期」（YYYY-MM），紧邻开票日期
-		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month"},
+		{Name: "accounting_period", Label: "所属期", Enabled: true, IsDefault: true, DataType: "month", Builtin: true},
 		{Name: "invoiceType", Label: "发票类型", Enabled: true, IsDefault: true, DataType: "text"},
 		{Name: "amount", Label: "金额", Enabled: true, IsDefault: true, DataType: "number"},
 		{Name: "taxRate", Label: "税率", Enabled: true, IsDefault: true, DataType: "number"},

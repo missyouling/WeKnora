@@ -34,17 +34,13 @@ func IsValidAccountingPeriod(v string) bool {
 	return accountingPeriodShape.MatchString(strings.TrimSpace(v))
 }
 
-// accountingUtilityCategories 是「次月开票归属上月」的三类能耗发票。
-var accountingUtilityCategories = map[string]bool{
-	"电费发票": true,
-	"水费发票": true,
-	"气费发票": true,
-}
-
 // DefaultAccountingPeriod 按分类与开票日期计算默认所属期。
 //
+// 第 117-B12.1 轮：**全部分类统一**「所属期 = 开票日期上一月」，不再按分类分支。
+// category 参数保留以兼容既有调用方。
+//
 // 返回空串表示开票日期为空或无法解析（严禁伪造日期）。
-func DefaultAccountingPeriod(category, invoiceDate string) string {
+func DefaultAccountingPeriod(_ string, invoiceDate string) string {
 	raw := strings.TrimSpace(invoiceDate)
 	if raw == "" {
 		return ""
@@ -53,12 +49,11 @@ func DefaultAccountingPeriod(category, invoiceDate string) string {
 	if err != nil || t.Format("2006-01-02") != raw {
 		return ""
 	}
-	if accountingUtilityCategories[strings.TrimSpace(category)] {
-		// 前一月：time.Date 会自动跨年（2026-01 → 2025-12）
-		prev := time.Date(t.Year(), t.Month()-1, 1, 0, 0, 0, 0, time.UTC)
-		return prev.Format("2006-01")
-	}
-	return t.Format("2006-01")
+	// 第 117-B12.1 轮：全部分类统一「所属期 = 开票日期上一月」（跨年由 time.Date 自动处理：
+	// 2026-01 → 2025-12）。旧实现仅水/电/气费回退、其余当月，导致油费/通行费/电话费/
+	// 快递费/办公费等分类的所属期与用户预期不一致。
+	prev := time.Date(t.Year(), t.Month()-1, 1, 0, 0, 0, 0, time.UTC)
+	return prev.Format("2006-01")
 }
 
 // accountingCategoryOf 取一张发票用于默认所属期计算的分类名。
