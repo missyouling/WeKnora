@@ -96,3 +96,7 @@ graphify-out/
 # 第 83 轮：真实业务样表（中石油加油明细 / 京能充电流水）只用于本地与 VM 端到端验算，
 # 含真实车牌、卡号、会员手机号，禁止入库。CI 上缺失时 TestRound83 自动 skip。
 internal/handler/testdata/
+
+# 第 117-B12.2 轮：interface-design 技能无明确许可声明，移出 git 跟踪（保留本地目录）；
+# 仅 impeccable（Apache 2.0）随仓库共享。
+.workbuddy/skills/interface-design/

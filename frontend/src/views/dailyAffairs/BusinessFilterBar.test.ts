@@ -95,10 +95,11 @@ test('发票页已切换为 spec 声明（3 个筛选器不再手写控件）', 
   // 不再内联日期区间/税率下拉
   assert.doesNotMatch(pageSrc, /t-date-range-picker/)
   assert.doesNotMatch(pageSrc, /<BusinessListToolbar/)
-  // 三个筛选器齐全：关键词/税率/日期（发票类型筛选已移至顶部概览卡片）
+  // 筛选器齐全：关键词/税率/所属期（第 117-B12.2 轮：日期区间筛选已移除）
   assert.match(pageSrc, /key: 'keyword', type: 'keyword'/)
   assert.match(pageSrc, /key: 'taxRate', type: 'select'/)
-  assert.match(pageSrc, /key: 'dateRange', type: 'date-range'/)
+  assert.match(pageSrc, /key: 'periodMonth', type: 'month'/)
+  assert.doesNotMatch(pageSrc, /key: 'dateRange', type: 'date-range'/)
   // 发票类型下拉已从工具栏移除（仅由顶部 KPI 卡片承担）
   assert.doesNotMatch(pageSrc, /key: 'invoiceType', type: 'select'/)
   // 300ms 防抖与 AND 复合查询语义保留

@@ -1361,7 +1361,10 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	// > custom_metadata.invoice_category（上传即持久化的权威值）
 	// > custom_metadata.fleet_cert_type（历史字段）。
 	// 三者全空才回退规则/模型推断。
-	ruleCertType := service.ResolveInvoiceCertType(certType, knowledge.CustomMetadata)
+	// 第 117-B12.2 轮：重提不得改写库内已有权威分类（请求 cert_type 仅在库内为空时生效）。
+	// 事故：列表页轮询把当前标签页的分类当 cert_type 传，覆盖了上传时写好的权威分类
+	// → 5 张天然气票被写成电费发票。见 invoice_reextract_guard.go。
+	ruleCertType := resolveInvoiceExtractCertType(certType, knowledge.CustomMetadata)
 	invoiceRuleCfg := h.resolveInvoiceRuleCfg(ctx, kbID, ruleCertType)
 	// 明细行子列口径注入：从分类配置实时读取 items 字段的 SubFields（通行费/电费等
 	// 分类的票面明细结构不同），让规则与 LLM 两条提取路径都按分类真实结构输出明细。
@@ -1712,6 +1715,14 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	if certType == "" && len(knowledge.CustomMetadata) > 0 {
 		certType = service.ResolveInvoiceCertType("", knowledge.CustomMetadata)
 	}
+	// 第 117-B12.2 轮：库内与请求都没有权威分类时（历史遗留文件），按票面强特征
+	// 自动判到具体子分类（气/水/电/油/通行费/快递/电话/办公/收据/其它），不再让
+	// 票面大类降级成「其它票据」。已有分类的记录一律不动。
+	if strings.TrimSpace(ruleCertType) == "" {
+		if auto := autoClassifyInvoice(&meta); auto != "" {
+			ruleCertType = auto
+		}
+	}
 	// 用户指定分类绝对优先 + 停用分类隔离（任务 1）：
 	// certType 非空 → 同文件全部发票的 InvoiceType 与 Category 统一赋值为用户指定分类
 	// （无视 OCR/规则/自定义识别规则）；certType 为空 → 类型必须落在已启用分类集合内，
@@ -1841,6 +1852,11 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	// 第 113 轮：提取成功后按 `{销售方简称}{分类名}{YYYYMMDD}` 改写展示名。
 	// 只写 title，file_name / file_path / 对象存储一律不动（见 invoice_auto_rename.go）。
 	h.applyInvoiceAutoRename(persistCtx, kbID, knowledgeID, knowledge.FileName, &meta)
+
+	// 第 117-B12.2 轮：upsert（覆盖更新）模式下清理「同发票号的其它记录」，
+	// 保证「覆盖更新」后单条唯一、不产生双份数据。只在本次上传显式带
+	// upload_mode=upsert 标记时执行，常规上传/重提一律不动其它记录。
+	h.cleanupInvoiceDuplicatesAfterUpsert(persistCtx, effectiveTenantID, kbID, knowledgeID, &meta, knowledge.CustomMetadata)
 
 	// 自动打标签功能已弃用（需求决策：不再自动创建/关联大类标签，
 	// 保留手动标签）。category 字段仍随提取结果保存，仅不再自动转标签。

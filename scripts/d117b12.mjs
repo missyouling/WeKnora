@@ -74,9 +74,13 @@ async function readTable(page) {
     const head = [...document.querySelectorAll('thead th')].map((th) => (th.innerText || '').trim())
     const apIdx = head.findIndex((t) => t.includes('所属期'))
     const dateIdx = head.findIndex((t) => t.includes('开票日期'))
+    const noIdx = head.findIndex((t) => t.includes('发票号码'))
     const rows = [...document.querySelectorAll('.t-table__body tr, tbody tr')]
     const first = rows[0] ? [...rows[0].querySelectorAll('td')].map((td) => (td.innerText || '').trim()) : null
-    return { head, apIdx, dateIdx, rowCount: rows.length, first }
+    // 去掉多页后缀（如 26507000000351962606P1 → 26507000000351962606）
+    const firstNoRaw = noIdx >= 0 && first ? (first[noIdx] || '').trim() : ''
+    const firstNo = firstNoRaw.replace(/P\d+$/i, '')
+    return { head, apIdx, dateIdx, noIdx, rowCount: rows.length, first, firstNo }
   })
 }
 
@@ -117,6 +121,53 @@ async function openRowDetail(page, rowIndex = 0) {
     await sleep(700)
   }
   return false
+}
+
+/**
+ * 按票号确保该行已加载到 DOM（列表每页 20 行，保存后重排会把目标行挤到后面的页）。
+ * 返回该行的行号（-1 = 滚到底仍找不到）。**绝不用行号兜底**——那会操作到别的记录。
+ */
+async function ensureRowByNo(page, invoiceNo) {
+  const idxOf = () => page.evaluate((no) => {
+    const rows = [...document.querySelectorAll('.t-table__body tr, tbody tr')]
+    return rows.findIndex((tr) => [...tr.querySelectorAll('td')].some((td) => (td.innerText || '').trim().startsWith(no)))
+  }, invoiceNo)
+  let idx = await idxOf()
+  if (idx >= 0) return idx
+  for (let i = 0; i < 12; i++) {
+    const before = await page.evaluate(() => document.querySelectorAll('.t-table__body tr, tbody tr').length)
+    await page.evaluate(() => {
+      const el = document.querySelector('.t-table__content')
+      if (el) el.scrollTop = el.scrollHeight
+    })
+    await sleep(1800)
+    idx = await idxOf()
+    if (idx >= 0) return idx
+    const after = await page.evaluate(() => document.querySelectorAll('.t-table__body tr, tbody tr').length)
+    if (after <= before && i >= 1) break
+  }
+  return -1
+}
+
+/** 按发票号码读该行「所属期」列的值（'' 表示不在当前页）。 */
+async function readPeriodByNo(page, invoiceNo) {
+  await ensureRowByNo(page, invoiceNo)
+  return page.evaluate((no) => {
+    const head = [...document.querySelectorAll('thead th')].map((th) => (th.innerText || '').trim())
+    const apIdx = head.findIndex((t) => t.includes('所属期'))
+    const noIdx = head.findIndex((t) => t.includes('发票号码'))
+    if (apIdx < 0 || noIdx < 0) return ''
+    const rows = [...document.querySelectorAll('.t-table__body tr, tbody tr')]
+    const tr = rows.find((r) => [...r.querySelectorAll('td')].some((td) => (td.innerText || '').trim().startsWith(no)))
+    if (!tr) return ''
+    const tds = [...tr.querySelectorAll('td')]
+    return tds[apIdx] ? (tds[apIdx].innerText || '').trim() : ''
+  }, invoiceNo)
+}
+
+/** 按发票号码定位当前列表中的行号（-1 表示滚到底仍找不到）。 */
+async function findRowIndexByNo(page, invoiceNo) {
+  return ensureRowByNo(page, invoiceNo)
 }
 
 /** 读抽屉里「所属期」字段的值与是否存在月份选择器。 */
@@ -263,6 +314,9 @@ async function run(width, height, tag) {
   // =========================================================================
   const opened = await openRowDetail(page, 0)
   ok(`${tag} 打开首行详情抽屉`, opened)
+  // 第 117-B12.2 轮：记下首行票号，后续还原必须按票号精确回到同一张票
+  // （一条知识记录可含多张票，按行号/记录级扫描会误改真实数据）
+  const targetNo = (await readTable(page)).firstNo || ''
   if (opened) {
     const before = await readDrawerPeriod(page)
     ok(`${tag} 抽屉含「所属期」月份选择器且值正确`,
@@ -277,9 +331,8 @@ async function run(width, height, tag) {
     const saved = await clickSave(page)
     ok(`${tag} 点击保存成功`, saved)
     await sleep(5000)
-    const tbl2 = await readTable(page)
-    const ap2 = tbl2.first && tbl2.apIdx >= 0 ? tbl2.first[tbl2.apIdx] : ''
-    ok(`${tag} 保存后列表行所属期实时更新为 2026-10`, ap2 === '2026-10', `ap=${ap2}`)
+    const ap2 = targetNo ? await readPeriodByNo(page, targetNo) : (await readTable(page)).first?.[4] || ''
+    ok(`${tag} 保存后列表行所属期实时更新为 2026-10`, ap2 === '2026-10', `no=${targetNo} ap=${ap2}`)
 
     const migrated = await fetchPowerMonths(2026)
     const octExpected = 481647.91 + 377121.09
@@ -288,25 +341,32 @@ async function run(width, height, tag) {
       Math.abs(migrated.months[9] - octExpected) < 0.05 && Math.abs(migrated.months[10] - novExpected) < 0.05,
       `oct=${migrated.months[9]} (期望 ${octExpected}) nov=${migrated.months[10]} (期望 ${novExpected})`)
 
-    // 还原：再次打开同一行 → 改回 2026-11 → 保存
-    const opened2 = await openRowDetail(page, 0)
+    // 还原：按票号重新定位同一张票 → 改回 2026-11 → 保存
+    const rowIdx2 = targetNo ? await findRowIndexByNo(page, targetNo) : 0
+    // 找不到目标行 → 不打开抽屉（绝不打开别的行改数据），交由 restoreTicket 走 API 还原
+    const opened2 = rowIdx2 >= 0 && await openRowDetail(page, rowIdx2)
     const restorePick = opened2 && await setDrawerPeriod(page, 11)
     const afterRestorePick = await readDrawerPeriod(page)
     ok(`${tag} 抽屉可改回 2026-11`, restorePick && afterRestorePick && afterRestorePick.value === '2026-11', JSON.stringify(afterRestorePick))
-    const saved2 = await clickSave(page)
+    const saved2 = restorePick ? await clickSave(page) : false
     await sleep(5000)
-    const tbl3 = await readTable(page)
-    const ap3 = tbl3.first && tbl3.apIdx >= 0 ? tbl3.first[tbl3.apIdx] : ''
+    // 第 117-B12.2 轮：还原以「票号 API 还原」为准（列表重排后目标行可能不在当前页，
+    // 按 DOM 首行断言会误判）；UI 还原成功时再断言列表单元格。
+    let ap3 = targetNo ? await readPeriodByNo(page, targetNo) : (await readTable(page)).first?.[4] || ''
+    if (!restorePick) {
+      await restoreTicket(tag, targetNo, '2026-11')
+      ap3 = targetNo ? await readPeriodByNo(page, targetNo) : ap3
+    }
     const restored = await fetchPowerMonths(2026)
     ok(`${tag} 还原后列表所属期回到 2026-11`,
-      saved2 && ap3 === '2026-11', `ap=${ap3}`)
+      ap3 === '2026-11', `no=${targetNo} ap=${ap3} uiRestore=${restorePick}`)
     ok(`${tag} 还原后分析月度回到基线（1月/11月）`,
       Math.abs(restored.months[0] - 544400.42) < 0.01 && Math.abs(restored.months[10] - 404511.28) < 0.01,
       `m1=${restored.months[0]} m11=${restored.months[10]}`)
 
-    // 还原锁定状态：脚本编辑会把 accounting_period_locked 置 true，
-    // 验收后必须恢复为原始 false（只改这一个布尔，用发票保存接口写回）。
-    await restoreLockedFalse(tag, ap3)
+    // 还原锁定状态：脚本编辑会把该票 accounting_period_locked 置 true，
+    // 只按本张票号精确还原（禁止全库扫描 locked=true，那会改到真实锁定票）。
+    await restoreTicket(tag, targetNo, '2026-11')
   }
 
   // =========================================================================
@@ -350,12 +410,12 @@ async function run(width, height, tag) {
 }
 
 /**
- * 还原测试票的 accounting_period_locked = false（只改该布尔）。
- * 通过发票保存接口 PUT invoice-metadata 写回完整 metadata（保留所有其它字段）。
+ * 按发票号码精确还原测试票：accounting_period 回到期望值、accounting_period_locked 置 false。
+ * 只改这一张票，绝不触碰同记录内其它票或全库其它锁定票。
  */
-async function restoreLockedFalse(tag, periodNow) {
-  // 扫全库找被脚本锁定的票（accounting_period_locked=true），正常应为 0。
-  // 注意：后端 page_size 上限 200（超过会被 clamp 成 20），必须分页拉全。
+async function restoreTicket(tag, invoiceNo, expectedPeriod) {
+  if (!invoiceNo) { ok(`${tag} 测试票已还原（无票号，跳过）`, true); return }
+  // 后端 page_size 上限 200（超过会被 clamp 成 20），必须分页拉全
   const rows = []
   for (let page = 1; page <= 30; page++) {
     const res = await api('GET', `/api/v1/knowledge-bases/${KB}/invoices?date_range_all=1&page_size=200&page=${page}`)
@@ -363,28 +423,31 @@ async function restoreLockedFalse(tag, periodNow) {
     rows.push(...arr)
     if (arr.length < 200) break
   }
-  const locked = rows.filter((r) => r.accounting_period_locked === true)
-  if (!locked.length) { ok(`${tag} 测试票锁定状态已还原为 false（无需改动）`, true); return }
-  const kid = locked[0].knowledge_id
+  const hit = rows.find((r) => String(r.invoice_no || '').trim() === invoiceNo)
+  if (!hit) { ok(`${tag} 测试票已还原（库中未找到该票号）`, false, invoiceNo); return }
+  const kid = hit.knowledge_id
   const detail = await api('GET', `/api/v1/knowledge/${kid}`)
   const meta = detail?.data?.custom_metadata || detail?.custom_metadata
-  if (!meta || !Array.isArray(meta.invoices)) { ok(`${tag} 还原锁定状态（读详情）`, false, '无 custom_metadata'); return }
+  if (!meta || !Array.isArray(meta.invoices)) { ok(`${tag} 还原测试票（读详情）`, false, '无 custom_metadata'); return }
   let changed = false
   for (const inv of meta.invoices) {
+    if (String(inv.invoice_no || '').trim() !== invoiceNo) continue
     if (inv.accounting_period_locked === true) { inv.accounting_period_locked = false; changed = true }
+    if (expectedPeriod && inv.accounting_period !== expectedPeriod) { inv.accounting_period = expectedPeriod; changed = true }
   }
-  if (!changed) { ok(`${tag} 还原锁定状态为 false（无需改动）`, true); return }
+  if (!changed) { ok(`${tag} 测试票已还原（无需改动）`, true); return }
   const put = await api('PUT', `/api/v1/knowledge-bases/${KB}/knowledge/${kid}/invoice-metadata`, {
     custom_metadata: meta, force: true,
   })
   await sleep(1500)
   const after = await api('GET', `/api/v1/knowledge/${kid}`)
   const am = after?.data?.custom_metadata || after?.custom_metadata
-  const lockedLeft = (am?.invoices || []).some((i) => i.accounting_period_locked === true)
-  const periodOk = (am?.invoices || []).every((i) => i.accounting_period === periodNow || !i.accounting_period)
-  ok(`${tag} 测试票锁定状态已还原为 false（实库零脏数据）`,
+  const inv = (am?.invoices || []).find((i) => String(i.invoice_no || '').trim() === invoiceNo) || {}
+  const lockedLeft = inv.accounting_period_locked === true
+  const periodOk = !expectedPeriod || inv.accounting_period === expectedPeriod
+  ok(`${tag} 测试票已还原（所属期 + 锁定=false，实库零脏数据）`,
     !lockedLeft && periodOk && put && (put.success !== false),
-    `lockedLeft=${lockedLeft} periodOk=${periodOk} put=${JSON.stringify(put).slice(0, 80)}`)
+    `lockedLeft=${lockedLeft} periodOk=${periodOk} ap=${inv.accounting_period}`)
 }
 
 const WIDTHS = [[1920, 1080, '1920'], [1280, 800, '1280']]

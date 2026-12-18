@@ -982,6 +982,23 @@ func normalizeInvoiceParties(inv *InvoiceExtractionItem, srcText string) {
 	if inv == nil {
 		return
 	}
+	// 第 117-B12.2 轮：先清洗名称（防表头粘连 / HTML 残片 / 截断残段）。
+	// 必须在「购销颠倒 / 同名判定」之前做：粘连的 buyer_name 会让
+	// isOurCompany/sameParty 的相等比较失真。
+	inv.BuyerName = CleanPartyDisplayName(inv.BuyerName)
+	inv.SellerName = CleanPartyDisplayName(inv.SellerName)
+	if srcText != "" {
+		if partyNameLooksTruncated(inv.SellerName) {
+			if full := RestoreTruncatedPartyName(srcText, inv.SellerName); full != "" {
+				inv.SellerName = full
+			}
+		}
+		if partyNameLooksTruncated(inv.BuyerName) {
+			if full := RestoreTruncatedPartyName(srcText, inv.BuyerName); full != "" {
+				inv.BuyerName = full
+			}
+		}
+	}
 	buyer := partyPair{inv.BuyerName, inv.BuyerTaxNo, inv.BuyerAddr, inv.BuyerPhone, inv.BuyerBank, inv.BuyerAcct}
 	seller := partyPair{inv.SellerName, inv.SellerTaxNo, inv.SellerAddr, inv.SellerPhone, inv.SellerBank, inv.SellerAcct}
 

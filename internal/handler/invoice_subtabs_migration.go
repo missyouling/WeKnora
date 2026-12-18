@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -106,36 +107,86 @@ func containsAnyKeyword(text string, kws ...string) bool {
 // matchInBuckets 按「明细 → 标签 → 类型 → 销方 → 备注 → 文件名」优先级命中关键词。
 func matchInBuckets(in invoiceClassifyInput, kws ...string) bool {
 	for _, b := range in.buckets() {
-		if containsAnyKeyword(b, kws...) {
+		if containsAnyKeyword(sanitizeClassifyText(b), kws...) {
 			return true
 		}
 	}
 	return false
 }
 
-// energyRule 是能耗四分类的判定规则，**顺序即优先级**（油 → 电 → 水 → 气）。
+// emptyTollPlaceholderRe 匹配「车牌号:;」「通行日期起:;」「通行日期止:;」这类空占位模板。
+//
+// 水费/电费票的备注模板统一带「车牌号:;通行日期起:;通行日期止:」（值为空），
+// 若不清掉，裸「通行日期」关键词会把自来水票误判成通行费（第 117-B12.2 轮 P0）。
+var emptyTollPlaceholderRe = regexp.MustCompile(`(车牌号|通行日期起|通行日期止)\s*[:：]\s*(?:[;；]|$)`)
+
+// sanitizeClassifyText 是关键词匹配前的统一清洗：去票面大类噪声 + 去空占位模板。
+func sanitizeClassifyText(text string) string {
+	if text == "" {
+		return ""
+	}
+	text = stripInvoiceTypeNoise(text)
+	return emptyTollPlaceholderRe.ReplaceAllString(text, "")
+}
+
+// stripInvoiceTypeNoise 去掉票面大类词「电子发票 / 电子普通发票 / 增值税电子专用发票」
+// 等噪声，避免其中的「电」字被电费关键词误命中（第 117-B12.2 轮 P0）。
+//
+// 为什么必须先去噪声再匹配：`电子发票（普通发票）` 是所有数电票的通用抬头，
+// 只要规则里出现裸「电」或宽泛的「电…」词，全库所有电子票都会被判成电费。
+func stripInvoiceTypeNoise(text string) string {
+	if text == "" {
+		return ""
+	}
+	for _, noise := range []string{
+		"增值税电子专用发票", "增值税电子普通发票", "电子发票（普通发票）", "电子发票(普通发票)",
+		"电子发票（增值税专用发票）", "电子发票(增值税专用发票)", "电子普通发票", "电子专用发票",
+		"电子发票", "数电发票", "数电票",
+	} {
+		text = strings.ReplaceAll(text, noise, "")
+	}
+	return text
+}
+
+// energyRules 是能耗四分类的判定规则。
 //
 // 为什么油在最前：柴油/汽油发票的销方常是「中国石油天然气股份有限公司」，
 // 若先判「气」，整批油费会被错归气费。
 //
 // 为什么不用裸「油」字：其它票据里的「发动机油底壳放油螺栓」「润滑油」会被误吞，
 // 只有明确的油品词（汽油/柴油/加油/燃油/车用尿素）才算油费。
+//
+// 第 117-B12.2 轮（P0 气费错分根治）：
+//   - 电费词表删掉「售电」以外的模糊词，新增「电网 / 供电局 / 千瓦时」；
+//     禁止裸「电」字（「电子发票」的「电」不是电费依据，见 stripInvoiceTypeNoise）；
+//   - 气费排在水费/电费之前，天然气/燃气/煤气/气费只认明确业态词；
+//   - 判定顺序改为「桶优先、规则次之」（见 ClassifyEnergyInvoice）：标签写「电费」
+//     而销方是天然气公司的票，仍按标签归电费（既有单测契约），但纯销方/明细
+//     场景里天然气不会被电费先截胡。
 var energyRules = []struct {
 	target   string
 	keywords []string
 }{
 	{InvoiceSubOil, []string{"汽油", "柴油", "加油", "燃油", "车用尿素", "加油站"}},
-	{InvoiceSubElectricity, []string{"电费", "供电", "电力", "用电", "售电"}},
-	{InvoiceSubWater, []string{"水费", "自来水", "用水", "水资源", "污水处理", "供水"}},
 	{InvoiceSubGas, []string{"天然气", "燃气", "气费", "煤气"}},
+	{InvoiceSubWater, []string{"水费", "自来水", "水务", "水资源", "污水处理", "供水"}},
+	{InvoiceSubElectricity, []string{"电费", "供电", "电力", "电网", "供电局", "千瓦时", "用电"}},
 }
 
 // ClassifyEnergyInvoice 把一张能耗发票判到电/水/气/油之一。
-// 全部未命中返回 其它发票? 不 —— 返回空串，由调用方兜底（并计入日志统计）。
+//
+// 桶优先（明细 → 标签 → 类型 → 销方 → 备注 → 文件名），桶内按 energyRules 顺序；
+// 任一桶命中即返回。全部未命中返回空串，由调用方兜底（并计入日志统计）。
 func ClassifyEnergyInvoice(in invoiceClassifyInput) string {
-	for _, r := range energyRules {
-		if matchInBuckets(in, r.keywords...) {
-			return r.target
+	for _, b := range in.buckets() {
+		text := stripInvoiceTypeNoise(b)
+		if text == "" {
+			continue
+		}
+		for _, r := range energyRules {
+			if containsAnyKeyword(text, r.keywords...) {
+				return r.target
+			}
 		}
 	}
 	return ""
@@ -150,12 +201,16 @@ func ClassifyEnergyInvoice(in invoiceClassifyInput) string {
 //
 // 通行费必须**排在最前**：它的特征词（「通行费」「高速」「汇总单」）与其它三组
 // 无重叠，但一旦被后面任何规则先命中就会错判，因此优先级最高。
+// 第 117-B12.2 轮（P0 幽灵重复根因）：通行费关键词里的「通行日期」必须删除 ——
+// 水费/电费票的备注模板是「车牌号:;通行日期起:;通行日期止:」（值为空），
+// 裸「通行日期」会把自来水发票整批判成通行费，从水费列表里消失。
 var miscRules = []struct {
 	target   string
 	keywords []string
 }{
-	{InvoiceCatToll, []string{"通行费", "高速公路", "高速费", "通行日期", "汇总单"}},
+	{InvoiceCatToll, []string{"通行费", "高速公路", "高速费", "通行日期"}},
 	{InvoiceSubExpress, []string{"快递", "邮寄", "顺丰", "中通", "圆通", "申通", "韵达", "邮政", "EMS", "邮费", "运单"}},
+	{InvoiceSubPhone, []string{"中国电信", "中国移动", "中国联通", "电信", "话费", "通信服务", "通信费"}},
 	{InvoiceSubReceipt, []string{"收据"}},
 	{InvoiceSubOffice, []string{
 		"办公", "文具", "耗材", "打印", "复印", "硒鼓", "墨盒", "纸张",
@@ -163,7 +218,7 @@ var miscRules = []struct {
 	}},
 }
 
-// ClassifyMiscInvoice 把一张「其它票据」判到办公费/快递费/收据类/其它发票。
+// ClassifyMiscInvoice 把一张「其它票据」判到办公费/快递费/收据类/电话费/其它。
 func ClassifyMiscInvoice(in invoiceClassifyInput) string {
 	for _, r := range miscRules {
 		if matchInBuckets(in, r.keywords...) {

@@ -124,6 +124,27 @@ function footerProbe() {
   }
 }
 
+/**
+ * 把列表滚到底直到行数不再增长（懒加载分页拉全）。
+ * 第 117-B12.2 轮：工具栏移除日期区间后列表默认全量（水费 46 条 / 电费 38 条），
+ * 不滚到底合计栏只统计已加载行（40 条），与全量合计不符。
+ */
+async function loadAllRows(page, timeoutMs = 40000) {
+  const start = Date.now()
+  let last = -1
+  while (Date.now() - start < timeoutMs) {
+    const n = await page.evaluate(() => {
+      const el = document.querySelector('.t-table__content')
+      if (el) el.scrollTop = el.scrollHeight
+      return document.querySelectorAll('.doc-list-view .t-table__content tbody tr').length
+    })
+    if (n > 0 && n === last) return n
+    last = n
+    await sleep(1200)
+  }
+  return last
+}
+
 async function waitFooterText(page, predicate, timeoutMs = 24000) {
   let last = null
   const start = Date.now()
@@ -200,11 +221,14 @@ async function run(width, height, tag) {
   if (cardBox) {
     await page.mouse.click(cardBox.x, cardBox.y)
     // 电费发票（能耗卡默认第一个子标签）
+    // 第 117-B12.2 轮：工具栏移除日期区间筛选后列表默认全量（电费 38 条），
+    // 合计栏口径随之从「近一月 2 条」变为全量，基线同步为全库合计。
+    await loadAllRows(page)
     let cur = await waitFooterText(page, (f) => f.visibleCount >= 1 && /合计/.test((f.texts || []).join('')))
     ok(`${tag} 电费发票底部仅 1 条合计栏`, cur && cur.visibleCount === 1,
       JSON.stringify(cur).slice(0, 240))
-    ok(`${tag} 电费发票合计栏数值正确（非空且含 404,511.28）`,
-      !!cur && cur.visibleCount === 1 && /404,511\.28/.test(cur.texts[0] || ''),
+    ok(`${tag} 电费发票合计栏数值正确（全量 38 条 · 12,494,508.53）`,
+      !!cur && cur.visibleCount === 1 && /12,494,508\.53/.test(cur.texts[0] || ''),
       cur ? (cur.texts[0] || '').slice(0, 100) : 'n/a')
 
     // 切水费发票
@@ -223,12 +247,13 @@ async function run(width, height, tag) {
     const clickedWater = await clickTab('水费')
     ok(`${tag} 可切换到水费发票`, clickedWater)
     if (clickedWater) {
-      cur = await waitFooterText(page, (f) => f.visibleCount === 1 && /3,283\.05/.test((f.texts || []).join('')))
+      await loadAllRows(page)
+      cur = await waitFooterText(page, (f) => f.visibleCount === 1 && /136,028\.12/.test((f.texts || []).join('')))
       ok(`${tag} 水费发票底部仅 1 条合计栏`, cur && cur.visibleCount === 1,
         JSON.stringify(cur).slice(0, 240))
       const wt = (cur && cur.texts && cur.texts[0]) || ''
-      ok(`${tag} 水费合计栏精确更新为水费（3,283.05 / 73.41 / 3,356.46）`,
-        /3,283\.05/.test(wt) && /73\.41/.test(wt) && /3,356\.46/.test(wt),
+      ok(`${tag} 水费合计栏精确更新为水费（全量 46 条 · 143,113.40 / 3,469.42 / 136,028.12）`,
+        /143,113\.40/.test(wt) && /3,469\.42/.test(wt) && /136,028\.12/.test(wt),
         wt.slice(0, 120))
       ok(`${tag} 水费合计栏无电费旧值残留（404,511.28）`,
         !/404,511\.28/.test(wt), wt.slice(0, 120))
@@ -237,15 +262,16 @@ async function run(width, height, tag) {
     const clickedGas = await clickTab('气费')
     ok(`${tag} 可切换到气费发票`, clickedGas)
     if (clickedGas) {
+      await loadAllRows(page)
       cur = await waitFooterText(page, (f) => {
         const t = (f.texts || []).join(' ')
-        return f.visibleCount === 1 && /合计/.test(t) && !/3,283\.05/.test(t)
+        return f.visibleCount === 1 && /27,209\.26/.test(t)
       })
       const gt = (cur && cur.texts && cur.texts[0]) || ''
       ok(`${tag} 气费发票底部仅 1 条合计栏`, cur && cur.visibleCount === 1,
         JSON.stringify(cur).slice(0, 240))
-      ok(`${tag} 气费合计栏无电费/水费旧值残留`,
-        !/404,511\.28/.test(gt) && !/3,283\.05/.test(gt), gt.slice(0, 120))
+      ok(`${tag} 气费合计栏精确更新为气费（全量 24 条 · 27,209.26）且无电费/水费旧值残留`,
+        /27,209\.26/.test(gt) && !/12,494,508\.53/.test(gt) && !/136,028\.12/.test(gt), gt.slice(0, 120))
     }
   }
   await page.screenshot({ path: `${SHOTS}/117b8-${tag}-list.png` })

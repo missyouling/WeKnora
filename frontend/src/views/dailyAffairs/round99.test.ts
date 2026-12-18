@@ -91,9 +91,8 @@ test('R99-7 卡片顺序：历史记录恒为最后一位（前端兜底排序�
 // ④ 历史记录：无搜索框 + 控件加宽 + 行点击详情抽屉
 // ---------------------------------------------------------------------------
 
-test('R99-8 历史记录删除搜索框，筛选控件全部加宽', () => {
-  assert.match(HIST, /:hide-search="true"/, '必须隐藏搜索框')
-  assert.doesNotMatch(HIST, /placeholder: '搜索文件名或归属分类'/, '搜索 spec 必须删除')
+test('R99-8 历史记录控件加宽（第 117-B12.2 轮恢复关键词搜索）', () => {
+  assert.match(HIST, /key: 'keyword', type: 'keyword'/, '历史记录必须有搜索框')
   // 加宽走 BusinessFilterBar 的 .bfs-select.is-wide（190px），由 spec.wide 驱动
   assert.match(HIST, /key: 'docType', type: 'select'[\s\S]{0,120}wide: true/, '归属分类必须 wide')
   // 第 114 轮：状态筛选已删除（状态已由两列 + 排序承担），不再要求它 wide

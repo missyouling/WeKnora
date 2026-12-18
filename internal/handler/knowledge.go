@@ -439,33 +439,55 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 		return
 	}
 
+	// 第 117-B12.2 轮：上传模式（仅插入 / 覆盖更新）。
+	//
+	// insert（默认）：命中重复走 409 duplicate_file（带 recovery 定位信息）；
+	// upsert：命中同文件时用新上传文件覆盖原记录（同一条 knowledge，换文件+重解析），
+	// 不产生第二份数据、不留孤儿源文件。
+	uploadMode := normalizeUploadMode(c.PostForm("upload_mode"))
+
 	// Create knowledge entry from the file
 	knowledge, err := h.kgService.CreateKnowledgeFromFile(ctx, kbID, file, metadata, enableMultimodel, customFileName, tagIDs, channel, processOverrides)
+	upsertReplaced := false
 	// Check for duplicate knowledge error
 	if err != nil {
 		if dupErr, ok := err.(*types.DuplicateKnowledgeError); ok {
-			if h.handleDuplicateKnowledgeError(c, dupErr, dupErr.Knowledge, "file") {
+			if uploadMode == UploadModeUpsert && dupErr.Knowledge != nil {
+				if replaced, rerr := h.replaceDuplicateForUpsert(ctx, dupErr.Knowledge, file, metadata); rerr == nil && replaced != nil {
+					knowledge, err = replaced, nil
+					upsertReplaced = true
+				} else if rerr != nil {
+					logger.Warnf(ctx, "upsert replace failed, fallback to duplicate 409: %v", rerr)
+				}
+			}
+			if !upsertReplaced && h.handleDuplicateKnowledgeError(c, dupErr, dupErr.Knowledge, "file") {
 				return
 			}
 		}
-		if h.handleDuplicateKnowledgeError(c, err, knowledge, "file") {
+		if err != nil {
+			if h.handleDuplicateKnowledgeError(c, err, knowledge, "file") {
+				return
+			}
+			if appErr, ok := errors.IsAppError(err); ok {
+				c.Error(appErr)
+				return
+			}
+			logger.ErrorWithFields(ctx, err, nil)
+			c.Error(errors.NewInternalServerError(err.Error()))
 			return
 		}
-		if appErr, ok := errors.IsAppError(err); ok {
-			c.Error(appErr)
-			return
-		}
-		logger.ErrorWithFields(ctx, err, nil)
-		c.Error(errors.NewInternalServerError(err.Error()))
-		return
 	}
 
-	logger.Infof(
-		ctx,
-		"Knowledge created successfully, ID: %s, title: %s",
-		secutils.SanitizeForLog(knowledge.ID),
-		secutils.SanitizeForLog(knowledge.Title),
-	)
+	if upsertReplaced {
+		logger.Infof(ctx, "Knowledge replaced by upsert, ID: %s", secutils.SanitizeForLog(knowledge.ID))
+	} else {
+		logger.Infof(
+			ctx,
+			"Knowledge created successfully, ID: %s, title: %s",
+			secutils.SanitizeForLog(knowledge.ID),
+			secutils.SanitizeForLog(knowledge.Title),
+		)
+	}
 	// 分类铁律：上传即持久化用户选择的发票分类。
 	// 为什么必须在**创建记录的第一时间**写：旧实现是 parse 完成后由前端另发一次
 	// PUT，而提取流程落库会把 custom_metadata 合并覆盖，两者竞态导致同批上传的
@@ -480,6 +502,13 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 			} else {
 				logger.Infof(ctx, "Persisted upload invoice category %q for knowledge %s", cat, knowledge.ID)
 			}
+		}
+	}
+	// 第 117-B12.2 轮：记录本次上传模式（upsert 时提取落库后清理同票号旧记录）。
+	if uploadMode == UploadModeUpsert {
+		mark, _ := json.Marshal(map[string]any{uploadModeMetaKey: UploadModeUpsert})
+		if err := h.kgService.SaveInvoiceCustomMetadata(ctx, knowledge.ID, types.JSON(mark)); err != nil {
+			logger.Warnf(ctx, "Failed to persist upload_mode for %s: %v", knowledge.ID, err)
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{

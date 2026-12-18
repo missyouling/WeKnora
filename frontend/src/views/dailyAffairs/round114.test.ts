@@ -27,9 +27,9 @@ test('R114-1 排序控件尺寸与同排控件一致（32 / 3px / 14px / 22）',
 test('R114-2 历史记录工具栏不再有「全部状态」下拉', () => {
   assert.ok(!/placeholder:\s*'全部状态'/.test(HIST), '仍存在「全部状态」筛选')
   assert.ok(!/'__all__'/.test(HIST), '仍存在 status 的 __all__ 取值')
-  // 保留下来的三件套
+  // 保留下来的控件（第 117-B12.2 轮：日期区间已移除，改为关键词搜索）
   assert.match(HIST, /placeholder: '全部来源'/)
-  assert.match(HIST, /type: 'date-range'/)
+  assert.match(HIST, /key: 'keyword', type: 'keyword'/)
   assert.match(HIST, /BusinessSortSelect/)
 })
 

@@ -308,3 +308,5 @@ Vue 3 会把声明过的 boolean prop 缺省规范成 `false`，两种形态无�
 3. **仅允许四件事**：零漂移（复刻结果与基准像素一致）、去冗余（删多余渐变/阴影/装饰）、保一致（同类元素同尺寸同间距）、防失真（不破坏控件尺寸与盒模型）。
 4. **作用域红线**：仅限 `frontend/src/views/dailyAffairs/` 与 `frontend/src/components/business/`（仅二开新增）；绝对禁止触碰原生页面、上游共享组件、`internal/` 上游 Go 代码与 `theme.css` 上游令牌。
 5. **调用留痕**：涉及 UI 复刻的交付报告必须写明「是否调用 / 拦截修正了哪些漂移项 / 双重门禁结果」三行，缺一不得签收。
+
+6. **UI 变更检测（第 117-B12.2 轮起强制，同步 AGENTS.md §5.6）**：改动前端 UI 文件（`frontend/src/views/dailyAffairs/**`、`frontend/src/components/business/**`）的轮次，交付前必须运行 `.workbuddy/skills/impeccable/scripts/impeccable detect --json --changed`，结果须为空数组 `[]`（有命中先修掉再交付），并把命令与结果写入交付报告。`impeccable` 随仓库共享（Apache 2.0）；`interface-design` 仅本地参考、不入库（`.gitignore` 排除）。

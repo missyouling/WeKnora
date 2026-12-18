@@ -96,13 +96,9 @@ test('R97-5 默认区间：前后端均为滚动最近一个月，清空可看�
     TABS.indexOf('export function cardCountOf'),
   )
   assert.doesNotMatch(monthFn, /\.toISOString\(/, '区间必须按本地日历算，不能被 UTC 偏移推回上月')
-  // 第 101 轮：默认区间改为「滚动最近一个月」
-  assert.match(INV, /const dateRange = ref<Array<string>>\(defaultRollingMonthRange\(\)\)/)
-  assert.match(INV, /dateRange\.value = defaultRollingMonthRange\(\)/, '切卡片回到滚动最近一个月')
-  // 切子标签**不**重置日期：同一卡片内四个标签是同一批数据的分区，用户常清空后逐个对账
-  const subTabFn = INV.slice(INV.indexOf('function onSubTabChange'), INV.indexOf('const onOverviewCardClick'))
-  assert.doesNotMatch(subTabFn, /dateRange\.value =/, '切子标签不得重置日期区间')
-  assert.match(INV, /date_range_all: !dateRange\.value\?\.length \? 1 : undefined/, '清空日期 = 看全部历史')
+  // 第 117-B12.2 轮：日期区间筛选已从工具栏移除（精简），列表恒带 date_range_all=1
+  assert.doesNotMatch(INV, /key: 'dateRange', type: 'date-range'/, '发票页不得再有日期区间筛选')
+  assert.match(INV, /date_range_all: 1/, '恒带 date_range_all=1 防后端注入默认近一月')
   assert.match(GO_LIST, /func defaultInvoiceMonthRange\(now time\.Time\)/)
   assert.match(GO_LIST, /c\.Query\("date_range_all"\) != "1"/)
 })
@@ -123,14 +119,12 @@ test('R97-6 历史列表：无操作列、无行内 ⋮，状态用 t-tag 语义
   assert.match(HIST, /data-hist-extract/)
 })
 
-test('R97-7 历史列表：上传起止日期 + 来源 + 状态，右侧字段 + 设置', () => {
-  // 第 99 轮：删除搜索框（历史记录只有几十份文件，搜索价值低于占位成本）
-  assert.doesNotMatch(HIST, /key: 'keyword'/, '搜索 spec 已按第 99 轮删除')
-  assert.match(HIST, /:hide-search="true"/, '必须显式隐藏搜索框')
-  // 日期占位符必须是数组（单字符串会被 TDesign 渲染成「上传开始 - 上传开始」）
-  assert.match(HIST, /key: 'dateRange', type: 'date-range', placeholders: \['上传开始', '上传结束'\]/)
+test('R97-7 历史列表：关键词搜索 + 来源 + 排序 + 设置（第 117-B12.2 轮：移除日期区间）', () => {
+  // 第 117-B12.2 轮：历史记录新增关键词搜索、移除日期区间筛选（工具栏精简）
+  assert.match(HIST, /key: 'keyword', type: 'keyword'/, '历史记录必须有搜索框')
+  assert.doesNotMatch(HIST, /key: 'dateRange', type: 'date-range'/, '历史记录不得再有日期区间')
   assert.match(HIST, /key: 'docType', type: 'select'/)
-  assert.match(HIST, /:show-refresh="false"/, '历史记录无刷新按钮')
+  assert.match(HIST, /BusinessSortSelect/, '保留排序下拉')
   assert.match(HIST, /settings-text="设置"/)
   assert.match(HIST, /:columns="columnDefs"/, '字段按钮由列定义驱动')
   // 第 100 轮：历史记录设置改用卡片设置抽屉（与其它卡片 100% 同款，
@@ -223,7 +217,7 @@ test('R97-14 历史表头形态：第 102 轮改为内部滚动 + sticky-header�
   assert.match(GO_MIG2, /backfillInvoiceHistoryLabels/, '老库需要幂等回填中文标签')
 })
 
-test('R97-15 开票日期占位符为起/止两段（不再重复同一文案）', () => {
-  assert.match(INV, /placeholders: \['开票开始', '开票结束'\]/)
+test('R97-15 开票日期占位符为起/止两段（第 117-B12.2 轮起该筛选器已移除）', () => {
+  // 日期区间筛选已从发票页移除；中台组件仍保留占位符数组能力（其它模块用）
   assert.match(read('./BusinessFilterBar.vue'), /f\.placeholders\?\.length === 2 \? f\.placeholders/)
 })

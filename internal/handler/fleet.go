@@ -127,6 +127,14 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 			logger.Infof(ctx, "invoice rename migrate114: scanned=%d renamed=%d skipped=%d",
 				st.Scanned, st.Renamed, st.Skipped)
 		}
+		// 第 117-B12.2 轮：存量发票纠偏（气费错分/水费误判通行费/购销方粘连截断 + 展示名重算）。
+		// 排在 114 之后：先有规范名，再按纠偏后的分类重算名字（仅改仍含错分类词的名字）。
+		if st, err := h.DaFixInvoice117B122(ctx); err != nil {
+			logger.Warnf(ctx, "invoice fix 117b122 failed: %v", err)
+		} else if st.CategoryFixed > 0 || st.PartyCleaned > 0 || st.TitleFixed > 0 {
+			logger.Infof(ctx, "invoice fix 117b122: scanned=%d category_fixed=%d party_cleaned=%d title_fixed=%d",
+				st.Scanned, st.CategoryFixed, st.PartyCleaned, st.TitleFixed)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()

@@ -36,12 +36,11 @@ test('R101-1 存在 defaultRollingMonthRange，且按「目标月最大天数」
   assert.doesNotMatch(TABS, /\.toISOString\(/)
 })
 
-test('R101-2 发票管理改用 defaultRollingMonthRange（不再用自然月）', () => {
-  assert.match(INV, /defaultRollingMonthRange/)
-  assert.doesNotMatch(INV, /dateRange = ref<Array<string>>\(defaultMonthRange\(\)\)/,
-    '默认区间必须换成滚动最近一个月')
-  // 切卡片仍回到滚动最近一个月
-  assert.match(INV, /dateRange\.value = defaultRollingMonthRange\(\)/)
+test('R101-2 发票管理日期区间筛选已移除（第 117-B12.2 轮工具栏精简）', () => {
+  // 日期区间筛选从工具栏移除，列表恒带 date_range_all=1 防后端注入默认区间
+  assert.doesNotMatch(INV, /dateRange = ref<Array<string>>/, '发票页不得再有日期区间 ref')
+  assert.doesNotMatch(INV, /key: 'dateRange', type: 'date-range'/, '发票页不得再有日期区间筛选器')
+  assert.match(INV, /date_range_all: 1/, '列表请求恒带 date_range_all=1')
 })
 
 // ---------------------------------------------------------------------------

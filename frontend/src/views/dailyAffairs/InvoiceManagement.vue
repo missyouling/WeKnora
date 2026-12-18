@@ -585,7 +585,7 @@ import InvoiceTransferDialog from './InvoiceTransferDialog.vue'
 import InvoiceAnalyticsPanel from './InvoiceAnalyticsPanel.vue'
 import type { AnalyticsContextSnapshot } from '@/components/business/analytics/useAnalyticsWorkspace'
 import {
-  HISTORY_CARD_KEY, DEFAULT_CARD_KEY, defaultRollingMonthRange,
+  HISTORY_CARD_KEY, DEFAULT_CARD_KEY,
   useInvoiceCards, cardOfCards, cardCountOfCards, cardKeyOfCategoryIn, defaultCategoryOfCards,
 } from './invoiceCards'
 import {
@@ -1049,8 +1049,6 @@ function switchCard(key: string) {
   }
   activeSubTab.value = defaultCategoryOfCards(invoiceCards.value, next)
   filterInvoiceType.value = activeSubTab.value
-  // 切卡片默认回到"当月"——这是本轮的性能与可读性主诉求（历史月份可手动改/清空）
-  dateRange.value = defaultRollingMonthRange()
 }
 
 /**
@@ -1071,9 +1069,11 @@ function onAnalyticsDrill(payload: {
   // ① 提取异常 → 切历史记录并按文件名搜索
   if (payload.history) {
     activeCard.value = HISTORY_CARD_KEY
-    // 历史面板自带搜索框，通过关键字轴带入
-    keyword.value = payload.keyword || ''
-    MessagePlugin.success(payload.keyword ? `已在历史记录中搜索「${payload.keyword}」` : '已跳转至历史记录')
+    // 第 117-B12.2 轮：历史面板恢复搜索框，通过其暴露的 setKeyword 带入关键词
+    // （页面级 keyword ref 属于业务列表，不是历史面板的搜索框）。
+    const kw = payload.keyword || ''
+    nextTick(() => historyPanelRef.value?.setKeyword?.(kw))
+    MessagePlugin.success(kw ? `已在历史记录中搜索「${kw}」` : '已跳转至历史记录')
     return
   }
 
@@ -1102,17 +1102,12 @@ function onAnalyticsDrill(payload: {
     filterInvoiceType.value = payload.category
   }
 
-  // ④ 日期范围：只有明确指定月份才限定；否则**清空**。
-  //
-  // 供应商穿透常常发生在历史月份，被「近一月」挡住就是空表。
-  // 清空后由用户自己收窄，比猜一个区间更可靠。
+  // 第 117-B12.2 轮：日期区间筛选已移除；穿透按月份时写入所属期筛选（periodMonth）。
+  // 无月份（供应商/关键词穿透）时清空所属期，避免被上一次的所属期挡住成空表。
   if (payload.month) {
-    const y = new Date().getFullYear()
-    const mm = String(payload.month).padStart(2, '0')
-    const lastDay = new Date(y, payload.month, 0).getDate()
-    dateRange.value = [`${y}-${mm}-01`, `${y}-${mm}-${String(lastDay).padStart(2, '0')}`]
+    periodMonth.value = `${new Date().getFullYear()}-${String(payload.month).padStart(2, '0')}`
   } else if (payload.seller || payload.keyword) {
-    dateRange.value = []
+    periodMonth.value = ''
   }
 
   // ⑤ 供应商 / 票号 → 填搜索框
@@ -1669,8 +1664,6 @@ function onSubTabChange(v: any) {
 // 工具栏「更多操作」：字段配置 / 提取规则设置 / 删除历史
 const taxRateFilter = ref<number | string>('')
 const taxRateOptions = ref<Array<{ value: string | number; label: string }>>([])
-// 第 97 轮：全发票卡片默认「当月开票日期」。清空后看全部历史（接口带 date_range_all）
-const dateRange = ref<Array<string>>(defaultRollingMonthRange())
 // 第 117-B12 轮：所属期筛选（YYYY-MM 单月；后端同时支持 period_from / period_to 区间）
 const periodMonth = ref('')
 
@@ -1687,7 +1680,6 @@ const filterState = computed<FilterState>({
     keyword: keyword.value,
     invoiceType: filterInvoiceType.value,
     taxRate: taxRateFilter.value,
-    dateRange: dateRange.value,
     periodMonth: periodMonth.value,
     // 展开动态键，BusinessFilterBar 按 spec.key 直接读写
     ...fieldFilterValues.value,
@@ -1696,7 +1688,6 @@ const filterState = computed<FilterState>({
     keyword.value = String(v?.keyword ?? '')
     filterInvoiceType.value = String(v?.invoiceType ?? '')
     taxRateFilter.value = v?.taxRate ?? ''
-    dateRange.value = Array.isArray(v?.dateRange) ? v.dateRange : []
     periodMonth.value = String(v?.periodMonth ?? '')
     fieldFilterValues.value = pickFieldFilterValues(v || {})
   },
@@ -1714,7 +1705,7 @@ const filterFields = computed<FilterFieldSpec[]>(() => [
   ...(isTollCard.value
     ? [{ key: 'taxRate', type: 'select' as const, placeholder: '税率筛选', icon: 'percent', options: taxRateOptions.value }]
     : []),
-  { key: 'dateRange', type: 'date-range', placeholders: ['开票开始', '开票结束'], icon: 'time' },
+  // 第 117-B12.2 轮：移除「开票开始-开票结束」日期区间筛选（工具栏精简）
   // 第 117-B12 轮：按所属期筛选（月粒度单控件 —— 1280 下两个起止控件会把工具栏挤溢出）
   { key: 'periodMonth', type: 'month' as const, placeholder: '所属期', clearable: true },
 ])
@@ -2185,11 +2176,8 @@ const loadFiles = async (reset = false) => {
         ? knownCats.join(',') : undefined,
       tax_rate: taxRateFilter.value === '' || taxRateFilter.value === null || taxRateFilter.value === undefined
         ? undefined : Number(taxRateFilter.value),
-      date_from: dateRange.value?.[0] || undefined,
-      date_to: dateRange.value?.[1] || undefined,
-      // 用户清空日期框 = 要看全部历史。后端默认当月，必须显式告知不要注入默认区间
-      // （否则「清空后还是只有本月」，被当成筛选失灵）。
-      date_range_all: !dateRange.value?.length ? 1 : undefined,
+      // 第 117-B12.2 轮：日期区间筛选已移除；恒带 date_range_all=1 防后端注入默认近一月
+      date_range_all: 1,
       // 第 117-B12 轮：所属期筛选（单月 → 区间两端同值）
       period_from: periodMonth.value || undefined,
       period_to: periodMonth.value || undefined,
@@ -2698,7 +2686,7 @@ const {
   scope: 'invoice',
   // 传入当前细分分类：自动提取（轮询）此前不带 cert_type，后端只能靠票面推断，
   // 推断结果不在启用列表时就降级成「其它票据」，覆盖了用户上传时选择的分类。
-  extractFn: (kid, fileId) => extractBusinessDocument(kid, fileId, 'invoice', filterInvoiceType.value || undefined),
+  extractFn: (kid, fileId) => extractBusinessDocument(kid, fileId, 'invoice'),
   onPendingFiles: (files) => {
     // 状态条展示所有「进行中」文件：不仅新上传待解析/待提取的文件，也包括
     // 已产生发票行、正处于「重新解析/重新提取」中的文件（重解/重提选中的记录
@@ -3159,7 +3147,7 @@ const onDetailReExtract = async () => {
   const r = currentRow.value
   if (!r?.knowledgeId) return
   try {
-    await extractBusinessDocument(kbId.value, r.knowledgeId, 'invoice', filterInvoiceType.value || undefined)
+    await extractBusinessDocument(kbId.value, r.knowledgeId, 'invoice')
     MessagePlugin.success('已提交重新提取')
     detailVisible.value = false
     loadFiles(true)
@@ -3286,7 +3274,7 @@ const handleExtractOnly = async () => {
     for (const kid of ids) {
       extractFailed.value.delete(kid)
       try {
-        await extractBusinessDocument(kbId.value, kid, 'invoice', filterInvoiceType.value || undefined)
+        await extractBusinessDocument(kbId.value, kid, 'invoice')
         ok++
       } catch (e: unknown) {
         if (isExtractInProgress(e)) { conflict++; continue }
@@ -3369,7 +3357,7 @@ const handleReExtract = async () => {
       try {
         // 携带当前细分分类：锚定同文件多页发票的类型，避免缺 fleet_cert_type
         // 的历史文件被降级成「其它票据」
-        await extractBusinessDocument(kbId.value, kid, 'invoice', filterInvoiceType.value || undefined)
+        await extractBusinessDocument(kbId.value, kid, 'invoice')
         ok++
       } catch (e: unknown) {
         // 409 = 后端 extractMu 判定该文件正被提取（另一标签/请求在途），
@@ -3804,8 +3792,6 @@ onMounted(() => {
     routeQueryCategory = route.query.type
     filterInvoiceType.value = routeQueryCategory
   }
-  // 第 97 轮：默认「当月开票日期」（清空后看全部历史）
-  dateRange.value = defaultRollingMonthRange()
   if (route.query.failed === '1') activeCard.value = HISTORY_CARD_KEY
   loadKb()
   // 第 107 轮补漏：卡片列表必须**显式**加载。

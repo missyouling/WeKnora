@@ -239,8 +239,8 @@ test('R117B3-14 页面穿透：先 switchCard 再覆盖子标签（不被默认�
   const idxSwitch = fn.indexOf('switchCard(cardKey)')
   const idxSub = fn.indexOf('activeSubTab.value = payload.category')
   assert.ok(idxSwitch > 0 && idxSub > idxSwitch, '子标签覆盖必须放在 switchCard 之后（否则被默认值重置）')
-  // 供应商穿透必须清空日期（否则被近一月挡住 → 空表）
-  assert.match(fn, /dateRange\.value = \[\]/, '供应商/关键词穿透必须清空日期范围')
+  // 第 117-B12.2 轮：日期区间筛选已移除；供应商/关键词穿透清空所属期（否则被所属期挡住 → 空表）
+  assert.match(fn, /periodMonth\.value = ''/, '供应商/关键词穿透必须清空所属期')
 })
 
 // ---------------------------------------------------------------------------

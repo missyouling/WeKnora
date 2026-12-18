@@ -58,7 +58,9 @@ func isTollInvoice(in tollFixInput) bool {
 		}
 	}
 	for _, r := range in.Remarks {
-		if strings.Contains(r, "通行日期") {
+		// 第 117-B12.2 轮：先清掉「通行日期起:;」这类空占位模板再判，
+		// 否则水费/电费票的备注模板会被误认成通行费强特征。
+		if strings.Contains(sanitizeClassifyText(r), "通行日期") {
 			return true
 		}
 	}

@@ -15,6 +15,18 @@
         <span class="fu-target-value">{{ lockedTypeName || certTypeName || '--' }}</span>
       </div>
 
+      <!-- 第 117-B12.2 轮：上传模式（仅插入 / 覆盖更新）。
+           仅发票 scope 显示：覆盖更新 = 命中同文件/同票号时用新文件覆盖原记录，
+           不产生第二份数据；仅插入 = 命中重复只提示已有记录的归属分类/文件名/开票日期。 -->
+      <div v-if="isInvoice" class="fu-mode-row" data-upload-mode-row>
+        <span class="fu-mode-label">上传模式</span>
+        <t-radio-group v-model="uploadMode" variant="default-filled" size="small" data-upload-mode-group>
+          <t-radio-button value="insert" data-upload-mode-insert>仅插入（跳过重复）</t-radio-button>
+          <t-radio-button value="upsert" data-upload-mode-upsert>覆盖更新</t-radio-button>
+        </t-radio-group>
+        <span class="fu-mode-hint">{{ uploadMode === 'upsert' ? '命中重复时用新文件覆盖原记录' : '命中重复时跳过并提示已有记录位置' }}</span>
+      </div>
+
       <!-- 拖拽/点击选择区 -->
       <div class="fu-dropzone" :class="{ 'fu-dropzone--over': dragOver }" @click="pickFiles"
         @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="onDrop">
@@ -151,6 +163,8 @@ interface UpTask {
    * `props.defaultType`。这是「在哪传就落在哪」的唯一保证。
    */
   targetCategory: string
+  /** 第 117-B12.2 轮：入队瞬间固化的上传模式（insert 仅插入 / upsert 覆盖更新） */
+  uploadMode: 'insert' | 'upsert'
 }
 
 /** 工具栏实时进度项：stage 对应任务阶段 */
@@ -161,6 +175,8 @@ export interface UploadProgressItem {
 }
 
 const selectedType = ref('')
+// 第 117-B12.2 轮：上传模式（仅插入 / 覆盖更新），随每次上传请求以 upload_mode 提交。
+const uploadMode = ref<'insert' | 'upsert'>('insert')
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const dragOver = ref(false)
 const tasks = ref<UpTask[]>([])
@@ -293,6 +309,7 @@ function addFiles(files: File[]) {
       progress: 0,
       targetScope,
       targetCategory,
+      uploadMode: uploadMode.value,
     })
   }
   startQueued()
@@ -393,6 +410,8 @@ async function runTask(t: UpTask) {
         file: t.file,
         ...(certType ? { invoice_category: certType } : {}),
         ...(scope ? { fleet_scope: scope } : {}),
+        // 第 117-B12.2 轮：上传模式随请求提交（insert 仅插入 / upsert 覆盖更新）
+        ...(isInvoice.value ? { upload_mode: t.uploadMode } : {}),
       }, (ev: any) => {
         if (ev?.total) t.progress = Math.round((ev.loaded / ev.total) * 100)
       })
@@ -563,14 +582,19 @@ async function handleDuplicateUpload(t: UpTask, recovery: any, existingId: strin
     return
   }
 
-  // ② 库中文件已有正常票据 → 提示当前分类/开票日期 + 手动重新提取入口
-  const cat = recovery?.category ? `（分类：${recovery.category}` : ''
-  const date = recovery?.invoice_date ? `，开票日期：${recovery.invoice_date}` : ''
+  // ② 库中文件已有正常票据 → 提示当前分类/文件名/开票日期/所属期 + 手动重新提取入口
+  // 第 117-B12.2 轮：重复提示必须给出「归属分类 + 文件名 + 开票日期/所属期」，
+  // 否则用户只知道「重复」却不知道去哪找（幽灵重复的直接修复）。
+  const cat = recovery?.category ? `分类：${recovery.category}` : ''
+  const fname = recovery?.file_name ? `文件：${recovery.file_name}` : ''
+  const date = recovery?.invoice_date ? `开票日期：${recovery.invoice_date}` : ''
+  const period = recovery?.accounting_period ? `所属期：${recovery.accounting_period}` : ''
+  const meta = [cat, fname, date, period].filter(Boolean).join('，')
   const count = Number(recovery?.invoice_count || 0)
-  const tail = cat || date ? `${cat}${date}）` : ''
   if (recovery?.normal) {
     t.status = 'duplicate'
-    t.msg = `知识库中已有相同文件${count ? `（已提取 ${count} 张` : '（已提取'}${tail}，可在列表中查看或重新提取`
+    const head = count ? `知识库中已有相同文件（已提取 ${count} 张` : '知识库中已有相同文件（已提取'
+    t.msg = `${head}${meta ? `，${meta}` : ''}），可在列表中查看或重新提取`
     if (existingId) savePending(existingId, scope, certType)
     return
   }
@@ -762,6 +786,17 @@ onBeforeUnmount(() => {
   color: var(--td-brand-color);
   font-weight: 500;
 }
+
+/* 第 117-B12.2 轮：上传模式（仅插入 / 覆盖更新）一行，与「上传至」同款克制排版 */
+.fu-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: var(--app-text-md);
+}
+.fu-mode-label { color: var(--td-text-color-secondary); white-space: nowrap; }
+.fu-mode-hint { color: var(--td-text-color-placeholder); font-size: var(--app-text-sm); white-space: nowrap; }
 
 .fu-dropzone {
   display: flex;

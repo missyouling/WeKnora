@@ -36,7 +36,7 @@
            也就是「正在解析/提取 N 个文件」，正是历史页需要的语义。 -->
       <StandardParseStatusBar :progress="[]" :pending-files="historyStatusBarFiles" />
     </div>
-    <BusinessFilterBar v-model="filterState" :fields="filterFields" :hide-search="true"
+    <BusinessFilterBar v-model="filterState" :fields="filterFields"
       :columns="columnDefs" :visible-keys="visibleKeys" :selected-count="selectedKeys.length"
       settings-text="设置" class="hist-filter-bar"
       @columns-change="onVisibleKeysChange" @reset-columns="resetColumns"
@@ -215,7 +215,6 @@ import BusinessSplitDetailDrawer from './BusinessSplitDetailDrawer.vue'
 import PrintPreviewDialog from './PrintPreviewDialog.vue'
 import { generateCatalogPdf } from './useCatalogPdf'
 import { buildFootRow, footSpanOf, type SummaryColumn } from './listSummary'
-import { defaultRollingMonthRange } from './invoiceSubTabs'
 import { isExtractInProgress } from '@/composables/extractConflict'
 import { formatExtractErrorMessage } from './extractErrorMessage'
 import { refreshUploadHistory, useUploadHistoryScope } from '@/composables/useUploadHistoryFiles'
@@ -511,7 +510,7 @@ const footSpan = computed(() => footSpanOf(summaryColumns.value))
 // 第 114 轮：移除「全部状态」筛选 —— 状态已有独立的「解析状态 / 提取状态」两列
 // 且可在表头排序，再放一个下拉只是重复入口，还把工具栏挤成两段。
 const filterState = ref<FilterState>({
-  keyword: '', dateRange: [...defaultRollingMonthRange()], docType: '',
+  keyword: '', docType: '',
 })
 
 const docTypeOptions = computed(() => {
@@ -538,7 +537,8 @@ const docTypeOptions = computed(() => {
   return [{ label: '全部来源', value: '' }, ...rest]
 })
 const filterFields = computed<FilterFieldSpec[]>(() => [
-  { key: 'dateRange', type: 'date-range', placeholders: ['上传开始', '上传结束'] },
+  // 第 117-B12.2 轮：历史记录新增关键词搜索（文件名 / 归属分类 / 异常说明），移除日期区间筛选。
+  { key: 'keyword', type: 'keyword', placeholder: '搜索文件名 / 归属分类 / 异常说明' },
   // 第 115 轮：下拉自带「全部来源」选项，再挂一个 × 清空按钮只是重复入口，
   // 且会让工具栏出现「× + 箭头」两个图标（视觉噪音）→ clearable: false。
   // wide：选项是「通行费发票（1616）」这类长文案，140px 会截成「通行费发...」。
@@ -551,16 +551,12 @@ const sortValue = ref(HISTORY_SORT_DEFAULT)
 const filteredRows = computed(() => {
   const st = filterState.value
   const kw = String(st.keyword || '').trim().toLowerCase()
-  const range = Array.isArray(st.dateRange) ? st.dateRange : []
   const docType = String(st.docType || '')
   const kept = rows.value.filter((r) => {
     if (docType && r.docType !== docType) return false
-    if (range.length === 2 && range[0] && range[1]) {
-      const day = r.createdAt.slice(0, 10)
-      if (!day || day < String(range[0]) || day > String(range[1])) return false
-    }
     if (kw) {
-      const hay = `${r.title} ${r.fileName} ${r.docType}`.toLowerCase()
+      // 第 117-B12.2 轮：历史记录关键词搜索覆盖 文件名 / 归属分类 / 异常说明
+      const hay = `${r.title} ${r.fileName} ${r.docType} ${r.errorNote}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
@@ -1132,6 +1128,13 @@ function onFleetCategoriesChanged() {
 }
 onMounted(() => {
   window.addEventListener('fleet-categories-changed', onFleetCategoriesChanged)
+})
+// 第 117-B12.2 轮：历史记录恢复了搜索框，分析页「提取异常」穿透按文件名搜索时
+// 需要把关键词带进历史面板的搜索框（此前 hide-search 时代靠页面级 keyword ref）。
+defineExpose({
+  setKeyword: (kw: string) => {
+    filterState.value = { ...filterState.value, keyword: String(kw || '') }
+  },
 })
 onBeforeUnmount(() => {
   window.removeEventListener('fleet-categories-changed', onFleetCategoriesChanged)

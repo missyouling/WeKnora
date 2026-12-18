@@ -33,13 +33,10 @@ const code = (src: string) => src
 // 一、历史记录：默认区间 / 全量加载 / 合计行 / 9 列字段
 // ===========================================================================
 
-test('R102-1 历史记录默认筛选 = 滚动最近一个月（清空可查全量）', () => {
-  assert.match(HIST, /dateRange:\s*\[\.\.\.defaultRollingMonthRange\(\)\]/,
-    '初始 dateRange 必须是滚动最近一个月')
-  assert.match(HIST, /import \{ defaultRollingMonthRange \} from '\.\/invoiceSubTabs'/,
-    '必须复用发票业务页的同一实现，不得自算')
-  // 旧的「空数组 = 全量」默认会让首屏堆 266 条
-  assert.doesNotMatch(HIST, /dateRange:\s*\[\]/)
+test('R102-1 历史记录筛选已改为关键词搜索（第 117-B12.2 轮移除日期区间）', () => {
+  // 历史记录默认全量 + 关键词搜索；日期区间筛选已移除
+  assert.doesNotMatch(HIST, /dateRange/, '历史记录不得再有日期区间')
+  assert.match(HIST, /key: 'keyword', type: 'keyword'/, '历史记录必须有搜索框')
 })
 
 test('R102-2 取消 20 条硬截断，渲染全部匹配行', () => {
