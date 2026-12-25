@@ -388,7 +388,7 @@
          （模板解析失败 → dev server 返回 500，整页白屏，本轮真机踩过）。 -->
     <InvoiceCardSettingsDrawer v-model:visible="invoiceSettingsVisible" :kb-id="kbId || ''"
       :card="settingsCard" :active-category="settingsCategory"
-      @saved="() => reloadColumns(true)" @cards-changed="() => reloadInvoiceCards(true)"
+      @saved="onInvoiceSettingsSaved" @cards-changed="() => reloadInvoiceCards(true)"
       @width-preview="onSettingsWidthPreview" />
 
     <!-- 第 115 轮任务 6：批量转移归属分类弹窗。
@@ -2448,6 +2448,19 @@ const loadTypeOptions = async () => {
 // 列表列以「普通发票」分类字段为底稿（切换任意类型后列表样式统一），
 // 但列宽/默认表头/remarkPart 片段跟随当前选中分类（六同步：当前分类的 subs 优先）。
 const lastColType = ref('')
+/**
+ * 第 117-B12.3 轮：设置抽屉保存后的统一刷新。
+ *
+ * 除列定义（reloadColumns）外，必须同时刷新列表与概览：
+ * 切换「所属期取上月」开关会由后端批量重算该分类未锁定记录的所属期，
+ * 只刷列定义会让用户看到旧所属期，误以为开关「没生效」。
+ */
+const onInvoiceSettingsSaved = () => {
+  void reloadColumns(true)
+  void loadFiles(true)
+  void loadInvoiceOverview()
+}
+
 const reloadColumns = async (force = false) => {
   try {
     // 第 98 轮：卡片与分类是同一次加载的两个视图 —— 先保证卡片集合就绪，

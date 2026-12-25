@@ -135,6 +135,13 @@ func (h *FleetHandler) StartFleetBackfillTasks(ctx context.Context) {
 			logger.Infof(ctx, "invoice fix 117b122: scanned=%d category_fixed=%d party_cleaned=%d title_fixed=%d",
 				st.Scanned, st.CategoryFixed, st.PartyCleaned, st.TitleFixed)
 		}
+		// 第 117-B12.3 轮：每分类「所属期取上月」初始种子 + 存量所属期对齐（一次性，不改分类归属）。
+		if st, err := h.DaSeedInvoiceAPPrevMonth117B123(ctx); err != nil {
+			logger.Warnf(ctx, "invoice AP seed 117b123 failed: %v", err)
+		} else if !st.AlreadyRun {
+			logger.Infof(ctx, "invoice AP seed 117b123: categories=%d rows=%d prev_on=%d",
+				st.Categories, st.Rows, st.PrevOn)
+		}
 		// 注：**不再**从发票库派生台账（第 29 轮明确取消跨库同步）。
 		// 加油充电 / 路桥费是独立手工台账，数据由用户录入或上传票据提取。
 	}()
@@ -1153,6 +1160,38 @@ func invoiceDefaultStandardSubs() []types.FleetCategorySub {
 		{Name: "fileName", Label: "文件名", Enabled: true, IsDefault: false, DataType: "text"},
 	}
 	markBuiltinFields(subs, invoiceSystemFields)
+	// 第 117-B12.3 轮：所属期是系统强制字段（类型恒定 month、内置锁定），
+	// markBuiltinFields 只认 invoiceSystemFields 三件套，这里单独把它标回内置。
+	for i := range subs {
+		if subs[i].Name == "accounting_period" {
+			subs[i].Builtin = true
+			subs[i].DataType = "month"
+			if strings.TrimSpace(subs[i].Label) == "" {
+				subs[i].Label = "所属期"
+			}
+		}
+	}
+	return subs
+}
+
+// ensureInvoiceAccountingPeriodSub 保证发票分类 subs 必含「所属期」且类型恒为 month。
+//
+// 第 117-B12.3 轮：全分类强制统一 month，杜绝快递费/其它等分类下所属期被保存成 text。
+func ensureInvoiceAccountingPeriodSub(subs []types.FleetCategorySub) []types.FleetCategorySub {
+	found := false
+	for i := range subs {
+		if strings.TrimSpace(subs[i].Name) == "accounting_period" {
+			subs[i].DataType = "month"
+			subs[i].Builtin = true
+			if strings.TrimSpace(subs[i].Label) == "" {
+				subs[i].Label = "所属期"
+			}
+			found = true
+		}
+	}
+	if !found {
+		subs = append(subs, invoiceAccountingPeriodSub)
+	}
 	return subs
 }
 
@@ -1264,6 +1303,7 @@ func (h *FleetHandler) CreateFleetCategory(c *gin.Context) {
 			req.Subs = invoiceDefaultStandardSubs()
 		}
 		req.Subs = ensureInvoiceSystemFields(req.Subs)
+		req.Subs = ensureInvoiceAccountingPeriodSub(req.Subs)
 		// 明细子列去重（同义键 tax/tax_amount、price/unit_price… 只留一条）
 		req.Subs, _ = normalizeInvoiceCategorySubs(req.Scope, req.Subs)
 	}
@@ -1297,6 +1337,9 @@ var fleetSubDataTypes = map[string]bool{
 	// 白名单漏了它会被静默降级成 text —— 真机表现「责任限额的金额显示为单行文本」。
 	"amount": true,
 	"date": true, "array": true, "items": true,
+	// 第 117-B12.3 轮：月份类型。白名单漏了 month 会把「所属期」静默降级成 text ——
+	// 真机表现「字段定义里选的是月份，保存重开变回单行文本且灰显锁死」。
+	"month": true,
 	// 第 108 轮：枚举。白名单漏了它会被静默降级成 text ——
 	// 真机表现「字段定义里选的是枚举，保存刷新后变回单行文本，选项却还在」。
 	"enum": true,
@@ -1382,7 +1425,7 @@ func (h *FleetHandler) UpdateFleetCategory(c *gin.Context) {
 	// 日常事务业务 scope 分类使用全局 tenant_id=0 配置，不按 tenant 隔离（与 List 口径一致）
 	var existing types.FleetCategory
 	// 需要原名字做改名判定与传播起点，一并查出来
-	if err := h.db.WithContext(ctx).Select("scope", "name").Where("id = ? AND deleted_at IS NULL", id).First(&existing).Error; err != nil {
+	if err := h.db.WithContext(ctx).Select("scope", "name", "accounting_period_prev_month").Where("id = ? AND deleted_at IS NULL", id).First(&existing).Error; err != nil {
 		c.Error(errors.NewNotFoundError("分类不存在"))
 		return
 	}
@@ -1424,10 +1467,17 @@ func (h *FleetHandler) UpdateFleetCategory(c *gin.Context) {
 		"updated_at": now,
 	}
 	var reqRaw struct {
-		Enabled *bool `json:"enabled"`
+		Enabled                   *bool `json:"enabled"`
+		AccountingPeriodPrevMonth *bool `json:"accounting_period_prev_month"`
 	}
 	if err := json.Unmarshal(bodyBytes, &reqRaw); err == nil && reqRaw.Enabled != nil {
 		updates["enabled"] = *reqRaw.Enabled
+	}
+	// 第 117-B12.3 轮：每分类「所属期取上月」开关，只在请求体显式带上时更新。
+	apChanged := false
+	if existing.Scope == "invoice" && reqRaw.AccountingPeriodPrevMonth != nil {
+		updates["accounting_period_prev_month"] = *reqRaw.AccountingPeriodPrevMonth
+		apChanged = *reqRaw.AccountingPeriodPrevMonth != existing.AccountingPeriodPrevMonth
 	}
 	if req.Name != "" {
 		updates["name"] = req.Name
@@ -1485,6 +1535,24 @@ func (h *FleetHandler) UpdateFleetCategory(c *gin.Context) {
 		logger.Errorf(ctx, "update fleet category failed: %v", err)
 		c.Error(errors.NewInternalServerError("update category failed: " + err.Error()))
 		return
+	}
+	// 第 117-B12.3 轮：切换「所属期取上月」后同步重算该分类未锁定票的所属期，
+	// 并失效分析蓝图缓存（保留固定卡片），切回列表/分析立即生效。
+	if apChanged && existing.Scope == "invoice" {
+		finalName := existing.Name
+		if req.Name != "" {
+			finalName = req.Name
+		}
+		flag := false
+		if reqRaw.AccountingPeriodPrevMonth != nil {
+			flag = *reqRaw.AccountingPeriodPrevMonth
+		}
+		if n, rerr := recalculateInvoiceAPForCategory(ctx, h.db, finalName, flag); rerr != nil {
+			logger.Warnf(ctx, "recalc AP after switch failed (%s): %v", finalName, rerr)
+		} else {
+			logger.Infof(ctx, "recalc AP after switch: category=%s prev=%v rows=%d", finalName, flag, n)
+		}
+		invalidateInvoiceAnalyticsBlueprintCache(ctx, h.db)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "已保存"})
 }

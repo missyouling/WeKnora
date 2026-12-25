@@ -321,37 +321,44 @@ const analyticsCategoryExprSQL = `COALESCE(NULLIF(k.custom_metadata->>'invoice_c
 // analyticsAccountingPeriodShapeSQL 是所属期的合法形状（YYYY-MM，01–12）。
 const analyticsAccountingPeriodShapeSQL = `'^[0-9]{4}-(0[1-9]|1[0-2])$'`
 
-// analyticsEffectiveDateSQL 返回「分析归属日期」SQL 表达式（第 117-B12.1 轮：全分类统一前一月）。
+// analyticsEffectiveDateSQL 返回「分析归属日期」SQL 表达式（第 117-B12.3 轮：每分类可配置）。
 //
 // 取值优先级：
 //  1. **accounting_period 合法**（YYYY-MM）→ 直接作为归属月（映射为 YYYY-MM-01），
 //     绝不二次回退（已回填或用户手改的值优先）。
-//  2. accounting_period 为空/非法 → 兜底：全部分类统一按开票日期**上一月**
-//     （与后端 DefaultAccountingPeriod 同口径；跨年 2026-01 → 2025-12）。
-//     第 117-B12 轮之前只有水/电/气费回退、其余当月，导致油费/通行费等分类
-//     的归属月与所属期不一致。
+//  2. accounting_period 为空/非法 → 兜底：实时读取该分类的
+//     fleet_categories.accounting_period_prev_month：
+//       true  → 开票日期上一月（跨年 2026-01 → 2025-12）；
+//       false / 无配置 → 开票日期当月（与后端 DefaultAccountingPeriod 同口径）。
 //
-// dateCol / periodCol 必须是可直接嵌入的 SQL 表达式（文本列/表达式）。
-// catCol 参数保留以兼容既有调用方（全分类统一后不再参与判定）。
-func analyticsEffectiveDateSQL(dateCol, _ string, periodCol string) string {
+// 零硬编码分类名：分类是否回退完全由分类配置决定。
+// dateCol / catCol / periodCol 必须是可直接嵌入的 SQL 表达式（文本列/表达式）。
+func analyticsEffectiveDateSQL(dateCol, catCol, periodCol string) string {
+	prevFlag := fmt.Sprintf(
+		`COALESCE((SELECT fc.accounting_period_prev_month FROM fleet_categories fc `+
+			`WHERE fc.deleted_at IS NULL AND fc.scope = 'invoice' AND fc.name = COALESCE(%s,'') LIMIT 1), false)`,
+		catCol)
 	return fmt.Sprintf(
 		`(CASE WHEN COALESCE(%s,'') ~ %s `+
 			`THEN COALESCE(%s,'') || '-01' `+
-			`WHEN COALESCE(%s,'') ~ %s `+
+			`WHEN COALESCE(%s,'') ~ %s THEN `+
+			`CASE WHEN %s `+
 			`THEN to_char(to_date(COALESCE(%s,''), 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM-DD') `+
+			`ELSE COALESCE(%s,'') END `+
 			`ELSE COALESCE(%s,'') END)`,
 		periodCol, analyticsAccountingPeriodShapeSQL,
 		periodCol,
 		dateCol, analyticsDateShapeRegexSQL,
-		dateCol, dateCol,
+		prevFlag,
+		dateCol, dateCol, dateCol,
 	)
 }
 
-// analyticsShiftMonthBack 是 SQL 归属月规则在 Go 侧的等价实现（单测 / 口径对照）。
+// analyticsShiftMonthBack 是 SQL「上一月」分支在 Go 侧的等价实现（单测 / 口径对照）。
 //
-// 语义与 PostgreSQL `to_date(d,'YYYY-MM-DD') - INTERVAL '1 month'` 一致：
-// 全部分类统一回退一个自然月（第 117-B12.1 轮：不再仅限水电气）；
+// 语义与 PostgreSQL `to_date(d,'YYYY-MM-DD') - INTERVAL '1 month'` 一致；
 // 目标月没有该日时夹到月末（如 2026-03-31 → 2026-02-28）；非法日期原样返回。
+// 说明：是否回退由分类配置 accounting_period_prev_month 决定（见 DefaultAccountingPeriod）。
 func analyticsShiftMonthBack(_ string, invoiceDate string) string {
 	t, err := time.Parse("2006-01-02", invoiceDate)
 	if err != nil || t.Format("2006-01-02") != invoiceDate {
@@ -438,7 +445,7 @@ func analyticsBaseCTE() string {
     -- 拿不到原始 inv 别名；自定义维度必须通过这一列取值（第 117-B 轮修复）。
     inv->'fields' AS fields
   FROM knowledges k
-  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
+  CROSS JOIN LATERAL jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) inv
   WHERE k.deleted_at IS NULL
     AND k.knowledge_base_id = $1
     AND k.tenant_id = $2

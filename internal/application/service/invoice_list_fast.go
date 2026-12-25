@@ -130,7 +130,7 @@ SELECT
       'ap', inv->>'accounting_period',
       'apl', inv->>'accounting_period_locked'
     ))
-    FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) inv
+    FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) inv
   ), '[]'::jsonb)::text AS slim
 FROM knowledges k
 WHERE k.deleted_at IS NULL
@@ -142,14 +142,14 @@ WHERE k.deleted_at IS NULL
 	if q.DateFrom != "" {
 		args = append(args, q.DateFrom)
 		sqlText += fmt.Sprintf(`
-  AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) i
+  AND EXISTS (SELECT 1 FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) i
               WHERE COALESCE(i->>'invoice_date', '') <> ''
                 AND COALESCE(i->>'invoice_date', '') >= $%d)`, len(args))
 	}
 	if q.DateTo != "" {
 		args = append(args, q.DateTo)
 		sqlText += fmt.Sprintf(`
-  AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) i
+  AND EXISTS (SELECT 1 FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) i
               WHERE COALESCE(i->>'invoice_date', '') <> ''
                 AND COALESCE(i->>'invoice_date', '') <= $%d)`, len(args))
 	}
@@ -157,7 +157,7 @@ WHERE k.deleted_at IS NULL
 	// 未填所属期的记录在指定区间时被排除；单月时 PeriodFrom == PeriodTo。
 	if q.PeriodFrom != "" || q.PeriodTo != "" {
 		sqlText += `
-  AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) i
+  AND EXISTS (SELECT 1 FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) i
               WHERE COALESCE(i->>'accounting_period', '') <> ''`
 		if q.PeriodFrom != "" {
 			args = append(args, q.PeriodFrom)
@@ -196,7 +196,7 @@ WHERE k.deleted_at IS NULL
 			enabledIn = fmt.Sprintf(" AND COALESCE(i->>'category','') IN (%s)", strings.Join(ph, ", "))
 		}
 		sqlText += fmt.Sprintf(`
-  AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) i
+  AND EXISTS (SELECT 1 FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) i
               WHERE (
                 -- 文件级权威链命中目标分类
                 (COALESCE(NULLIF(k.custom_metadata->>'invoice_category',''), NULLIF(k.custom_metadata->>'fleet_cert_type','')) = $%d
@@ -220,17 +220,36 @@ WHERE k.deleted_at IS NULL
 	if kw := strings.TrimSpace(q.Keyword); kw != "" {
 		args = append(args, "%"+strings.ToLower(kw)+"%")
 		idx := len(args)
-		sqlText += fmt.Sprintf(`
+		// 第 117-B12.3 轮：补齐 tags 匹配（真库标签落在 knowledge_tag_relations / knowledge_tags，
+	// 不在 custom_metadata->'tags'；只搜前者会出现「搜索 礼品 恒 0 条」）。
+	sqlText += fmt.Sprintf(`
   AND (
     LOWER(COALESCE(k.file_name,'')) LIKE $%d
     OR LOWER(COALESCE(k.title,'')) LIKE $%d
     OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) kv
+      SELECT 1 FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) kv
       WHERE LOWER(COALESCE(kv->>'seller_name','')) LIKE $%d
          OR LOWER(COALESCE(kv->>'buyer_name','')) LIKE $%d
          OR LOWER(COALESCE(kv->>'seller_tax_no','')) LIKE $%d
     )
-  )`, idx, idx, idx, idx, idx)
+    OR EXISTS (
+      SELECT 1 FROM knowledge_tag_relations ktr
+      JOIN knowledge_tags kt ON kt.id = ktr.tag_id
+      WHERE ktr.knowledge_id = k.id AND LOWER(COALESCE(kt.name,'')) LIKE $%d
+    )
+    OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(k.custom_metadata->'tags') = 'array'
+             THEN k.custom_metadata->'tags' ELSE '[]'::jsonb END) tg
+      WHERE LOWER(tg) LIKE $%d
+    )
+    OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) kv
+      CROSS JOIN LATERAL jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(kv->'tags') = 'array' THEN kv->'tags' ELSE '[]'::jsonb END) itg
+      WHERE LOWER(itg) LIKE $%d
+    )
+  )`, idx, idx, idx, idx, idx, idx, idx, idx)
 	}
 	sqlText += `
 ORDER BY k.created_at DESC, k.id ASC`

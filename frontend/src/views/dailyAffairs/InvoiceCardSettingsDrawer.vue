@@ -82,17 +82,25 @@
                 </CompactConfirm>
               </button>
             </template>
-            <!-- 新增胶囊分组：末尾轻量 + -->
+            <!-- 新增胶囊分组：末尾轻量 +（第 117-B12.3 轮：输入框移到胶囊栏下方的
+                 独立整行，不再塞进横向滚动的胶囊行 —— 旧实现 `+` 在最右端时输入框
+                 被右边界裁切，1280 视口下几乎看不到在输入什么。） -->
             <button type="button" class="sfcf-group-tab ics-group-add" data-ics-add-group
               title="新增分组" @click="startAddGroup">
               <t-icon name="add" size="13px" />
             </button>
-            <span v-if="addingGroup" class="ics-rename-wrap is-open">
-              <t-input ref="newGroupInput" v-model="newGroupName" size="small" class="ics-rename-input" data-ics-new-group
-                placeholder="分组名称" @enter="confirmAddGroup" @blur="confirmAddGroup"
-                @keydown.esc="cancelAddGroup" />
-            </span>
           </div>
+        </div>
+
+        <!-- 第 117-B12.3 轮：新增分类输入行（整行宽度，含确认/取消按钮，零裁切）。 -->
+        <div v-if="addingGroup" class="ics-addrow" data-ics-add-group-row>
+          <t-input ref="newGroupInput" v-model="newGroupName" size="small" class="ics-addrow-input"
+            data-ics-new-group placeholder="请输入新分类名称" @enter="confirmAddGroup"
+            @keydown.esc="cancelAddGroup" />
+          <t-button size="small" variant="outline" class="ics-addrow-cancel" data-ics-new-group-cancel
+            @click="cancelAddGroup">取消</t-button>
+          <t-button size="small" theme="primary" class="ics-addrow-ok" data-ics-new-group-ok
+            @click="confirmAddGroup">确认</t-button>
         </div>
 
         <!-- 第 101 轮：两层上下对调 —— 胶囊分组栏在上（单行可滚轮横滚），
@@ -102,6 +110,18 @@
              不参与正则/LLM 内容提取 —— 开关留在界面上只会误导用户
              「这里能配提取口径」。字段定义、列宽预览、表头、排序等能力全部保留。 -->
         <div v-if="!historyScope" class="ics-modebar" data-ics-modebar>
+          <!-- 第 117-B12.3 轮：每分类「所属期取上月」开关（按当前胶囊分类独立配置）。
+               关闭 = 默认取开票当月；开启 = 默认取开票上月；保存后自动重算该分类
+               未手动锁定的记录的所属期（已锁定的用户值原样保留）。 -->
+          <t-tooltip
+            content="关闭：默认取开票当月；开启：默认取开票上月，保存后自动应用到本分类未手动锁定的记录"
+            placement="top" :show-arrow="false">
+            <span class="ics-ap-switch" data-ics-ap-prev-wrap>
+              <span class="ics-switch-label">所属期取上月</span>
+              <t-switch :model-value="!!apPrev[activeGroup]" size="small" data-ics-ap-prev-toggle
+                @update:model-value="(v: any) => onApPrevChange(activeGroup, !!v)" />
+            </span>
+          </t-tooltip>
           <span class="ics-switch-label">提取规则</span>
           <t-switch v-model="extractMode" size="small" data-ics-extract-toggle />
           <span class="ics-switch-label ics-switch-label--gap">高级模式</span>
@@ -418,8 +438,12 @@ const rules = ref<Record<string, Record<string, string>>>({})
 const prompts = ref<Record<string, string>>({})
 const advancedFlags = ref<Record<string, boolean>>({})
 const loadedKeys = ref<Record<string, boolean>>({})
-/** 打开时各分组 subs 的 JSON 快照（保存时用于判断「这一组是否真的改过」）。 */
+/** 每次打开各分组 subs 的 JSON 快照（保存时用于判断「这一组是否真的改过」）。 */
 const baseline = ref<Record<string, string>>({})
+/** 第 117-B12.3 轮：每分类「所属期取上月」草稿（按分类名索引）。 */
+const apPrev = ref<Record<string, boolean>>({})
+/** 「所属期取上月」打开时的快照（只在开关变化时随保存提交）。 */
+const apBaseline = ref<Record<string, boolean>>({})
 /** 提取规则/高级模板的快照：没改过就不重复 POST（否则一次保存刷 4~6 个配置版本）。 */
 const ruleBaseline = ref<Record<string, string>>({})
 const extractMode = ref(false)
@@ -804,6 +828,13 @@ async function loadAll() {
   baseline.value = Object.fromEntries(
     Object.entries(nextDrafts).map(([k, v]) => [k, JSON.stringify(toSubsPayload(v))]),
   )
+  // 第 117-B12.3 轮：每分类「所属期取上月」草稿 + 打开时快照。
+  const nextAp: Record<string, boolean> = {}
+  for (const c of mine) {
+    nextAp[String(c.name || '')] = !!c.accounting_period_prev_month
+  }
+  apPrev.value = nextAp
+  apBaseline.value = { ...nextAp }
   rules.value = {}
   prompts.value = {}
   advancedFlags.value = {}
@@ -908,23 +939,13 @@ function pickGroup(name: string) {
 // 胶囊分组：新增 / 重命名 / 删除
 // ---------------------------------------------------------------------------
 /**
- * 点 `+`：展开新增分组输入框。
- *
- * 第 106 轮补齐三件事（此前只是 `v-if` 直接出现，没有任何交互）：
- *  ① 平滑展开 —— `.ics-rename-wrap.is-open` 由 0 → 目标宽度过渡，与「添加卡片」同款动效；
- *  ② **自动滚到最右端** —— `+` 永远在胶囊栏末尾，展开后输入框若被右边界裁掉，
- *     用户就看不到自己在输什么。滚动把已有胶囊向左推，输入框完整露出；
- *  ③ 自动 focus —— 用户点 `+` 的意图就是要输入，不该再点一次输入框。
+ * 点 `+`：展开新增分组输入行（第 117-B12.3 轮改为胶囊栏下方的独立整行，
+ * 不再受横向滚动容器裁切）。展开后自动 focus，Enter 确认 / Esc 取消。
  */
 function startAddGroup() {
   addingGroup.value = true
   newGroupName.value = ''
   nextTick(() => {
-    const el = groupsEl.value
-    if (el) {
-      // 滚到最右端：输入框展开后一定在最末，滚到底才能完整露出
-      el.scrollTo({ left: el.scrollWidth, behavior: motionAllowed() ? 'smooth' : 'auto' })
-    }
     // TDesign 的 t-input 把原生 input 包在内部，需要拿 focus() 方法
     nextTick(() => newGroupInput.value?.focus?.())
   })
@@ -1117,6 +1138,11 @@ function onDefaultChange(row: any, v: boolean) {
 function onEnabledChange(row: any, v: boolean) {
   const f = findField(row.name)
   if (f && !row.locked) f.enabled = v
+}
+/** 第 117-B12.3 轮：切换当前分类的「所属期取上月」草稿（保存后落库并触发重算）。 */
+function onApPrevChange(category: string, v: boolean) {
+  if (!category) return
+  apPrev.value = { ...apPrev.value, [category]: v }
 }
 function onRuleChange(row: any, v: string) {
   const cat = activeGroup.value
@@ -1629,9 +1655,18 @@ async function saveAll(): Promise<boolean> {
       // 避免「保存一次 = 全卡 N 个 PUT」（真机实测 6 个请求）。
       const snap = JSON.stringify(subs)
       const changed = baseline.value[g.name] !== snap
-      if (changed) {
-        await updateFleetCategory(g.id, { name: g.name, subs, enabled: true })
-        baseline.value = { ...baseline.value, [g.name]: snap }
+      // 第 117-B12.3 轮：所属期开关变化也必须提交（后端据此持久化并同步重算）。
+      const apVal = !!apPrev.value[g.name]
+      const apChanged = !props.historyScope && apVal !== !!apBaseline.value[g.name]
+      if (changed || apChanged) {
+        await updateFleetCategory(g.id, {
+          name: g.name,
+          enabled: true,
+          ...(changed ? { subs } : {}),
+          ...(apChanged ? { accounting_period_prev_month: apVal } : {}),
+        })
+        if (changed) baseline.value = { ...baseline.value, [g.name]: snap }
+        if (apChanged) apBaseline.value = { ...apBaseline.value, [g.name]: apVal }
       }
       // 提取规则随字段一并落库（只写用户真正打开过、且确实配置了规则的分组）
       if (loadedKeys.value[`${scope.value}|${g.name}`]) {
@@ -1716,7 +1751,10 @@ defineExpose({ saveAll, activeGroup })
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  flex-wrap: nowrap;
+  /* 第 117-B12.3 轮：新增第三个开关（所属期取上月）后允许换行，
+     避免窄视口下被 flex 压缩裁切。 */
+  flex-wrap: wrap;
+  row-gap: 6px;
   width: 100%;
   min-height: 24px;
 }
@@ -1800,6 +1838,19 @@ defineExpose({ saveAll, activeGroup })
 .ics-switch-label { font-size: 13px; color: var(--td-text-color-secondary); }
 .ics-switch-label + :deep(.t-switch) { margin-right: 8px; }
 .ics-switch-label--gap { margin-left: 10px; }
+/* 第 117-B12.3 轮：所属期取上月开关（modebar 内，与其它开关并排）。 */
+.ics-ap-switch { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
+.ics-ap-switch .ics-switch-label + :deep(.t-switch) { margin-right: 0; }
+/* 第 117-B12.3 轮：新增分类输入行（整行宽度，含确认/取消，1280 下也完整可见）。 */
+.ics-addrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.ics-addrow-input { flex: 1 1 auto; min-width: 0; }
+.ics-addrow-ok, .ics-addrow-cancel { flex: 0 0 auto; }
 .ics-rename-wrap { display: inline-flex; }
 .ics-rename-input { width: 120px; }
 /* 第 106 轮：新增分组输入框的展开动效。

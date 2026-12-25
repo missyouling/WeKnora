@@ -282,6 +282,10 @@ type FleetCategory struct {
 	BuiltinKey string             `gorm:"index" json:"builtin_key"` // 内置分类锚点（原始名）；非空=内置分类，可改名不可删除
 	Name       string             `json:"name"`                     // 大项：如“行驶证”“驾驶证”
 	Subs       []FleetCategorySub `gorm:"type:jsonb;serializer:json" json:"subs"`
+	// AccountingPeriodPrevMonth 第 117-B12.3 轮：发票分类的「所属期取上月」开关。
+	// false（默认）= 所属期默认取开票当月；true = 默认取开票上一月。
+	// 仅 scope=invoice 业务分类使用；其余 scope 恒为 false。
+	AccountingPeriodPrevMonth bool `gorm:"column:accounting_period_prev_month;not null;default:false" json:"accounting_period_prev_month"`
 	SortOrder  int                `json:"sort_order"`
 	Enabled    bool               `json:"enabled"`
 	CreatedAt  time.Time          `json:"created_at"`

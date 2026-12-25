@@ -86,7 +86,7 @@ WITH flat AS (
     COALESCE(k.custom_metadata->>'invoice_category', '') AS icat,
     COALESCE(k.custom_metadata->>'fleet_cert_type', '')  AS fct
   FROM knowledges k
-  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) inv
+  CROSS JOIN LATERAL jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) inv
   WHERE k.deleted_at IS NULL
     AND k.knowledge_base_id = ?
     AND k.tenant_id = ?
@@ -134,7 +134,7 @@ WITH flat AS (
              NULLIF(inv->>'category','')) AS cat,
     COALESCE((inv->>'total_amount')::numeric, 0) AS amt
   FROM knowledges k
-  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) inv
+  CROSS JOIN LATERAL jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) inv
   WHERE k.deleted_at IS NULL
     AND k.knowledge_base_id = ?
     AND k.tenant_id = ?
@@ -147,9 +147,12 @@ eff AS (
   SELECT
     CASE
       WHEN ap ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' THEN ap
-      -- 第 117-B12.1 轮：全部分类统一按开票日期上一月归属（与 analyticsEffectiveDateSQL 同口径）
+      -- 第 117-B12.3 轮：兜底按该分类当前配置（真=上一月 / 假或无配置=当月，与 analyticsEffectiveDateSQL 同口径）
       WHEN d ~ '^[0-9]{4}-(0[1-9]|1[0-2])-[0-9]{2}$'
-        THEN to_char(to_date(d, 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM')
+        THEN CASE WHEN COALESCE((SELECT fc.accounting_period_prev_month FROM fleet_categories fc
+                    WHERE fc.deleted_at IS NULL AND fc.scope = 'invoice' AND fc.name = COALESCE(cat,'') LIMIT 1), false)
+          THEN to_char(to_date(d, 'YYYY-MM-DD') - INTERVAL '1 month', 'YYYY-MM')
+          ELSE substring(d, 1, 7) END
       ELSE substring(d, 1, 7)
     END AS em,
     amt

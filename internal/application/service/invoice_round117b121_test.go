@@ -10,26 +10,38 @@ import (
 //   ② 删除边界：多页删单页保留源文件；删空级联删源文件（零孤儿）；
 //   ③ 分析兜底口径全分类统一（无分类分支）。
 
-func TestRound117B121_AllCategoriesPrevMonth(t *testing.T) {
-	cases := []struct{ cat, date, want string }{
-		{"电费发票", "2026-01-08", "2025-12"},
-		{"水费发票", "2026-12-15", "2026-11"},
-		{"气费发票", "2026-03-31", "2026-02"},
-		// 第 117-B12.1：非水电气同样回退一月
-		{"油费发票", "2025-10-10", "2025-09"},
-		{"通行费发票", "2026-12-04", "2026-11"},
-		{"电话费", "2026-12-14", "2026-11"},
-		{"快递费", "2026-12-04", "2026-11"},
-		{"办公费", "2026-01-05", "2025-12"},
-		{"房租费", "2026-06-01", "2026-05"},
-		{"物业费", "2026-06-01", "2026-05"},
-		{"收据类", "2026-06-01", "2026-05"},
-		{"其它", "2026-06-01", "2026-05"},
+func TestRound117B121_AccountingPeriodRuleDriven(t *testing.T) {
+	cases := []struct {
+		date string
+		prev bool
+		want string
+	}{
+		// prev=true（分类开启「所属期取上月」）
+		{"2026-01-08", true, "2025-12"},
+		{"2026-12-15", true, "2026-11"},
+		{"2026-03-31", true, "2026-02"},
+		{"2025-10-10", true, "2025-09"},
+		{"2026-12-04", true, "2026-11"},
+		// prev=false（分类关闭 = 开票当月；第 117-B12.3 每分类可配置）
+		{"2026-12-04", false, "2026-12"},
+		{"2026-01-08", false, "2026-01"},
+		// 空 / 非法日期留空
+		{"", true, ""},
+		{"2026-1-5", true, ""},
 	}
 	for _, c := range cases {
-		if got := DefaultAccountingPeriod(c.cat, c.date); got != c.want {
-			t.Errorf("DefaultAccountingPeriod(%q,%q) = %q，期望 %q", c.cat, c.date, got, c.want)
+		if got := DefaultAccountingPeriod(c.date, c.prev); got != c.want {
+			t.Errorf("DefaultAccountingPeriod(%q,%v) = %q，期望 %q", c.date, c.prev, got, c.want)
 		}
+	}
+	// nil 规则 = 默认取开票当月（零硬编码）
+	var nilRule AccountingPeriodRule
+	if nilRule.IsPrevMonth("电费发票") {
+		t.Fatal("nil rule 必须默认返回 false（开票当月）")
+	}
+	rule := AccountingPeriodRule(func(cat string) bool { return cat == "电费发票" })
+	if !rule.IsPrevMonth("电费发票") || rule.IsPrevMonth("办公用品") {
+		t.Fatal("规则必须按分类配置实时返回，不得对所有分类同值")
 	}
 }
 

@@ -11,10 +11,13 @@ import (
 // 第 117-B12 轮：发票内置字段「所属期」（accounting_period）
 // ---------------------------------------------------------------------------
 //
-// 业务口径：
-//   · 水/电/气费分类：默认等于开票日期的**前一月**（2026-01-08 → 2025-12）；
-//   · 其余全部分类：默认等于开票日期**当月**（2026-12-06 → 2026-12）；
+// 业务口径（第 117-B12.3 轮：每分类可配置，零硬编码分类名）：
+//   · 分类配置 accounting_period_prev_month=false（默认）：所属期 = 开票日期当月；
+//   · 分类配置 accounting_period_prev_month=true：所属期 = 开票日期上一月；
 //   · 开票日期为空或非法：所属期留空，绝不伪造日期。
+//
+// 具体取值由调用方提供 AccountingPeriodRule（从 fleet_categories 实时读取），
+// 本文件不再包含任何分类名称判断。
 //
 // 用户手动修改所属期后，accounting_period_locked 置 true —— 重新提取时
 // 必须原样保留用户值，不得被重新计算覆盖。
@@ -34,13 +37,27 @@ func IsValidAccountingPeriod(v string) bool {
 	return accountingPeriodShape.MatchString(strings.TrimSpace(v))
 }
 
-// DefaultAccountingPeriod 按分类与开票日期计算默认所属期。
+// AccountingPeriodRule 返回某分类是否开启「所属期取上月」。
 //
-// 第 117-B12.1 轮：**全部分类统一**「所属期 = 开票日期上一月」，不再按分类分支。
-// category 参数保留以兼容既有调用方。
+// 为 nil 或分类无配置时一律返回 false（默认取开票当月）。
+// 实现方必须实时读取 fleet_categories（不得硬编码分类名）。
+type AccountingPeriodRule func(category string) bool
+
+// IsPrevMonth 安全调用规则函数；nil 规则 = 默认当月。
+func (r AccountingPeriodRule) IsPrevMonth(category string) bool {
+	if r == nil {
+		return false
+	}
+	return r(strings.TrimSpace(category))
+}
+
+// DefaultAccountingPeriod 按开票日期与分类开关计算默认所属期。
+//
+// prevMonth=true  → 开票日期上一月（跨年由 time.Date 自动处理：2026-01 → 2025-12）；
+// prevMonth=false → 开票日期当月（2026-12-06 → 2026-12）。
 //
 // 返回空串表示开票日期为空或无法解析（严禁伪造日期）。
-func DefaultAccountingPeriod(_ string, invoiceDate string) string {
+func DefaultAccountingPeriod(invoiceDate string, prevMonth bool) string {
 	raw := strings.TrimSpace(invoiceDate)
 	if raw == "" {
 		return ""
@@ -49,11 +66,11 @@ func DefaultAccountingPeriod(_ string, invoiceDate string) string {
 	if err != nil || t.Format("2006-01-02") != raw {
 		return ""
 	}
-	// 第 117-B12.1 轮：全部分类统一「所属期 = 开票日期上一月」（跨年由 time.Date 自动处理：
-	// 2026-01 → 2025-12）。旧实现仅水/电/气费回退、其余当月，导致油费/通行费/电话费/
-	// 快递费/办公费等分类的所属期与用户预期不一致。
-	prev := time.Date(t.Year(), t.Month()-1, 1, 0, 0, 0, 0, time.UTC)
-	return prev.Format("2006-01")
+	if prevMonth {
+		prev := time.Date(t.Year(), t.Month()-1, 1, 0, 0, 0, 0, time.UTC)
+		return prev.Format("2006-01")
+	}
+	return t.Format("2006-01")
 }
 
 // accountingCategoryOf 取一张发票用于默认所属期计算的分类名。
@@ -86,7 +103,7 @@ func accountingCategoryOf(meta *InvoiceCustomMetadata, inv *InvoiceExtractionIte
 //
 // 匹配旧票的键：invoice_no（非空时）优先，其次 page。
 // 返回实际被填入 / 保留所属期的张数（便于日志与单测断言）。
-func ApplyInvoiceAccountingPeriods(meta *InvoiceCustomMetadata, prevMetaJSON []byte) int {
+func ApplyInvoiceAccountingPeriods(meta *InvoiceCustomMetadata, prevMetaJSON []byte, rule AccountingPeriodRule) int {
 	if meta == nil || len(meta.Invoices) == 0 {
 		return 0
 	}
@@ -132,8 +149,9 @@ func ApplyInvoiceAccountingPeriods(meta *InvoiceCustomMetadata, prevMetaJSON []b
 			filled++
 			continue
 		}
-		// 3) 未锁定 → 按最新开票日期与分类重新计算
-		inv.AccountingPeriod = DefaultAccountingPeriod(accountingCategoryOf(meta, inv), inv.InvoiceDate)
+		// 3) 未锁定 → 按最新开票日期与该分类当前开关重新计算
+		cat := accountingCategoryOf(meta, inv)
+		inv.AccountingPeriod = DefaultAccountingPeriod(inv.InvoiceDate, rule.IsPrevMonth(cat))
 		inv.AccountingPeriodLocked = false
 		if inv.AccountingPeriod != "" {
 			filled++
@@ -144,7 +162,7 @@ func ApplyInvoiceAccountingPeriods(meta *InvoiceCustomMetadata, prevMetaJSON []b
 
 // PreserveLockedAccountingPeriodOnPageReextract 处理「按页重提」「单张替换」：
 // 旧票已锁定时保留旧所属期与锁定状态，否则按新开票日期重算。
-func PreserveLockedAccountingPeriodOnPageReextract(upd *InvoiceExtractionItem, old *InvoiceExtractionItem, category string) {
+func PreserveLockedAccountingPeriodOnPageReextract(upd *InvoiceExtractionItem, old *InvoiceExtractionItem, category string, rule AccountingPeriodRule) {
 	if upd == nil {
 		return
 	}
@@ -153,7 +171,7 @@ func PreserveLockedAccountingPeriodOnPageReextract(upd *InvoiceExtractionItem, o
 		upd.AccountingPeriodLocked = true
 		return
 	}
-	upd.AccountingPeriod = DefaultAccountingPeriod(category, upd.InvoiceDate)
+	upd.AccountingPeriod = DefaultAccountingPeriod(upd.InvoiceDate, rule.IsPrevMonth(category))
 	upd.AccountingPeriodLocked = false
 }
 

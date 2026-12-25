@@ -107,6 +107,32 @@ func SummarizeDuplicateRecovery(k *Knowledge) *DuplicateRecovery {
 	invoices, _ := meta["invoices"].([]interface{})
 	r.InvoiceCount = len(invoices)
 
+	// 第 117-B12.3 轮：定位信息（归属分类 / 首张开票日期 / 所属期）必须在任何
+	// 早退分支之前算出 —— 旧实现只在「已有正常票据」分支读它们，导致
+	// 「文件已被判为非票据 / 提取失败 / 解析失败」时重复提示的归属分类为空，
+	// 上传遇重冲突框只能显示 `--`，用户无法知道该去哪找这条记录。
+	// 权威链：invoice_category → fleet_cert_type → 票内 category（与第 117-B12.2 同口径）。
+	if ct := str(meta["invoice_category"]); ct != "" {
+		r.Category = ct
+	} else if ct := str(meta["fleet_cert_type"]); ct != "" {
+		r.Category = ct
+	} else if len(invoices) > 0 {
+		if m0, ok := invoices[0].(map[string]interface{}); ok {
+			r.Category = str(m0["category"])
+		}
+	}
+	for _, e := range invoices {
+		m, ok := e.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if r.InvoiceNo == "" {
+			r.InvoiceNo = str(m["invoice_no"])
+			r.InvoiceDate = str(m["invoice_date"])
+			r.AccountingPeriod = str(m["accounting_period"])
+		}
+	}
+
 	switch k.ParseStatus {
 	case "deleting":
 		r.Reason = "文件正在删除中，请稍后重试"
@@ -127,27 +153,6 @@ func SummarizeDuplicateRecovery(k *Knowledge) *DuplicateRecovery {
 
 	r.ExtractStatus = str(meta["extract_status"])
 	r.ExtractError = str(meta["extract_error"])
-	// 第 117-B12.2 轮：分类权威链 invoice_category → fleet_cert_type → 票内 category。
-	// 旧实现先读 fleet_cert_type，会把「改了 invoice_category 但 fleet_cert_type 还是旧值」
-	// 的记录报成旧分类，重复提示指错方向。
-	if ct := str(meta["invoice_category"]); ct != "" {
-		r.Category = ct
-	} else if ct := str(meta["fleet_cert_type"]); ct != "" {
-		r.Category = ct
-	} else if len(invoices) > 0 {
-		r.Category = str(invoices[0].(map[string]interface{})["category"])
-	}
-	for _, e := range invoices {
-		m, ok := e.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if r.InvoiceNo == "" {
-			r.InvoiceNo = str(m["invoice_no"])
-			r.InvoiceDate = str(m["invoice_date"])
-			r.AccountingPeriod = str(m["accounting_period"])
-		}
-	}
 
 	// 已有有效票据 → 只提示不自动覆盖
 	if r.InvoiceCount > 0 && r.ExtractStatus != "failed" {

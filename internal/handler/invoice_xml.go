@@ -160,6 +160,8 @@ func (h *BusinessExtractHandler) CreateInvoiceFromXML(c *gin.Context) {
 	// 确定性元数据：分类锁定用户选择值，字段全部来自 XML，不经模型。
 	meta := service.BuildInvoiceMetadataFromXML(doc, category)
 	meta.ExtractIssues = service.RevalidateInvoiceIssues(&meta)
+	// 第 117-B12.3 轮：XML 上传同样按分类当前「所属期取上月」开关填充所属期。
+	service.ApplyInvoiceAccountingPeriods(&meta, nil, h.invoiceAccountingPeriodRule(ctx))
 	raw, merr := json.Marshal(meta)
 	if merr == nil {
 		if serr := h.kgService.SaveInvoiceCustomMetadata(ctx, knowledge.ID, types.JSON(raw)); serr != nil {

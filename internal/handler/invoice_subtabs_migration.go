@@ -350,6 +350,36 @@ func (h *FleetHandler) DaMigrateInvoiceSubTabs97(ctx context.Context) (InvoiceSu
 	}
 
 	subs := invoiceSubTabSet()
+	// 第 117-B12.3 轮：**保护用户自建分类**。
+	//
+	// 旧实现只认「子标签集合 subs」：凡不在集合里的分类一律当成旧分类重新关键词归类。
+	// 用户自建的发票分类（房租费/维保费/办公用品/办公设备/福利费/咨询服务/广告费/
+	// 差旅费/租赁费/垃圾清运…）都不在集合内 → 每次后端重启都会被静默改判到
+	// 办公费/其它/快递费，违反「存量回填严禁改变已分类发票的分类归属」。
+	//
+	// 现在：库里存在且启用的发票分类（排除旧分类名）一律视为「已定版」，跳过不改；
+	// 只有真正的旧分类（普通发票/专用发票/其它票据）与未分类记录才做迁移。
+	activeCustom := map[string]struct{}{}
+	legacySet := map[string]struct{}{}
+	for _, n := range InvoiceLegacyCategories {
+		legacySet[n] = struct{}{}
+	}
+	var activeNames []string
+	if err := h.db.WithContext(ctx).Model(&types.FleetCategory{}).
+		Where("deleted_at IS NULL AND scope = ? AND enabled = ?", "invoice", true).
+		Pluck("name", &activeNames).Error; err != nil {
+		return stats, err
+	}
+	for _, n := range activeNames {
+		name := strings.TrimSpace(n)
+		if name == "" {
+			continue
+		}
+		if _, isLegacy := legacySet[name]; isLegacy {
+			continue
+		}
+		activeCustom[name] = struct{}{}
+	}
 	for i := range rows {
 		if len(rows[i].CustomMetadata) == 0 {
 			continue
@@ -374,6 +404,11 @@ func (h *FleetHandler) DaMigrateInvoiceSubTabs97(ctx context.Context) (InvoiceSu
 
 		cur := currentInvoiceCategory(meta)
 		if _, ok := subs[cur]; ok {
+			stats.AlreadyDone++
+			continue
+		}
+		// 第 117-B12.3 轮：用户自建且启用的分类 → 原样保留（绝不改判）。
+		if _, ok := activeCustom[cur]; ok {
 			stats.AlreadyDone++
 			continue
 		}

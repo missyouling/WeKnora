@@ -32,12 +32,15 @@ test('R117B122-2 历史记录：无日期区间 / 无所属期、新增关键词
   assert.match(HIST, /r\.docType/, '关键词搜索必须覆盖归属分类')
 })
 
-test('R117B122-3 上传弹窗：上传模式选择器（仅插入 / 覆盖更新）', () => {
-  assert.match(DIALOG, /data-upload-mode-row/, '必须有上传模式行')
-  assert.match(DIALOG, /仅插入（跳过重复）/, '必须有仅插入选项')
-  assert.match(DIALOG, /覆盖更新/, '必须有覆盖更新选项')
-  assert.match(DIALOG, /const uploadMode = ref<'insert' \| 'upsert'>\('insert'\)/, '默认仅插入')
+test('R117B122-3 上传弹窗：默认直接上传；遇重弹冲突框选择跳过/覆盖更新（第 117-B12.3 轮更新断言）', () => {
+  // 第 117-B12.3 轮：常驻「上传模式」选择条已移除，改为遇重时弹冲突框。
+  assert.doesNotMatch(DIALOG, /data-upload-mode-row/, '不得再有常驻上传模式行')
+  assert.doesNotMatch(DIALOG, /const uploadMode = ref</, '不得再有常驻上传模式状态')
+  assert.match(DIALOG, /data-upload-conflict/, '必须有遇重冲突选择框')
+  assert.match(DIALOG, /跳过（保留原记录）/, '必须提供跳过选项')
+  assert.match(DIALOG, /覆盖更新/, '必须提供覆盖更新选项')
   assert.match(DIALOG, /upload_mode: t\.uploadMode/, '上传请求必须携带 upload_mode')
+  assert.match(DIALOG, /t\.uploadMode = 'upsert'/, '选择覆盖更新后以 upsert 重跑')
 })
 
 test('R117B122-4 重复提示必须给出归属分类 + 文件名 + 开票日期/所属期', () => {

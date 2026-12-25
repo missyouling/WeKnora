@@ -17,26 +17,27 @@ import (
 
 func TestRound117B12_DefaultAccountingPeriod(t *testing.T) {
 	cases := []struct {
-		cat, date, want string
+		date string
+		prev bool
+		want string
 	}{
-		// 第 117-B12.1 轮：**全部分类统一** = 开票日期上一月（跨年：2026-01 → 2025-12）
-		{"电费发票", "2026-01-08", "2025-12"},
-		{"电费发票", "2026-12-06", "2026-11"},
-		{"水费发票", "2026-01-31", "2025-12"},
-		{"气费发票", "2026-03-31", "2026-02"},
-		{"油费发票", "2026-12-06", "2026-11"},
-		{"通行费发票", "2026-01-05", "2025-12"},
-		{"办公费", "2026-08-15", "2026-07"},
-		{"快递费", "2026-12-04", "2026-11"},
-		{"电话费", "2026-12-14", "2026-11"},
+		// 开启「所属期取上月」：跨年 2026-01 → 2025-12
+		{"2026-01-08", true, "2025-12"},
+		{"2026-12-06", true, "2026-11"},
+		{"2026-01-31", true, "2025-12"},
+		{"2026-03-31", true, "2026-02"},
+		// 关闭：开票当月（第 117-B12.3 每分类可配置）
+		{"2026-08-15", false, "2026-08"},
+		{"2026-01-08", false, "2026-01"},
 		// 空 / 非法日期 → 留空（绝不伪造）
-		{"电费发票", "", ""},
-		{"电费发票", "2026-1-5", ""},
-		{"办公费", "invalid", ""},
+		{"", true, ""},
+		{"", false, ""},
+		{"2026-1-5", true, ""},
+		{"invalid", false, ""},
 	}
 	for _, c := range cases {
-		if got := DefaultAccountingPeriod(c.cat, c.date); got != c.want {
-			t.Errorf("DefaultAccountingPeriod(%q,%q) = %q，期望 %q", c.cat, c.date, got, c.want)
+		if got := DefaultAccountingPeriod(c.date, c.prev); got != c.want {
+			t.Errorf("DefaultAccountingPeriod(%q,%v) = %q，期望 %q", c.date, c.prev, got, c.want)
 		}
 	}
 }
@@ -57,6 +58,15 @@ func TestRound117B12_IsValidAccountingPeriod(t *testing.T) {
 }
 
 // 提取落库：默认填充 + 旧锁定值继承。
+// round117B123Rule 构造测试用分类开关：列出的分类 = 开启取上月，其余 = 开票当月。
+func round117B123Rule(prevCats ...string) AccountingPeriodRule {
+	m := map[string]bool{}
+	for _, c := range prevCats {
+		m[c] = true
+	}
+	return func(cat string) bool { return m[cat] }
+}
+
 func TestRound117B12_ApplyAccountingPeriodsPreservesLocked(t *testing.T) {
 	prev := InvoiceCustomMetadata{
 		Kind: "invoice",
@@ -78,7 +88,7 @@ func TestRound117B12_ApplyAccountingPeriodsPreservesLocked(t *testing.T) {
 			{InvoiceNo: "A3", InvoiceDate: ""},           // 无开票日期 → 留空
 		},
 	}
-	filled := ApplyInvoiceAccountingPeriods(&meta, prevBytes)
+	filled := ApplyInvoiceAccountingPeriods(&meta, prevBytes, round117B123Rule("电费发票"))
 	if filled != 2 {
 		t.Fatalf("应有 2 张成功填入所属期，实际 %d", filled)
 	}
@@ -100,14 +110,14 @@ func TestRound117B12_PageReextractPreservesLocked(t *testing.T) {
 		AccountingPeriod: "2025-09", AccountingPeriodLocked: true,
 	}
 	upd := InvoiceExtractionItem{InvoiceNo: "P1", InvoiceDate: "2026-03-08"}
-	PreserveLockedAccountingPeriodOnPageReextract(&upd, &old, "电费发票")
+	PreserveLockedAccountingPeriodOnPageReextract(&upd, &old, "电费发票", round117B123Rule("电费发票"))
 	if upd.AccountingPeriod != "2025-09" || !upd.AccountingPeriodLocked {
 		t.Fatalf("已锁定必须保留，实际 %+v", upd)
 	}
 
 	old2 := InvoiceExtractionItem{InvoiceNo: "P2", InvoiceDate: "2026-01-08", AccountingPeriod: "2025-12"}
 	upd2 := InvoiceExtractionItem{InvoiceNo: "P2", InvoiceDate: "2026-03-08"}
-	PreserveLockedAccountingPeriodOnPageReextract(&upd2, &old2, "电费发票")
+	PreserveLockedAccountingPeriodOnPageReextract(&upd2, &old2, "电费发票", round117B123Rule("电费发票"))
 	if upd2.AccountingPeriod != "2026-02" || upd2.AccountingPeriodLocked {
 		t.Fatalf("未锁定应按新日期重算（2026-03 → 2026-02），实际 %+v", upd2)
 	}

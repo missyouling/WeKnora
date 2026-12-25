@@ -57,7 +57,7 @@ function invoiceMeta(category, invoices) {
 }
 function inv(no, date, page, amount) {
   return {
-    invoice_no: no, invoice_date: date, invoice_type: '办公费', category: '办公费',
+    invoice_no: no, invoice_date: date, invoice_type: '办公用品', category: '办公用品',
     total_amount: amount, amount, tax: 0, page,
   }
 }
@@ -80,13 +80,13 @@ const DUP_NO2 = 'TEST-B121-DUP-0002'
 
 function setupTempData() {
   psql(`DELETE FROM knowledges WHERE id IN ('${IDS.multi}','${IDS.dupA}','${IDS.dupB}','${IDS.hist}');`)
-  insertTestFile(IDS.multi, 'TEST_B121_MULTI', '办公费', [
+  insertTestFile(IDS.multi, 'TEST_B121_MULTI', '办公用品', [
     inv('TEST-B121-M-001', '2026-12-01', 1, 100),
     inv('TEST-B121-M-002', '2026-12-01', 2, 200),
   ])
-  insertTestFile(IDS.dupA, 'TEST_B121_DUP_A', '办公费', [inv(DUP_NO, '2026-12-02', 1, 10)])
-  insertTestFile(IDS.dupB, 'TEST_B121_DUP_B', '办公费', [inv(DUP_NO2, '2026-12-02', 1, 10)])
-  insertTestFile(IDS.hist, 'TEST_B121_HIST', '办公费', [inv('TEST-B121-H-001', '2026-12-03', 1, 50)])
+  insertTestFile(IDS.dupA, 'TEST_B121_DUP_A', '办公用品', [inv(DUP_NO, '2026-12-02', 1, 10)])
+  insertTestFile(IDS.dupB, 'TEST_B121_DUP_B', '办公用品', [inv(DUP_NO2, '2026-12-02', 1, 10)])
+  insertTestFile(IDS.hist, 'TEST_B121_HIST', '办公用品', [inv('TEST-B121-H-001', '2026-12-03', 1, 50)])
 }
 function cleanupTempData() {
   psql(`DELETE FROM knowledges WHERE id IN ('${IDS.multi}','${IDS.dupA}','${IDS.dupB}','${IDS.hist}');`)
@@ -244,16 +244,22 @@ async function phaseA() {
     const pm = m === 1 ? 12 : m - 1
     return `${py}-${String(pm).padStart(2, '0')}`
   }
-  const wantCats = ['电费发票', '油费发票', '通行费发票', '电话费', '快递费']
+  // 第 117-B12.3 轮更新断言：所属期改为「每分类可配置开关」——
+  // 开启（prev_month=true）→ 开票上月；关闭（默认）→ 开票当月。期望值按分类配置动态计算。
+  const catCfgRes = await api('GET', '/api/v1/fleet/categories?scope=invoice')
+  const catCfg = Object.fromEntries((Array.isArray(catCfgRes?.data) ? catCfgRes.data : []).map((c) => [String(c.name), !!c.accounting_period_prev_month]))
+  const wantCats = ['电费发票', '油费发票', '通行费发票', '办公用品', '快递费']
   const bad = []
   const sampled = {}
   for (const cat of wantCats) {
     const hit = rows.find((r) => (r.invoice_type === cat || r.category === cat) && /^\d{4}-\d{2}-\d{2}$/.test(r.invoice_date || '') && !r.accounting_period_locked)
     if (!hit) { bad.push(`${cat}: 无样本`); continue }
-    sampled[cat] = `${hit.invoice_date}->${hit.accounting_period}`
-    if (hit.accounting_period !== prevMonth(hit.invoice_date)) bad.push(`${cat}: ${hit.invoice_date} -> ${hit.accounting_period} (期望 ${prevMonth(hit.invoice_date)})`)
+    const prevOn = !!catCfg[cat]
+    const want = prevOn ? prevMonth(hit.invoice_date) : hit.invoice_date.slice(0, 7)
+    sampled[cat] = `${hit.invoice_date}->${hit.accounting_period}(prev=${prevOn})`
+    if (hit.accounting_period !== want) bad.push(`${cat}: ${hit.invoice_date} -> ${hit.accounting_period} (期望 ${want})`)
   }
-  ok('A1 全分类所属期 = 开票日期前一月（电费/油费/通行费/电话费/快递费）', bad.length === 0, bad.length ? bad.join('; ') : JSON.stringify(sampled))
+  ok('A1 所属期按分类开关（开=开票上月 / 关=开票当月；电费/油费/通行费/办公用品/快递费）', bad.length === 0, bad.length ? bad.join('; ') : JSON.stringify(sampled))
 
   // A2：重复票号编辑保存不 409（临时 DUP 数据）
   const dupDetail = await api('GET', `/api/v1/knowledge/${IDS.dupA}`)
@@ -291,7 +297,7 @@ async function runUI(width, height, tag) {
 
   // 重建临时多页文件（阶段 A 已把它删掉；B4 需要 2 页）
   psql(`DELETE FROM knowledges WHERE id = '${IDS.multi}';`)
-  insertTestFile(IDS.multi, 'TEST_B121_MULTI', '办公费', [
+  insertTestFile(IDS.multi, 'TEST_B121_MULTI', '办公用品', [
     inv('TEST-B121-M-001', '2026-12-01', 1, 100),
     inv('TEST-B121-M-002', '2026-12-01', 2, 200),
   ])
@@ -407,7 +413,7 @@ async function runUI(width, height, tag) {
   // ---- B3：重复校验弹窗 z-index 高于抽屉（编辑时改票号为库内已有新票号触发 409） ----
   // 打开临时 DUP_A 文件（票号 DUP_NO），把它改成 DUP_NO2（DUP_B 已占用）→ 409 弹窗。
   await clickTopCard(page, '其它票据')
-  await clickSubTab(page, '办公费')
+  await clickSubTab(page, '办公用品')
   await sleep(1500)
   await page.evaluate(() => {
     const inp = document.querySelector('input[placeholder="搜索全部字段"]')
@@ -475,7 +481,7 @@ async function runUI(width, height, tag) {
 
   // ---- B4：列表删除确认气泡「级联删源文件」提醒（单页临时文件：删后无剩余） ----
   await clickTopCard(page, '其它票据')
-  await clickSubTab(page, '办公费')
+  await clickSubTab(page, '办公用品')
   await sleep(2000)
   // 搜索单页临时文件（文件名 TEST_B121_HIST）
   await page.evaluate(() => {

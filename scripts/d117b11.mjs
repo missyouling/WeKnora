@@ -4,7 +4,7 @@
 //   1) P0：其它 / 电话费 数据完整恢复
 //   2) 车牌动态全量胶囊
 //   3) 全饼图默认全引出 + 焦点独显 + 移出恢复
-//   4) 供应商跳转返回原分类（办公费）
+//   4) 供应商跳转返回原分类（办公用品）
 //   5) 工具栏 0px 左对齐 + 细滚动条 + 报告选图与清晰排版
 //   6) 截图（impeccable 终审用）
 import { chromium } from 'playwright'
@@ -380,10 +380,10 @@ async function run(width, height, tag) {
   }
 
   // =========================================================================
-  // 断言 4：供应商跳转返回原分类（办公费）
+  // 断言 4：供应商跳转返回原分类（办公用品）
   // =========================================================================
-  const pickedOffice = await pickSelect(page, '[data-analytics-scope-select]', '办公费')
-  ok(`${tag} 切到「办公费」`, pickedOffice)
+  const pickedOffice = await pickSelect(page, '[data-analytics-scope-select]', '办公用品')
+  ok(`${tag} 切到「办公用品」`, pickedOffice)
   if (pickedOffice) {
     await settle(page)
     // 点供应商排行的第一行（品轩办公用品）
@@ -416,8 +416,8 @@ async function run(width, height, tag) {
           scopeTitle: sel ? String(sel.innerText || '').trim() : '',
         }
       })
-      ok(`${tag} 返回后仍停在「办公费」视角（不掉回全局总览）`,
-        backState.onAnalytics && /办公费/.test(backState.scopeText + backState.scopeTitle),
+      ok(`${tag} 返回后仍停在「办公用品」视角（不掉回全局总览）`,
+        backState.onAnalytics && /办公用品/.test(backState.scopeText + backState.scopeTitle),
         JSON.stringify(backState))
       await page.screenshot({ path: `${SHOTS}/117b11-${tag}-back-office.png` })
     }

@@ -3,8 +3,7 @@
 // 覆盖 4 项真机闭环：
 //   1) 气费列表 2025-04 ~ 2025-12 完整出现（含纠偏回来的 5 张），电费列表中不再混入璧山天然气票；
 //   2) 水费购买方无「统一社…」粘连，通行费销售方无「理一分公司/理二分公司」截断；
-//   3) 上传弹窗可见「上传模式（仅插入 / 覆盖更新）」切换；仅插入遇重展示命中分类/文件名、
-//      覆盖更新可正常更新且不产生双份记录（临时测试数据验完还原）；
+//   3) 上传弹窗无恒驻「上传模式」条（第 117-B12.3 轮起遇重再弹冲突框选择跳过/覆盖更新）；
 //   4) 工具栏：能耗/通行费/其它票据无日期区间框且保留所属期筛选、1280 下排序下拉完整无截断；
 //      历史记录无日期区间/无所属期框且新增搜索框可用。
 import { chromium } from 'playwright'
@@ -161,7 +160,11 @@ async function run(width, height, tag) {
   ok(`${tag} 通行费列表销售方无「理一分公司/理二分公司」截断`, !tollTrunc, `rows=${tollRows.length}`)
 
   // =========================================================================
-  // 断言 3：上传模式选择器（仅插入 / 覆盖更新）+ 重复提示定位信息
+  // 断言 3：上传弹窗净化（第 117-B12.3 轮更新：常驻「上传模式」条已移除）
+  //
+  // 旧断言要求弹窗内可见「上传模式（仅插入 / 覆盖更新）」选择器；本轮起改为
+  // 默认直接上传查重，仅当命中重复时弹出冲突选择框（跳过 / 覆盖更新），
+  // 故此处同步为新口径：弹窗内不得再出现恒驻上传模式条。
   // =========================================================================
   await clickTopCard(page, '能耗发票')
   await clickSubTab(page, '电费发票')
@@ -173,18 +176,17 @@ async function run(width, height, tag) {
   const modeInfo = await page.evaluate(() => {
     const dlg = document.querySelector('.fleet-upload-dialog')
     if (!dlg) return null
-    const row = dlg.querySelector('[data-upload-mode-row]')
-    const radios = row ? [...row.querySelectorAll('.t-radio-button')].map((e) => (e.innerText || '').trim()) : []
-    const checked = row ? [...row.querySelectorAll('.t-radio-button.t-is-checked')].map((e) => (e.innerText || '').trim()) : []
-    return { hasRow: !!row, radios, checked }
+    return {
+      hasRow: !!dlg.querySelector('[data-upload-mode-row]'),
+      hasModeWord: /上传模式/.test(dlg.innerText || ''),
+      hasDropzone: !!dlg.querySelector('.fu-dropzone'),
+      text: (dlg.innerText || '').replace(/\s+/g, ' ').slice(0, 160),
+    }
   })
-  ok(`${tag} 上传弹窗可见「上传模式」切换（仅插入 / 覆盖更新）`,
-    !!modeInfo && modeInfo.hasRow && modeInfo.radios.length === 2 && modeInfo.radios[0].includes('仅插入') && modeInfo.radios[1].includes('覆盖更新'),
+  ok(`${tag} 上传弹窗无恒驻「上传模式」条（遇重再由冲突框选择跳过 / 覆盖更新）`,
+    !!modeInfo && modeInfo.hasRow === false && modeInfo.hasModeWord === false && modeInfo.hasDropzone,
     JSON.stringify(modeInfo))
-  ok(`${tag} 上传模式默认「仅插入（跳过重复）」`,
-    !!modeInfo && modeInfo.checked.length === 1 && modeInfo.checked[0].includes('仅插入'),
-    JSON.stringify(modeInfo && modeInfo.checked))
-  await page.screenshot({ path: `${SHOTS}/117b12_2-${tag}-upload-mode.png` })
+  await page.screenshot({ path: `${SHOTS}/117b12_2-${tag}-upload-clean.png` })
   // 关闭上传弹窗
   await page.evaluate(() => {
     const btns = [...document.querySelectorAll('.fleet-upload-dialog button')].filter((x) => /^(关闭|取消)$/.test((x.innerText || '').trim()) && x.getBoundingClientRect().width > 0)

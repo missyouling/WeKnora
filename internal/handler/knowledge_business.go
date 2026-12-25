@@ -1821,7 +1821,7 @@ func (h *BusinessExtractHandler) runInvoiceCore(ctx context.Context, kbID, knowl
 	// 第 117-B12 轮：内置字段「所属期」默认填充。
 	// 水/电/气费 = 开票日期前一月；其余分类 = 开票当月；开票日期缺失则留空。
 	// 同一份文档上一次已锁定的所属期原样继承（重提不得覆盖用户手改值）。
-	service.ApplyInvoiceAccountingPeriods(&meta, knowledge.CustomMetadata)
+	service.ApplyInvoiceAccountingPeriods(&meta, knowledge.CustomMetadata, h.invoiceAccountingPeriodRule(persistCtx))
 
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {
@@ -2028,7 +2028,7 @@ func (h *BusinessExtractHandler) ExtractInvoicePage(c *gin.Context) {
 	if pageCategory == "" {
 		pageCategory = strings.TrimSpace(upd.InvoiceType)
 	}
-	service.PreserveLockedAccountingPeriodOnPageReextract(&upd, &oldInv, pageCategory)
+	service.PreserveLockedAccountingPeriodOnPageReextract(&upd, &oldInv, pageCategory, h.invoiceAccountingPeriodRule(effCtx))
 	meta.Invoices[page-1] = upd
 	metaBytes, jerr := json.Marshal(meta)
 	if jerr != nil {

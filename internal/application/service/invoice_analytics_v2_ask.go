@@ -1058,7 +1058,7 @@ WITH flat AS (
     COALESCE((inv->>'amount')::numeric, 0)       AS amount,
     COALESCE((inv->>'tax')::numeric, 0)          AS tax
   FROM knowledges k
-  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(k.custom_metadata->'invoices','[]'::jsonb)) inv
+  CROSS JOIN LATERAL jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) inv
   WHERE k.deleted_at IS NULL
     AND k.knowledge_base_id = $1
     AND k.tenant_id = $2

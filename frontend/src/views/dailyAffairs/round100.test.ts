@@ -88,7 +88,10 @@ test('R100-5 胶囊栏单行展示且可用滚轮横向滚动（第 101 轮反�
 
 test('R100-6 模式控制栏右对齐且开关不换行', () => {
   assert.match(DRAWER, /\.ics-modebar\s*\{[^}]*justify-content:\s*flex-end/s, '模式栏必须右对齐')
-  assert.match(DRAWER, /\.ics-modebar\s*\{[^}]*flex-wrap:\s*nowrap/s, '开关自身不得换行')
+  // 第 117-B12.3 轮：顶部新增第三个开关「所属期取上月」，允许换行避免被 flex 压缩裁切；
+  // 开关自身仍不可被压缩（flex 子项保持原尺寸）。
+  assert.match(DRAWER, /\.ics-modebar\s*\{[^}]*flex-wrap:\s*wrap/s, '三开关并排时允许整组换行，不得裁切')
+  assert.match(DRAWER, /row-gap:\s*6px/, '换行后保持行间距')
 })
 
 // ---------------------------------------------------------------------------

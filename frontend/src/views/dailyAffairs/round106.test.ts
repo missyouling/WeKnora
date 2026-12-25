@@ -132,11 +132,14 @@ test('R106-7 动效期间才允许 will-change（用完即摘）', () => {
   assert.match(rel, /paintBounce\(0,\s*false\)/, '回弹结束后必须以无过渡方式清空 transform/will-change')
 })
 
-test('R106-8 `+` 展开必须自动滚到最右端，保证输入框完整露出', () => {
+test('R106-8 `+` 展开后输入框必须完整可见并自动聚焦（第 117-B12.3 轮：改为整行输入行）', () => {
   const fn = fnBody(DRAWER, 'function startAddGroup')
-  assert.match(fn, /scrollTo|scrollLeft/, '展开时必须把胶囊栏滚到最右端')
+  // 第 117-B12.3 轮：输入框移出胶囊横向滚动容器，改为胶囊栏下方整行可见，
+  // 不再需要把胶囊栏滚到最右端（旧实现滚到底仍会被右边界裁切）。
+  assert.match(DRAWER, /data-ics-add-group-row/, '必须有整行新增分类输入行')
+  assert.match(DRAWER, /\.ics-addrow \{[\s\S]*?width: 100%/, '输入行占满整行宽度，零裁切')
   assert.match(fn, /focus/, '展开后必须自动 focus 输入框')
-  assert.match(fn, /nextTick/, '滚动与 focus 必须等 DOM 更新后再做')
+  assert.match(fn, /nextTick/, 'focus 必须等 DOM 更新后再做')
 })
 
 test('R106-9 `+` 输入框空值失焦必须自动收起', () => {

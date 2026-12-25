@@ -15,17 +15,8 @@
         <span class="fu-target-value">{{ lockedTypeName || certTypeName || '--' }}</span>
       </div>
 
-      <!-- 第 117-B12.2 轮：上传模式（仅插入 / 覆盖更新）。
-           仅发票 scope 显示：覆盖更新 = 命中同文件/同票号时用新文件覆盖原记录，
-           不产生第二份数据；仅插入 = 命中重复只提示已有记录的归属分类/文件名/开票日期。 -->
-      <div v-if="isInvoice" class="fu-mode-row" data-upload-mode-row>
-        <span class="fu-mode-label">上传模式</span>
-        <t-radio-group v-model="uploadMode" variant="default-filled" size="small" data-upload-mode-group>
-          <t-radio-button value="insert" data-upload-mode-insert>仅插入（跳过重复）</t-radio-button>
-          <t-radio-button value="upsert" data-upload-mode-upsert>覆盖更新</t-radio-button>
-        </t-radio-group>
-        <span class="fu-mode-hint">{{ uploadMode === 'upsert' ? '命中重复时用新文件覆盖原记录' : '命中重复时跳过并提示已有记录位置' }}</span>
-      </div>
+      <!-- 第 117-B12.3 轮：移除常驻「上传模式」选择条。
+           默认直接上传并查重；只有真的命中重复时才弹出冲突选择框（跳过 / 覆盖更新）。 -->
 
       <!-- 拖拽/点击选择区 -->
       <div class="fu-dropzone" :class="{ 'fu-dropzone--over': dragOver }" @click="pickFiles"
@@ -54,6 +45,9 @@
               <template v-else-if="t.status === 'duplicate'">
                 <span class="fu-item-status fu-item-status--dup">{{ t.msg || '知识库中已有相同文件' }}</span>
               </template>
+              <template v-else-if="t.status === 'conflict'">
+                <span class="fu-item-status fu-item-status--dup">{{ t.msg || '检测到重复文件，请在上方弹窗选择处理方式' }}</span>
+              </template>
               <template v-else-if="t.status === 'recovered'">
                 <span class="fu-item-status fu-item-status--ok">已重新提取：{{ t.msg || '' }}</span>
               </template>
@@ -76,6 +70,32 @@
       <!-- 底部操作 -->
       <div class="fu-footer">
         <t-button variant="outline" size="small" @click="onClose">关闭</t-button>
+      </div>
+    </div>
+  </t-dialog>
+
+  <!-- 第 117-B12.3 轮：上传遇重冲突选择框（层级高于上传弹窗）。
+       展示命中记录的归属分类 / 文件名 / 开票日期 / 所属期，由用户现场决定
+       「跳过（保留原记录）」或「覆盖更新」（携带 upload_mode=upsert 原子覆盖）。 -->
+  <t-dialog :visible="conflictVisible" :header="conflictHeader" width="460px" :footer="false"
+    placement="center" :z-index="4600" class="fleet-upload-conflict" data-upload-conflict
+    @update:visible="(v: boolean) => { if (!v) skipAllConflicts() }">
+    <div v-if="currentConflict" class="fu-conflict">
+      <div class="fu-conflict-lead">{{ currentConflict.fileName }} 已在知识库中</div>
+      <div class="fu-conflict-meta">
+        <div class="fu-conflict-row"><span class="fu-conflict-k">归属分类</span><span class="fu-conflict-v" data-conflict-category>{{ currentConflict.category || '--' }}</span></div>
+        <div class="fu-conflict-row"><span class="fu-conflict-k">文件名</span><span class="fu-conflict-v" data-conflict-file>{{ currentConflict.existingFileName || '--' }}</span></div>
+        <div class="fu-conflict-row"><span class="fu-conflict-k">开票日期</span><span class="fu-conflict-v" data-conflict-date>{{ currentConflict.invoiceDate || '--' }}</span></div>
+        <div class="fu-conflict-row"><span class="fu-conflict-k">所属期</span><span class="fu-conflict-v" data-conflict-period>{{ currentConflict.period || '--' }}</span></div>
+      </div>
+      <div v-if="conflictQueue.length > 1" class="fu-conflict-apply">
+        <t-checkbox v-model="conflictApplyAll" data-conflict-apply-all>
+          同时应用到本批次其余 {{ conflictQueue.length - 1 }} 个冲突
+        </t-checkbox>
+      </div>
+      <div class="fu-conflict-foot">
+        <t-button variant="outline" size="small" data-conflict-skip @click="resolveConflict('skip')">跳过（保留原记录）</t-button>
+        <t-button theme="primary" size="small" data-conflict-overwrite @click="resolveConflict('overwrite')">覆盖更新</t-button>
       </div>
     </div>
   </t-dialog>
@@ -140,7 +160,8 @@ interface UpTask {
   name: string
   size: number
   // recovered：重复上传命中库中已有文件，已自动按其现状恢复（重新提取 / 仅提示）
-  status: 'queued' | 'uploading' | 'parsing' | 'extracting' | 'success' | 'failed' | 'duplicate' | 'recovered'
+  // conflict：第 117-B12.3 轮，发票遇重等待用户在冲突框里选择「跳过 / 覆盖更新」
+  status: 'queued' | 'uploading' | 'parsing' | 'extracting' | 'success' | 'failed' | 'duplicate' | 'recovered' | 'conflict'
   progress: number
   msg?: string
   kid?: string
@@ -163,7 +184,9 @@ interface UpTask {
    * `props.defaultType`。这是「在哪传就落在哪」的唯一保证。
    */
   targetCategory: string
-  /** 第 117-B12.2 轮：入队瞬间固化的上传模式（insert 仅插入 / upsert 覆盖更新） */
+  /** 第 117-B12.2 轮：上传模式（insert 仅插入 / upsert 覆盖更新）。
+   *  第 117-B12.3 轮：默认恒为 insert；仅当用户在遇重冲突框里选「覆盖更新」时
+   *  才改为 upsert 重跑本任务（原子覆盖原记录）。 */
   uploadMode: 'insert' | 'upsert'
 }
 
@@ -175,8 +198,7 @@ export interface UploadProgressItem {
 }
 
 const selectedType = ref('')
-// 第 117-B12.2 轮：上传模式（仅插入 / 覆盖更新），随每次上传请求以 upload_mode 提交。
-const uploadMode = ref<'insert' | 'upsert'>('insert')
+// 第 117-B12.3 轮：移除常驻上传模式选择器；仅在遇重冲突框选「覆盖更新」时按任务携带 upsert。
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const dragOver = ref(false)
 const tasks = ref<UpTask[]>([])
@@ -253,6 +275,9 @@ watch(tasks, (list) => {
 }, { deep: true })
 
 function onClose() {
+  // 第 117-B12.3 轮：关闭上传弹窗时，未处理的遇重冲突一并按「跳过（保留原记录）」收尾，
+  // 避免冲突框留在已关闭的弹窗之上、或任务永久停在 conflict 态。
+  skipAllConflicts()
   // 关闭时也清一次已结束任务（进行中的保留后台继续）—— 与 watch(visible) 的
   // 打开侧清理构成双保险，任何关闭路径都不会把「提取完成」带到下次打开。
   clearFinishedTasks()
@@ -309,7 +334,7 @@ function addFiles(files: File[]) {
       progress: 0,
       targetScope,
       targetCategory,
-      uploadMode: uploadMode.value,
+      uploadMode: 'insert',
     })
   }
   startQueued()
@@ -327,6 +352,7 @@ function taskIcon(t: UpTask) {
   if (t.status === 'success') return 'check-circle-filled'
   if (t.status === 'recovered') return 'check-circle-filled'
   if (t.status === 'duplicate') return 'info-circle-filled'
+  if (t.status === 'conflict') return 'info-circle-filled'
   if (t.status === 'failed') return 'error-circle-filled'
   return 'file'
 }
@@ -334,6 +360,7 @@ function taskColor(t: UpTask) {
   if (t.status === 'success') return 'var(--td-success-color)'
   if (t.status === 'recovered') return 'var(--td-success-color)'
   if (t.status === 'duplicate') return 'var(--td-warning-color)'
+  if (t.status === 'conflict') return 'var(--td-warning-color)'
   if (t.status === 'failed') return 'var(--td-error-color)'
   return 'var(--td-brand-color)'
 }
@@ -528,7 +555,12 @@ async function runTask(t: UpTask) {
       // 优先用 recovery 里的 knowledge id；取不到再回落到"已存在文件"响应体
       const existingId: string = recovery?.knowledge_id
         || err?.data?.id || err?.data?.knowledge_id || ''
-      handleDuplicateUpload(t, recovery, existingId)
+      // 第 117-B12.3 轮：发票遇重不再静默处理 —— 弹冲突选择框由用户决定「跳过 / 覆盖更新」。
+      if (isInvoice.value) {
+        enqueueConflict(t, recovery, existingId)
+      } else {
+        handleDuplicateUpload(t, recovery, existingId)
+      }
     } else {
       t.status = 'failed'
       t.msg = msg
@@ -605,6 +637,94 @@ async function handleDuplicateUpload(t: UpTask, recovery: any, existingId: strin
     ? `知识库中已有相同文件（${reason}）`
     : '知识库中已有相同文件，请在列表中查看或删除后重试'
   if (existingId) savePending(existingId, scope, certType)
+}
+
+/**
+ * 第 117-B12.3 轮：发票上传遇重冲突队列。
+ *
+ * 队列里每个条目对应一个命中重复的上传任务；弹窗一次处理队首，
+ * 可勾选「同时应用到本批次其余 N 个冲突」一次性批量处理。
+ * 处理动作：跳过（保留原记录 → 任务置 duplicate）或覆盖更新
+ * （任务改为 upsert 重跑，后端原子覆盖同一条 knowledge，不产生双份、不留孤儿源文件）。
+ */
+interface ConflictItem {
+  taskKey: string
+  fileName: string
+  existingFileName: string
+  category: string
+  invoiceDate: string
+  period: string
+  existingId: string
+}
+const conflictQueue = ref<ConflictItem[]>([])
+const conflictApplyAll = ref(false)
+const currentConflict = computed<ConflictItem | null>(() => conflictQueue.value[0] || null)
+const conflictVisible = computed<boolean>(() => conflictQueue.value.length > 0)
+const conflictHeader = computed(() => {
+  const n = conflictQueue.value.length
+  return n > 1 ? `检测到重复文件（共 ${n} 个待确认）` : '检测到重复文件'
+})
+
+function enqueueConflict(t: UpTask, recovery: any, existingId: string) {
+  t.status = 'conflict'
+  t.msg = '检测到重复文件，请在上方弹窗选择处理方式'
+  if (existingId) t.kid = existingId
+  conflictQueue.value = [...conflictQueue.value, {
+    taskKey: t.key,
+    fileName: t.name,
+    existingFileName: String(recovery?.file_name || ''),
+    category: String(recovery?.category || ''),
+    invoiceDate: String(recovery?.invoice_date || ''),
+    period: String(recovery?.accounting_period || ''),
+    existingId,
+  }]
+  conflictApplyAll.value = false
+}
+
+/** 冲突摘要文案：归属分类 / 文件名 / 开票日期 / 所属期。 */
+function conflictSummaryOf(item: ConflictItem): string {
+  return [
+    item.category ? `归属分类：${item.category}` : '',
+    item.existingFileName ? `文件名：${item.existingFileName}` : '',
+    item.invoiceDate ? `开票日期：${item.invoiceDate}` : '',
+    item.period ? `所属期：${item.period}` : '',
+  ].filter(Boolean).join('，')
+}
+
+/** 对单条冲突应用选择：skip = 保留原记录；overwrite = upsert 重跑覆盖。 */
+function applyConflictChoice(item: ConflictItem, choice: 'skip' | 'overwrite') {
+  const t = tasks.value.find((x) => x.key === item.taskKey)
+  if (!t) return
+  if (choice === 'skip') {
+    t.status = 'duplicate'
+    const meta = conflictSummaryOf(item)
+    t.msg = `已跳过重复文件${meta ? `（${meta}）` : ''}，保留原记录`
+    if (item.existingId) savePending(item.existingId, t.targetScope, t.targetCategory)
+    return
+  }
+  t.uploadMode = 'upsert'
+  t.status = 'queued'
+  t.progress = 0
+  t.msg = ''
+  void runTask(t)
+}
+
+function resolveConflict(choice: 'skip' | 'overwrite') {
+  const cur = conflictQueue.value[0]
+  if (!cur) return
+  const all = conflictApplyAll.value ? [...conflictQueue.value] : [cur]
+  conflictQueue.value = conflictApplyAll.value ? [] : conflictQueue.value.slice(1)
+  conflictApplyAll.value = false
+  for (const item of all) applyConflictChoice(item, choice)
+}
+
+/** 用户直接关闭冲突框（含点遮罩）：按「跳过（保留原记录）」处理剩余全部冲突。 */
+function skipAllConflicts() {
+  if (!conflictQueue.value.length) return
+  const all = [...conflictQueue.value]
+  conflictQueue.value = []
+  conflictApplyAll.value = false
+  for (const item of all) applyConflictChoice(item, 'skip')
 }
 
 function drainExtractQueue() {
@@ -693,7 +813,7 @@ function resolveDefaultType(): string {
  * 以为文件又被传了一遍。
  */
 const inFlight = (t: UpTask) => t.status === 'queued' || t.status === 'uploading'
-  || t.status === 'parsing' || t.status === 'extracting'
+  || t.status === 'parsing' || t.status === 'extracting' || t.status === 'conflict'
 
 /**
  * 清除所有已结束的任务，只保留在途任务继续显示进度。
@@ -724,6 +844,7 @@ watch(() => props.visible, (v) => {
     document.addEventListener('paste', onGlobalPaste)
   } else {
     document.removeEventListener('paste', onGlobalPaste)
+    skipAllConflicts()
   }
 })
 
@@ -787,16 +908,24 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-/* 第 117-B12.2 轮：上传模式（仅插入 / 覆盖更新）一行，与「上传至」同款克制排版 */
-.fu-mode-row {
+/* 第 117-B12.3 轮：遇重冲突选择框（高于上传弹窗层级）。
+   与中台其它确认框同款克制排版：纯文本行 + 1px 描边，无阴影/渐变。 */
+.fu-conflict { display: flex; flex-direction: column; gap: 12px; }
+.fu-conflict-lead { font-size: var(--td-font-size-body-medium); color: var(--td-text-color-primary); word-break: break-all; }
+.fu-conflict-meta {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-  font-size: var(--app-text-md);
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--td-radius-medium);
+  background: var(--td-bg-color-secondarycontainer);
 }
-.fu-mode-label { color: var(--td-text-color-secondary); white-space: nowrap; }
-.fu-mode-hint { color: var(--td-text-color-placeholder); font-size: var(--app-text-sm); white-space: nowrap; }
+.fu-conflict-row { display: flex; align-items: flex-start; gap: 8px; font-size: var(--app-text-md); }
+.fu-conflict-k { flex: 0 0 auto; width: 64px; color: var(--td-text-color-secondary); }
+.fu-conflict-v { flex: 1 1 auto; min-width: 0; color: var(--td-text-color-primary); word-break: break-all; }
+.fu-conflict-apply { font-size: var(--app-text-md); }
+.fu-conflict-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
 .fu-dropzone {
   display: flex;

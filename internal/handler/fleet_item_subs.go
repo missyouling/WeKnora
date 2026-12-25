@@ -175,5 +175,19 @@ func normalizeInvoiceCategorySubs(scope string, subs []types.FleetCategorySub) (
 			changed = true
 		}
 	}
+	// 第 117-B12.3 轮：所属期类型强制 month（入口收敛，旧客户端提交 text 也纠正回 month）。
+	for i := range subs {
+		if strings.TrimSpace(subs[i].Name) != "accounting_period" {
+			continue
+		}
+		if subs[i].DataType != "month" {
+			subs[i].DataType = "month"
+			changed = true
+		}
+		if !subs[i].Builtin {
+			subs[i].Builtin = true
+			changed = true
+		}
+	}
 	return subs, changed
 }

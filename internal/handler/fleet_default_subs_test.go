@@ -40,16 +40,19 @@ func TestBusinessInvoiceDefaultSubsCoversSystemFields(t *testing.T) {
 			t.Fatalf("缺少标准字段 %s", k)
 		}
 	}
-	// 2026-10-18 终轮：内置字段**仅限 3 个系统字段**，其余一律可删
+	// 2026-10-18 终轮：内置字段**仅限 3 个系统字段**，其余一律可删。
+	// 第 117-B12.3 轮：内置集合新增「所属期」（accounting_period）——
+	// 全分类所属期类型强制统一 month（锁定类型防再次被改成 text）；
+	// 其余字段的可删/可改口径不变。
 	builtinNames := []string{}
 	for _, s := range subs {
 		if s.Builtin {
 			builtinNames = append(builtinNames, s.Name)
 		}
 	}
-	want := map[string]bool{"invoiceType": true, "extractStatus": true, "tags": true}
+	want := map[string]bool{"invoiceType": true, "extractStatus": true, "tags": true, "accounting_period": true}
 	if len(builtinNames) != len(want) {
-		t.Fatalf("内置字段应恰好 3 个，实际 %v", builtinNames)
+		t.Fatalf("内置字段应恰好 4 个（3 系统字段 + 所属期），实际 %v", builtinNames)
 	}
 	for _, n := range builtinNames {
 		if !want[n] {

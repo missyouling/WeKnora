@@ -88,7 +88,7 @@ SELECT
       COALESCE(inv->>'total_amount', '0'),
       COALESCE(inv->>'category', '')
     ))
-    FROM jsonb_array_elements(COALESCE(k.custom_metadata->'invoices', '[]'::jsonb)) inv
+    FROM jsonb_array_elements((CASE WHEN jsonb_typeof(k.custom_metadata->'invoices')='array' THEN k.custom_metadata->'invoices' ELSE '[]'::jsonb END)) inv
   ), '[]'::jsonb)::text AS slim
 FROM knowledges k
 WHERE k.deleted_at IS NULL
