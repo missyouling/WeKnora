@@ -301,9 +301,9 @@ func TestRound117B123_SubTabMigrationProtectsCustomCategories(t *testing.T) {
 	inv1 := r123FirstInvoice(t, m1)
 	require.Equal(t, "房租费", inv1["invoice_type"])
 	require.Equal(t, "房租费", inv1["category"])
-	// 旧分类记录：照常迁移到子标签
+	// 第 117-B12.4 轮：启动迁移已永久封杀，旧分类记录也一律不得自动改写
 	m2 := r123ReadMeta(t, db, "k-legacy")
-	require.Equal(t, "快递费", m2["invoice_category"], "旧分类仍应正常迁移")
+	require.Equal(t, "其它票据", m2["invoice_category"], "已分类记录（含旧分类）不得被启动迁移改写")
 }
 
 // TestRound117B123_DuplicateHitCarriesLocationForNotInvoice 非票据/提取失败分支同样

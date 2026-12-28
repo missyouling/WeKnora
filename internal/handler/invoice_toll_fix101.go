@@ -2,11 +2,7 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
-
-	"github.com/Tencent/WeKnora/internal/logger"
-	"github.com/Tencent/WeKnora/internal/types"
 )
 
 // ---------------------------------------------------------------------------
@@ -29,6 +25,8 @@ type TollFixStats struct {
 	Scanned     int // 扫描到的、带有效发票数组的文件数
 	AlreadyToll int // 已经是通行费发票，跳过
 	Restored    int // 实际恢复为通行费发票的文件数
+	// AlreadyRun 第 117-B12.4 轮：封杀标记已存在，本次直接跳过
+	AlreadyRun bool
 }
 
 // tollFixInput 恢复判定用的文本池（只取强特征，避免误伤真「其它发票」）。
@@ -111,74 +109,20 @@ func buildTollFixInput(fileName string, meta invoiceMetaForMigration) tollFixInp
 //   - 无变更时不写库，因此可安全地每次启动执行，且带 `claimDataMigration` 版本标记
 //     兜底（同一库只跑一次全量扫描）。
 func (h *FleetHandler) DaFixTollCategory101(ctx context.Context) (TollFixStats, error) {
+	// 第 117-B12.4 轮（P0）：永久封杀。旧实现每次启动都扫描并把强特征命中的
+	// 已分类记录改判为通行费；2026-12-26 旧版本实例重启曾把 1 条水费票改判为
+	// 通行费。现在只写不可逆封杀标记，不再自动改写任何存量分类。
 	var stats TollFixStats
 	if h == nil || h.db == nil {
 		return stats, nil
 	}
-	var kbIDs []string
-	if err := h.db.WithContext(ctx).Model(&types.KnowledgeBase{}).
-		Where("deleted_at IS NULL AND name LIKE ?", "%发票%").
-		Pluck("id", &kbIDs).Error; err != nil {
+	sealed, err := loadOrCreateMigrationSeal(ctx, h.db.WithContext(ctx), invoiceTollFixSealedMark101,
+		"第117-B12.4轮永久封杀：禁止启动迁移改写任何存量发票分类")
+	if err != nil {
 		return stats, err
 	}
-	if len(kbIDs) == 0 {
-		return stats, nil
-	}
-	var rows []types.Knowledge
-	if err := h.db.WithContext(ctx).
-		Select("id", "file_name", "custom_metadata").
-		Where("knowledge_base_id IN ? AND deleted_at IS NULL", kbIDs).
-		Find(&rows).Error; err != nil {
-		return stats, err
-	}
-
-	for i := range rows {
-		if len(rows[i].CustomMetadata) == 0 {
-			continue
-		}
-		var raw map[string]any
-		if err := json.Unmarshal(rows[i].CustomMetadata, &raw); err != nil || raw == nil {
-			continue
-		}
-		// 兼容历史双层结构 {"custom_metadata": {...}}
-		if inner, ok := raw["custom_metadata"].(map[string]any); ok && len(raw) == 1 {
-			raw = inner
-		}
-		buf, err := json.Marshal(raw)
-		if err != nil {
-			continue
-		}
-		var meta invoiceMetaForMigration
-		if err := json.Unmarshal(buf, &meta); err != nil || len(meta.Invoices) == 0 {
-			continue
-		}
-		stats.Scanned++
-
-		// 已正确：跳过（幂等的第一道保证）
-		if cur := currentInvoiceCategory(meta); cur == InvoiceCatToll {
-			stats.AlreadyToll++
-			continue
-		}
-		if !isTollInvoice(buildTollFixInput(rows[i].FileName, meta)) {
-			continue
-		}
-		rewriteCategory(raw, InvoiceCatToll)
-		next, err := json.Marshal(raw)
-		if err != nil {
-			continue
-		}
-		if err := h.db.WithContext(ctx).Model(&types.Knowledge{}).
-			Where("id = ?", rows[i].ID).
-			Update("custom_metadata", types.JSON(next)).Error; err != nil {
-			logger.Warnf(ctx, "toll fix101: update %s failed: %v", rows[i].ID, err)
-			continue
-		}
-		stats.Restored++
-	}
-	if stats.Restored > 0 {
-		logger.Infof(ctx,
-			"toll fix101: scanned=%d already_toll=%d restored=%d (误归通行费已恢复四键)",
-			stats.Scanned, stats.AlreadyToll, stats.Restored)
+	if sealed {
+		stats.AlreadyRun = true
 	}
 	return stats, nil
 }

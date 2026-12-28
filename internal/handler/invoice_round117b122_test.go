@@ -257,26 +257,22 @@ func TestRound117B122_FixMigrationCorrectsGasAndWater(t *testing.T) {
 	}).Error)
 
 	h := &FleetHandler{db: db}
+	// 第 117-B12.4 轮：启动迁移不得自动改判已有有效分类的记录（含气费/水费）
 	st, err := h.DaFixInvoice117B122(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, 2, st.CategoryFixed, "气费+水费两张错分必须纠偏，真通行费不得误改")
+	require.Equal(t, 0, st.CategoryFixed, "启动迁移禁止自动改写任何已分类记录")
 
 	var gas types.Knowledge
 	require.NoError(t, db.Where("id = ?", "k-gas").First(&gas).Error)
-	require.Contains(t, string(gas.CustomMetadata), `"invoice_category":"气费发票"`)
-	require.Contains(t, gas.Title, "气费发票", "展示名必须按纠偏后的分类重算")
-	require.NotContains(t, gas.Title, "电费发票")
-
+	require.Contains(t, string(gas.CustomMetadata), `"invoice_category":"电费发票"`)
 	var water types.Knowledge
 	require.NoError(t, db.Where("id = ?", "k-water").First(&water).Error)
-	require.Contains(t, string(water.CustomMetadata), `"invoice_category":"水费发票"`)
-	require.Contains(t, water.Title, "水费发票", "展示名必须按纠偏后的分类重算")
-
+	require.Contains(t, string(water.CustomMetadata), `"invoice_category":"通行费发票"`)
 	var toll types.Knowledge
 	require.NoError(t, db.Where("id = ?", "k-toll").First(&toll).Error)
 	require.Contains(t, string(toll.CustomMetadata), `"invoice_category":"通行费发票"`)
 
-	// 幂等：第二次运行不再改动
+	// 幂等：第二次运行仍不改动
 	st2, err := h.DaFixInvoice117B122(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 0, st2.CategoryFixed)

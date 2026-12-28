@@ -108,25 +108,19 @@ func TestRound101MiscRulesHasToll(t *testing.T) {
 	}
 }
 
-// TestRound101TollRestore 误归记录恢复：四键同步、零误伤、幂等。
+// TestRound101TollRestore 第 117-B12.4 轮新契约：通行费恢复迁移已永久封杀，
+// 不再改写任何已分类记录（即使强特征命中），只写不可逆标记；重复启动 0 变化。
 func TestRound101TollRestore(t *testing.T) {
 	db := newRound101DB(t)
 	h := &FleetHandler{db: db}
 	ctx := context.Background()
 
 	rows := []types.Knowledge{
-		// 已正确的通行费：不应被改动
-		{ID: "k-toll-ok", FileName: "通行费电子票据汇总单(发票).pdf",
-			CustomMetadata: tollMeta(InvoiceCatToll)},
-		// 误归的通行费（文件名命中）
-		{ID: "k-toll-bad1", FileName: "通行费电子票据汇总单(发票).pdf",
-			CustomMetadata: tollMeta(InvoiceSubOtherInvoice)},
-		// 误归的通行费（文件名不含「汇总单」，靠 seller/remark 命中）
-		{ID: "k-toll-bad2", FileName: "高速票据.pdf",
-			CustomMetadata: tollMeta(InvoiceSubOtherInvoice)},
-		// 真其它发票：不得被恢复
-		{ID: "k-misc-ok", FileName: "杂项票据.pdf",
-			CustomMetadata: miscMeta()},
+		{ID: "k-toll-ok", FileName: "通行费电子票据汇总单(发票).pdf", CustomMetadata: tollMeta(InvoiceCatToll)},
+		{ID: "k-toll-bad1", FileName: "通行费电子票据汇总单(发票).pdf", CustomMetadata: tollMeta("其它发票")},
+		{ID: "k-toll-bad2", FileName: "高速票据.pdf", CustomMetadata: tollMeta("其它发票")},
+		{ID: "k-misc-ok", FileName: "杂项票据.pdf", CustomMetadata: miscMeta()},
+		{ID: "k-water", FileName: "有限璧山自来水通行费发票20260623.pdf", CustomMetadata: tollMeta(InvoiceSubWater)},
 	}
 	kb := types.KnowledgeBase{ID: "kb-invoice-101", Name: "日常事务-发票"}
 	if err := db.Create(&kb).Error; err != nil {
@@ -138,56 +132,42 @@ func TestRound101TollRestore(t *testing.T) {
 			t.Fatalf("create row %d: %v", i, err)
 		}
 	}
-
-	stats, err := h.DaFixTollCategory101(ctx)
-	if err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	if stats.Restored != 2 {
-		t.Fatalf("应恢复 2 个文件，实际 %d（scanned=%d skipped=%d）", stats.Restored, stats.Scanned, stats.AlreadyToll)
-	}
-
-	// 逐条校验四键
-	check := func(id, wantCat string) {
+	readCat := func(id string) string {
 		var k types.Knowledge
 		if err := db.Where("id = ?", id).First(&k).Error; err != nil {
 			t.Fatalf("reload %s: %v", id, err)
 		}
-		var m struct {
-			InvoiceCategory string           `json:"invoice_category"`
-			FleetCertType   string           `json:"fleet_cert_type"`
-			Invoices        []map[string]any `json:"invoices"`
-		}
+		var m invoiceMetaForMigration
 		if err := json.Unmarshal(k.CustomMetadata, &m); err != nil {
 			t.Fatalf("%s: unmarshal: %v", id, err)
 		}
-		if m.InvoiceCategory != wantCat {
-			t.Fatalf("%s: invoice_category 期望 %q，实际 %q", id, wantCat, m.InvoiceCategory)
-		}
-		if m.FleetCertType != wantCat {
-			t.Fatalf("%s: fleet_cert_type 期望 %q，实际 %q", id, wantCat, m.FleetCertType)
-		}
-		for j, inv := range m.Invoices {
-			if got, _ := inv["invoice_type"].(string); got != wantCat {
-				t.Fatalf("%s: invoices[%d].invoice_type 期望 %q，实际 %q", id, j, wantCat, got)
-			}
-			if got, _ := inv["category"].(string); got != wantCat {
-				t.Fatalf("%s: invoices[%d].category 期望 %q，实际 %q", id, j, wantCat, got)
-			}
-		}
+		return currentInvoiceCategory(m)
 	}
-	check("k-toll-ok", InvoiceCatToll)
-	check("k-toll-bad1", InvoiceCatToll)
-	check("k-toll-bad2", InvoiceCatToll)
-	check("k-misc-ok", InvoiceSubOtherInvoice)
+	want := map[string]string{
+		"k-toll-ok":   InvoiceCatToll,
+		"k-toll-bad1": "其它发票",
+		"k-toll-bad2": "其它发票",
+		"k-misc-ok":   "其它",
+		"k-water":     InvoiceSubWater,
+	}
 
-	// 幂等：第二次不应再恢复任何文件
-	stats2, err := h.DaFixTollCategory101(ctx)
-	if err != nil {
-		t.Fatalf("second restore: %v", err)
+	for i := 0; i < 3; i++ {
+		stats, err := h.DaFixTollCategory101(ctx)
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if stats.Restored != 0 || stats.Scanned != 0 {
+			t.Fatalf("run %d: 封杀后不得恢复任何文件，实际 restored=%d scanned=%d", i, stats.Restored, stats.Scanned)
+		}
 	}
-	if stats2.Restored != 0 {
-		t.Fatalf("幂等失败：第二次仍恢复了 %d 个文件", stats2.Restored)
+	for id, w := range want {
+		if got := readCat(id); got != w {
+			t.Errorf("%s 分类被启动迁移改写：期望 %q，实际 %q", id, w, got)
+		}
+	}
+	var mark daMigrationMark
+	if err := db.Where(`"key" = ?`, invoiceTollFixSealedMark101).First(&mark).Error; err != nil {
+		t.Fatalf("封杀标记未写入: %v", err)
 	}
 }
 

@@ -27,9 +27,9 @@ const (
 	InvoiceSubGas         = "气费发票"
 	InvoiceSubOil         = "油费发票"
 	// 其它票据四子标签
-	InvoiceSubOffice    = "办公费"
-	InvoiceSubExpress   = "快递费"
-	InvoiceSubReceipt   = "收据类"
+	InvoiceSubOffice  = "办公费"
+	InvoiceSubExpress = "快递费"
+	InvoiceSubReceipt = "收据类"
 	// InvoiceSubOtherInvoice 字典当前名（第 117-B11 轮：由「其它发票」改名为「其它」）。
 	// 常量名保留以避免大面积重命名，但值必须与 fleet_categories 一致 ——
 	// 否则前端子标签与后端分类集合失配，80 张存量票掉进兜底桶。
@@ -37,9 +37,9 @@ const (
 	// InvoiceSubPhone 电话费（字典 sort_order=33，此前常量缺失导致该子标签不出现）。
 	InvoiceSubPhone = "电话费"
 	// 无子标签的卡片
-	InvoiceCatToll     = "通行费发票"
-	InvoiceCatEnergy   = "能耗发票"
-	InvoiceCatMisc     = "其它票据"
+	InvoiceCatToll          = "通行费发票"
+	InvoiceCatEnergy        = "能耗发票"
+	InvoiceCatMisc          = "其它票据"
 	InvoiceCatLegacyVAT     = "专用发票"
 	InvoiceCatLegacyGeneral = "普通发票"
 )
@@ -230,13 +230,15 @@ func ClassifyMiscInvoice(in invoiceClassifyInput) string {
 
 // InvoiceSubTabMigrationStats 迁移统计（同时用于日志与单测断言 0 丢失）。
 type InvoiceSubTabMigrationStats struct {
-	Total          int // 扫描到的、带有效发票数组的文件数
-	EnergyMigrated int // 从「能耗发票」改判到四子标签的文件数
-	MiscMigrated   int // 从「其它票据 / 未分类 / 旧分类」改判到四子标签的文件数
-	AlreadyDone    int // 已经是子分类，跳过
-	TollKept       int // 通行费发票保持原样
-	EnergyFallback int // 能耗侧全部关键词未命中、兜底为电费的文件数
+	Total           int // 扫描到的、带有效发票数组的文件数
+	EnergyMigrated  int // 从「能耗发票」改判到四子标签的文件数
+	MiscMigrated    int // 从「其它票据 / 未分类 / 旧分类」改判到四子标签的文件数
+	AlreadyDone     int // 已经是子分类，跳过
+	TollKept        int // 通行费发票保持原样
+	EnergyFallback  int // 能耗侧全部关键词未命中、兜底为电费的文件数
 	CategoriesFixed int // 被软删的旧分类定义数
+	// AlreadyRun 第 117-B12.4 轮：封杀标记已存在，本次直接跳过
+	AlreadyRun bool
 }
 
 // invoiceMetaForMigration 只解析迁移关心的键，避免把整份 metadata 结构体化。
@@ -328,151 +330,22 @@ func rewriteCategory(meta map[string]any, target string) {
 // 用户拥有的分类键在这里**就是要被改写的对象**（与提取链路不同）——本轮语义就是
 // 「把历史粗分类细化到子分类」。
 func (h *FleetHandler) DaMigrateInvoiceSubTabs97(ctx context.Context) (InvoiceSubTabMigrationStats, error) {
+	// 第 117-B12.4 轮（P0）：永久封杀。
+	//
+	// 该迁移曾在每次启动时把「不在子标签集合」的存量记录按关键词改判；
+	// 2026-12-25 误改 93 条用户自建分类、2026-12-26 旧版本实例重启又误改 115 条
+	// （其它票据 161 → 43）。本函数现在只写不可逆封杀标记，绝不再改写任何存量分类。
 	var stats InvoiceSubTabMigrationStats
-	if h.db == nil {
+	if h == nil || h.db == nil {
 		return stats, nil
 	}
-	var kbIDs []string
-	if err := h.db.WithContext(ctx).Model(&types.KnowledgeBase{}).
-		Where("deleted_at IS NULL AND name LIKE ?", "%发票%").
-		Pluck("id", &kbIDs).Error; err != nil {
+	sealed, err := loadOrCreateMigrationSeal(ctx, h.db.WithContext(ctx), invoiceSubTabsSealedMark97,
+		"第117-B12.4轮永久封杀：禁止启动迁移改写任何存量发票分类")
+	if err != nil {
 		return stats, err
 	}
-	if len(kbIDs) == 0 {
-		return stats, nil
-	}
-	var rows []types.Knowledge
-	if err := h.db.WithContext(ctx).
-		Select("id", "file_name", "custom_metadata").
-		Where("knowledge_base_id IN ? AND deleted_at IS NULL", kbIDs).
-		Find(&rows).Error; err != nil {
-		return stats, err
-	}
-
-	subs := invoiceSubTabSet()
-	// 第 117-B12.3 轮：**保护用户自建分类**。
-	//
-	// 旧实现只认「子标签集合 subs」：凡不在集合里的分类一律当成旧分类重新关键词归类。
-	// 用户自建的发票分类（房租费/维保费/办公用品/办公设备/福利费/咨询服务/广告费/
-	// 差旅费/租赁费/垃圾清运…）都不在集合内 → 每次后端重启都会被静默改判到
-	// 办公费/其它/快递费，违反「存量回填严禁改变已分类发票的分类归属」。
-	//
-	// 现在：库里存在且启用的发票分类（排除旧分类名）一律视为「已定版」，跳过不改；
-	// 只有真正的旧分类（普通发票/专用发票/其它票据）与未分类记录才做迁移。
-	activeCustom := map[string]struct{}{}
-	legacySet := map[string]struct{}{}
-	for _, n := range InvoiceLegacyCategories {
-		legacySet[n] = struct{}{}
-	}
-	var activeNames []string
-	if err := h.db.WithContext(ctx).Model(&types.FleetCategory{}).
-		Where("deleted_at IS NULL AND scope = ? AND enabled = ?", "invoice", true).
-		Pluck("name", &activeNames).Error; err != nil {
-		return stats, err
-	}
-	for _, n := range activeNames {
-		name := strings.TrimSpace(n)
-		if name == "" {
-			continue
-		}
-		if _, isLegacy := legacySet[name]; isLegacy {
-			continue
-		}
-		activeCustom[name] = struct{}{}
-	}
-	for i := range rows {
-		if len(rows[i].CustomMetadata) == 0 {
-			continue
-		}
-		var raw map[string]any
-		if err := json.Unmarshal(rows[i].CustomMetadata, &raw); err != nil || raw == nil {
-			continue
-		}
-		// 兼容历史双层结构 {"custom_metadata": {...}}
-		if inner, ok := raw["custom_metadata"].(map[string]any); ok && len(raw) == 1 {
-			raw = inner
-		}
-		buf, err := json.Marshal(raw)
-		if err != nil {
-			continue
-		}
-		var meta invoiceMetaForMigration
-		if err := json.Unmarshal(buf, &meta); err != nil || len(meta.Invoices) == 0 {
-			continue
-		}
-		stats.Total++
-
-		cur := currentInvoiceCategory(meta)
-		if _, ok := subs[cur]; ok {
-			stats.AlreadyDone++
-			continue
-		}
-		// 第 117-B12.3 轮：用户自建且启用的分类 → 原样保留（绝不改判）。
-		if _, ok := activeCustom[cur]; ok {
-			stats.AlreadyDone++
-			continue
-		}
-		if cur == InvoiceCatToll {
-			stats.TollKept++
-			continue
-		}
-
-		in := classifyInputOf(rows[i].FileName, meta)
-		var target string
-		if cur == InvoiceCatEnergy {
-			target = ClassifyEnergyInvoice(in)
-			if target == "" {
-				// 兜底：能耗侧关键词全未命中（多见于只提取出金额、没有明细的老票）。
-				// 兜底到电费发票而不是留空 —— 留空会让记录从四个标签里全部消失（丢失）。
-				target = InvoiceSubElectricity
-				stats.EnergyFallback++
-			}
-			stats.EnergyMigrated++
-		} else {
-			// 其它票据 / 未分类 / 旧分类（普通发票、专用发票、三联收据、话费发票…）
-			target = ClassifyMiscInvoice(in)
-			stats.MiscMigrated++
-		}
-		if target == cur {
-			continue
-		}
-		rewriteCategory(raw, target)
-		next, err := json.Marshal(raw)
-		if err != nil {
-			continue
-		}
-		if err := h.db.WithContext(ctx).Model(&types.Knowledge{}).
-			Where("id = ?", rows[i].ID).
-			Update("custom_metadata", types.JSON(next)).Error; err != nil {
-			logger.Warnf(ctx, "invoice sub-tab migrate %s failed: %v", rows[i].ID, err)
-		}
-	}
-
-	// 历史记录字段配置补齐：老库在 invoiceHistorySubs 加 Label 之前就建过分类，
-	// seed 只在 count==0 时创建，不会自动补 Label。这里幂等回填中文标签。
-	h.backfillInvoiceHistoryLabels(ctx)
-
-	// 记录已经全部改归子分类，才清理旧分类定义（软删：保留审计痕迹与关联排查能力）。
-	for _, name := range InvoiceLegacyCategories {
-		res := h.db.WithContext(ctx).Model(&types.FleetCategory{}).
-			Where("tenant_id = 0 AND scope = ? AND name = ? AND deleted_at IS NULL", "invoice", name).
-			Updates(map[string]any{"deleted_at": timeNowUTC(), "enabled": false})
-		if res.Error != nil {
-			logger.Warnf(ctx, "retire legacy invoice category %s failed: %v", name, res.Error)
-			continue
-		}
-		stats.CategoriesFixed += int(res.RowsAffected)
-	}
-
-	if stats.Total > 0 {
-		logger.Infof(ctx,
-			"invoice sub-tabs migrate97: total=%d energy=%d misc=%d done=%d toll=%d fallback=%d retired=%d",
-			stats.Total, stats.EnergyMigrated, stats.MiscMigrated, stats.AlreadyDone,
-			stats.TollKept, stats.EnergyFallback, stats.CategoriesFixed)
-		if stats.EnergyFallback > 0 {
-			logger.Warnf(ctx, "invoice sub-tabs migrate97: %d 张能耗发票无匹配关键词，已兜底归入 %s",
-				stats.EnergyFallback, InvoiceSubElectricity)
-		}
+	if sealed {
+		stats.AlreadyRun = true
 	}
 	return stats, nil
 }

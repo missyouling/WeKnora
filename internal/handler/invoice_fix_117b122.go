@@ -170,19 +170,10 @@ func (h *FleetHandler) DaFixInvoice117B122(ctx context.Context) (InvoiceFix117B1
 		}
 		stats.Scanned++
 
-		// 1) 分类纠偏：当前不是强特征判定的能耗分类 → 改写四键。
-		//
-		// 包含「被误判成通行费的水费票」（真机 `有限璧山自来水通行费发票20260623.pdf`）：
-		// 真通行费的销方是高速/公路公司、明细是「通行费」，strongEnergyCategory 判不出
-		// 任何能耗分类（返回空串），因此这里不会误伤真通行费。
-		cur := currentInvoiceCategory(meta)
-		want := strongEnergyCategory(meta)
+		// 1) 第 117-B12.4 轮永久封杀：任何已有有效分类的存量记录一律不再自动改判。
+		// 历史纠偏（气费/水费）已完成并在真实库写入一次性标记；这里只保留购销方清洗。
 		catFixed := false
-		if want != "" && cur != want && isEnergyOrTollCategory(cur) {
-			rewriteCategory(raw, want)
-			catFixed = true
-			stats.CategoryFixed++
-		}
+		want := ""
 
 		// 2) 购销方清洗：需要原始文本才能补全截断名称 → 懒加载 chunks
 		var chunksText string

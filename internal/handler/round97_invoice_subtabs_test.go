@@ -174,138 +174,80 @@ func TestRound97DefaultMonthRange(t *testing.T) {
 	}
 }
 
-// 迁移核心断言：所有记录都必须落进 8 个子分类之一（0 丢失），且幂等。
+// TestRound97MigrateInvoiceSubTabs 第 117-B12.4 轮新契约：
+// 该启动迁移已**永久封杀** —— 不再改写任何存量分类（含旧分类/空分类/用户自建分类），
+// 只写一次性不可逆标记；重复启动 0 变化。
 func TestRound97MigrateInvoiceSubTabs(t *testing.T) {
 	db := newInvoiceSubTabTestDB(t)
 	kb := types.KnowledgeBase{ID: "kb-inv", Name: "日常事务-发票", TenantID: 1}
 	if err := db.Create(&kb).Error; err != nil {
 		t.Fatalf("create kb: %v", err)
 	}
-
-	mkMeta := func(category string, invoiceType string, seller string, item string) types.JSON {
+	mkMeta := func(category, invoiceType, seller, item string) types.JSON {
 		m := map[string]any{
-			"kind":             "invoice",
-			"extract_status":   "success",
-			"invoice_category": category,
-			"fleet_cert_type":  category,
+			"kind": "invoice", "extract_status": "success",
+			"invoice_category": category, "fleet_cert_type": category,
 			"invoices": []any{map[string]any{
-				"invoice_no":   "NO-" + seller,
-				"invoice_type": invoiceType,
-				"category":     category,
-				"seller_name":  seller,
-				"amount":       100,
-				"items":        []any{map[string]any{"name": item}},
+				"invoice_no": "NO-" + seller, "invoice_type": invoiceType, "category": category,
+				"seller_name": seller, "amount": 100,
+				"items": []any{map[string]any{"name": item}},
 			}},
 		}
 		raw, _ := json.Marshal(m)
 		return types.JSON(raw)
 	}
-
-	rows := []struct {
-		id       string
-		category string
-		itype    string
-		seller   string
-		item     string
-		want     string
-	}{
-		{"k1", InvoiceCatEnergy, InvoiceCatEnergy, "国网重庆市电力公司", "*供电*电费", InvoiceSubElectricity},
-		{"k2", InvoiceCatEnergy, InvoiceCatEnergy, "重庆璧山天然气有限责任公司", "天然气", InvoiceSubGas},
-		{"k3", InvoiceCatEnergy, InvoiceCatEnergy, "重庆水资源产业股份有限公司", "自来水水费", InvoiceSubWater},
-		{"k4", InvoiceCatEnergy, InvoiceCatEnergy, "中国石油天然气股份有限公司", "0号柴油", InvoiceSubOil},
-		{"k5", InvoiceCatToll, InvoiceCatToll, "重庆高速", "通行费", InvoiceCatToll},
-		{"k6", InvoiceCatMisc, InvoiceCatMisc, "顺丰速运", "快递服务费", InvoiceSubExpress},
-		{"k7", InvoiceCatLegacyGeneral, InvoiceCatLegacyGeneral, "某文具店", "办公用品", InvoiceSubOffice},
-		{"k8", "", "其它票据", "某饭店", "餐费", InvoiceSubOtherInvoice},
-		{"k9", InvoiceCatEnergy, InvoiceCatEnergy, "某未知名", "服务费", InvoiceSubElectricity}, // 兜底
+	rows := []struct{ id, category, itype, seller, item string }{
+		{"k1", InvoiceCatEnergy, InvoiceCatEnergy, "国网重庆市电力公司", "*供电*电费"},
+		{"k2", InvoiceCatEnergy, InvoiceCatEnergy, "重庆璧山天然气有限责任公司", "天然气"},
+		{"k3", InvoiceSubWater, InvoiceSubWater, "重庆水资源产业股份有限公司", "自来水水费"},
+		{"k5", InvoiceCatToll, InvoiceCatToll, "重庆高速", "通行费"},
+		{"k6", InvoiceCatMisc, InvoiceCatMisc, "顺丰速运", "快递服务费"},
+		{"k7", "普通发票", "普通发票", "某文具店", "办公用品"},
+		{"k8", "", "其它票据", "某饭店", "餐费"},
+		{"k9", "房租费", "房租费", "两山建设", "房屋租赁"},
 	}
-	for i, r := range rows {
-		k := types.Knowledge{
-			ID:               r.id,
-			KnowledgeBaseID:  kb.ID,
-			TenantID:         1,
-			FileName:         r.id + ".pdf",
-			CreatedAt:        time.Now(),
-			CustomMetadata:   mkMeta(r.category, r.itype, r.seller, r.item),
-			ParseStatus:      "completed",
-			Title:            r.id,
-			StorageSize:      int64(i),
-		}
-		if err := db.Create(&k).Error; err != nil {
+	for _, r := range rows {
+		if err := db.Create(&types.Knowledge{
+			ID: r.id, KnowledgeBaseID: kb.ID, TenantID: 1, FileName: r.id + ".pdf",
+			CustomMetadata: mkMeta(r.category, r.itype, r.seller, r.item), ParseStatus: "completed",
+		}).Error; err != nil {
 			t.Fatalf("create knowledge %s: %v", r.id, err)
 		}
 	}
-
-	// 旧分类定义：迁移后应被软删
-	for _, n := range InvoiceLegacyCategories {
-		if err := db.Create(&types.FleetCategory{
-			ID: "seed-invoice-" + n, TenantID: 0, Scope: "invoice", Name: n, Enabled: true,
-		}).Error; err != nil {
-			t.Fatalf("create legacy category: %v", err)
-		}
-	}
-
-	h := &FleetHandler{db: db}
-	stats, err := h.DaMigrateInvoiceSubTabs97(t.Context())
-	if err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	if stats.Total != len(rows) {
-		t.Fatalf("扫描到 %d 条，期望 %d 条（不能少扫）", stats.Total, len(rows))
-	}
-	if stats.EnergyFallback != 1 {
-		t.Fatalf("兜底计数 = %d，期望 1", stats.EnergyFallback)
-	}
-
-	subs := invoiceSubTabSet()
-	for _, r := range rows {
+	readCat := func(id string) string {
 		var k types.Knowledge
-		if err := db.First(&k, "id = ?", r.id).Error; err != nil {
-			t.Fatalf("reload %s: %v", r.id, err)
+		if err := db.First(&k, "id = ?", id).Error; err != nil {
+			t.Fatalf("reload %s: %v", id, err)
 		}
 		var meta invoiceMetaForMigration
 		if err := json.Unmarshal(k.CustomMetadata, &meta); err != nil {
-			t.Fatalf("unmarshal %s: %v", r.id, err)
+			t.Fatalf("unmarshal %s: %v", id, err)
 		}
-		got := currentInvoiceCategory(meta)
-		if got != r.want {
-			t.Errorf("%s 分类 = %q, want %q", r.id, got, r.want)
-		}
-		if r.want == InvoiceCatToll {
-			if _, ok := subs[got]; ok {
-				t.Errorf("通行费不得被子标签化")
-			}
-			continue
-		}
-		// 四个键必须一起改写：列表列（invoice_type）与统计桶（category）不能分裂
-		if _, ok := subs[got]; !ok {
-			t.Errorf("%s 落进了非子分类 %q（会从四个标签里丢失）", r.id, got)
-		}
-		if len(meta.Invoices) != 1 || meta.Invoices[0]["invoice_type"] != got || meta.Invoices[0]["category"] != got {
-			t.Errorf("%s 票内 invoice_type/category 未同步为 %q: %+v", r.id, got, meta.Invoices)
-		}
+		return currentInvoiceCategory(meta)
+	}
+	before := map[string]string{}
+	for _, r := range rows {
+		before[r.id] = readCat(r.id)
 	}
 
-	// 旧分类定义被软删
-	for _, n := range InvoiceLegacyCategories {
-		var cat types.FleetCategory
-		if err := db.First(&cat, "id = ?", "seed-invoice-"+n).Error; err != nil {
-			t.Fatalf("reload category %s: %v", n, err)
+	h := &FleetHandler{db: db}
+	for i := 0; i < 3; i++ {
+		st, err := h.DaMigrateInvoiceSubTabs97(t.Context())
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
 		}
-		if cat.DeletedAt == nil {
-			t.Errorf("旧分类 %s 未被清理", n)
+		if st.Total != 0 || st.EnergyMigrated != 0 || st.MiscMigrated != 0 {
+			t.Fatalf("run %d: 启动迁移必须 0 改写，实际 total=%d energy=%d misc=%d",
+				i, st.Total, st.EnergyMigrated, st.MiscMigrated)
 		}
 	}
-
-	// 幂等：第二遍不应再改写任何记录
-	again, err := h.DaMigrateInvoiceSubTabs97(t.Context())
-	if err != nil {
-		t.Fatalf("migrate again: %v", err)
+	for _, r := range rows {
+		if got := readCat(r.id); got != before[r.id] {
+			t.Errorf("%s 分类被启动迁移改写：%q → %q", r.id, before[r.id], got)
+		}
 	}
-	if again.EnergyMigrated != 0 || again.MiscMigrated != 0 {
-		t.Fatalf("幂等失败：第二遍又迁移了 %d + %d 条", again.EnergyMigrated, again.MiscMigrated)
-	}
-	if again.AlreadyDone != 8 || again.TollKept != 1 {
-		t.Fatalf("幂等统计异常: done=%d toll=%d", again.AlreadyDone, again.TollKept)
+	var mark daMigrationMark
+	if err := db.Where(`"key" = ?`, invoiceSubTabsSealedMark97).First(&mark).Error; err != nil {
+		t.Fatalf("封杀标记未写入: %v", err)
 	}
 }
