@@ -10,10 +10,11 @@
     每个积木负责回答什么问题，以及一条「AI 重新规划」的手动修复入口。
 -->
 <template>
-  <t-drawer
-    :visible="visible" size="420px" placement="right" :footer="false"
-    header="分析蓝图" data-analytics-blueprint-drawer
-    @close="emit('update:visible', false)"
+  <StandardDetailDrawer
+    :visible="visible" title="分析蓝图" mode="form" width="420px" :min-width="320"
+    hide-footer storage-key="weknora-analytics-blueprint-drawer-width"
+    data-analytics-blueprint-drawer
+    @update:visible="emit('update:visible', $event)"
   >
     <div class="bp-drawer">
       <!-- 数据画像：规模 + 结构 -->
@@ -102,13 +103,14 @@
         </t-button>
       </section>
     </div>
-  </t-drawer>
+  </StandardDetailDrawer>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { AnalyticsBlueprint, BlueprintWidget } from '@/api/invoice-analytics'
 import { blueprintSourceLabel, widgetTypeLabel } from '@/api/invoice-analytics'
+import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 
 const props = withDefaults(defineProps<{
   visible: boolean

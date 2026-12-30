@@ -16,7 +16,8 @@ export const STD_DATA_KEYS = [
   'buyerName', 'sellerName', 'issuer', 'remark', 'extractStatus', 'tags',
   'sellerTaxNo', 'buyerTaxNo', 'fileName',
   // 第 117-B12 轮：所属期是标准字段（不是自定义动态字段），禁止被收进 fields 扩展桶
-  'accounting_period', 'accountingPeriod',
+  // 第 117-B12.5 轮：锁定标记同样是标准字段，不得泄漏进 fields 动态桶
+  'accounting_period', 'accountingPeriod', 'accounting_period_locked',
 ]
 const STD_DATA_KEY_SET = new Set(STD_DATA_KEYS)
 
@@ -452,6 +453,59 @@ export function buildDetailPayload(ctx: PayloadContext): any {
   const dynamic = pickDynamicFields(d)
   if (Object.keys(dynamic).length > 0) updated.fields = dynamic
   return updated
+}
+
+// ---- 所属期默认值与锁定收窄（第 117-B12.5 轮） ----
+
+/**
+ * 按分类开关计算默认所属期（YYYY-MM）：
+ *   prevMonth=true → 开票日期上一月（跨年 2026-01 → 2025-12）
+ *   prevMonth=false → 开票日期当月
+ * 开票日期非法/为空返回空串（绝不伪造）。
+ */
+export function defaultAccountingPeriod(invoiceDate: string, prevMonth: boolean): string {
+  const raw = String(invoiceDate || '').trim()
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  if (!m) return ''
+  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3])
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return ''
+  const dt = new Date(Date.UTC(y, mo - 1, d))
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return ''
+  if (!prevMonth) return `${y}-${String(mo).padStart(2, '0')}`
+  let py = y; let pm = mo - 1
+  if (pm === 0) { py -= 1; pm = 12 }
+  return `${py}-${String(pm).padStart(2, '0')}`
+}
+
+export interface AccountingPeriodSaveInput {
+  origPeriod: string
+  nextPeriod: string
+  defaultPeriod: string
+  origLocked?: boolean
+}
+
+export interface AccountingPeriodSaveResult {
+  period: string
+  locked: boolean
+}
+
+/**
+ * 详情抽屉保存时的所属期锁定收窄规则（第 117-B12.5 轮）：
+ *   - 空值（含用户清空）→ 回到分类默认规则值，解除锁定；
+ *   - 等于分类默认规则值 → 绝不锁定（改回默认值自动解锁）；
+ *   - 仅当新值 ≠ 原值 且 新值 ≠ 默认值（手动改为非默认）→ 锁定 true；
+ *   - 未改所属期（只改开票人/备注/标签等）→ 保持原锁定状态，绝不误锁。
+ * 后端 ReconcileInvoiceAccountingPeriodsOnSave 做同口径权威兜底。
+ */
+export function resolveAccountingPeriodOnSave(input: AccountingPeriodSaveInput): AccountingPeriodSaveResult {
+  const orig = String(input.origPeriod || '').trim()
+  let next = String(input.nextPeriod || '').trim()
+  const def = String(input.defaultPeriod || '').trim()
+  if (!next) next = def
+  if (!next) return { period: '', locked: false }
+  if (def && next === def) return { period: next, locked: false }
+  if (next !== orig) return { period: next, locked: true }
+  return { period: next, locked: !!input.origLocked }
 }
 
 // ---- 定位 / 级联 / 状态 ----

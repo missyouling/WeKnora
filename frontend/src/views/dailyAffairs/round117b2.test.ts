@@ -301,7 +301,7 @@ test('R117B2-17 新增组件的所有颜色走 --td-* 令牌', () => {
 test('R117B2-18 AnalyticsDrillDrawer 已挂载且 480px，替代行内子表', () => {
   assert.match(SHELL, /AnalyticsDrillDrawer/, '工作台必须挂载明细抽屉')
   assert.match(SHELL, /v-model:visible="drillVisible"/, '抽屉必须受 drillVisible 控制')
-  assert.match(DRILL, /size="480px"/, '明细抽屉必须 480px')
+  assert.match(DRILL, /width="480px"/, '明细抽屉必须 480px')
   assert.match(DRILL, /data-analytics-drill-drawer/, '必须有抽屉锚点')
   assert.match(DRILL, /data-drill-row/, '明细行必须有锚点')
   assert.match(DRILL, /data-drill-detail/, '必须有「查看详情」入口')

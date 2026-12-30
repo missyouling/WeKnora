@@ -61,7 +61,7 @@ test('R117B123-4 月份组件统一：设置抽屉类型含月份，详情抽屉
   assert.match(SETTINGS, /\{ label: '月份', value: 'month' \}/, '字段类型选项含月份')
   assert.match(DETAIL, /f\.dataType === 'month'/, '详情抽屉必须识别 month 类型')
   assert.match(DETAIL, /mode="month" value-type="YYYY-MM" format="YYYY-MM"[^>]*clearable/, '月份选择器支持 YYYY-MM 与清空')
-  assert.match(MGMT, /accounting_period_locked = true/, '手改所属期必须置锁定标记')
+  assert.match(MGMT, /resolveAccountingPeriodOnSave\(/, '手改所属期必须走锁定收窄规则')
 })
 
 test('R117B123-5 搜索覆盖标签：SQL 关键词下推匹配知识库标签', () => {

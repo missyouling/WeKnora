@@ -555,8 +555,9 @@ import { getAnalyticsScopes, type AnalyticsDrillRecord } from '@/api/invoice-ana
 import { pdfPageOf } from './pdfPage'
 import BusinessSplitDetailDrawer from './BusinessSplitDetailDrawer.vue'
 import {
-  buildDetailPayload, buildDetailFieldDefs, cascadeInvoiceType, extractStatusOf, fillDetailForm, findInvoiceIndex,
-  hasInvoiceData, isDetailFormDirty, mergeRowAfterSave,
+  buildDetailPayload, buildDetailFieldDefs, cascadeInvoiceType, defaultAccountingPeriod, extractStatusOf,
+  fillDetailForm, findInvoiceIndex, hasInvoiceData, isDetailFormDirty, mergeRowAfterSave,
+  resolveAccountingPeriodOnSave,
 } from './businessDetailForm'
 import BusinessSubItemsPopover from './BusinessSubItemsPopover.vue'
 import { formatAmount, formatRate } from './businessFormat'
@@ -3059,17 +3060,21 @@ const persistEditForm = async (force: boolean) => {
       setRemarkPart,
     })
     // 第 117-B12 轮：所属期锁定规则。
-    // 用户把所属期改成与原来不同的值 → 锁定（后续重提不得覆盖）；
-    // 未改动 → 保持原有锁定状态；清空 → 解锁（回到默认规则）。
+    // 第 117-B12.5 轮收窄：仅「新值 != 原值 且 新值 != 分类默认规则值」才锁定；
+    // 未改所属期 / 改回默认值 / 清空 → 一律解除锁定（详见 resolveAccountingPeriodOnSave）。
     const origPeriod = String((now as any).accounting_period || '')
     const nextPeriod = String(updated.accounting_period || '')
-    if (nextPeriod && nextPeriod !== origPeriod) {
-      updated.accounting_period_locked = true
-    } else if (nextPeriod) {
-      updated.accounting_period_locked = !!(now as any).accounting_period_locked
-    } else {
-      updated.accounting_period_locked = false
-    }
+    const categoryName = String(updated.invoice_type || now.invoiceType || now.category || '')
+    const hitCat: any = (invoiceCats.value || []).find((c: any) => String(c?.name || '') === categoryName)
+    const defaultPeriod = defaultAccountingPeriod(String(updated.invoice_date || ''), !!hitCat?.accounting_period_prev_month)
+    const apResolved = resolveAccountingPeriodOnSave({
+      origPeriod,
+      nextPeriod,
+      defaultPeriod,
+      origLocked: !!(now as any).accounting_period_locked,
+    })
+    updated.accounting_period = apResolved.period
+    updated.accounting_period_locked = apResolved.locked
     const nowPage = now.page && now.page >= 1 ? now.page : 0
     const targetIdx = findInvoiceIndex(invoices, nowPage, now.invoiceNo)
     if (targetIdx >= 0) {

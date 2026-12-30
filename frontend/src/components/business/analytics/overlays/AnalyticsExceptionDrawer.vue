@@ -10,10 +10,11 @@
     主屏因此可以专心呈现图表。
 -->
 <template>
-  <t-drawer
-    :visible="visible" size="480px" placement="right" :footer="false"
-    header="数据核查" :close-btn="true" data-analytics-exception-drawer
-    @close="emit('update:visible', false)"
+  <StandardDetailDrawer
+    :visible="visible" title="数据核查" mode="form" width="480px" :min-width="360"
+    hide-footer storage-key="weknora-analytics-exception-drawer-width"
+    data-analytics-exception-drawer
+    @update:visible="emit('update:visible', $event)"
   >
     <div class="ex">
       <!-- 胶囊筛选（计数为 0 的类型也保留：用户需要确认「确实没有」） -->
@@ -50,12 +51,13 @@
         </article>
       </div>
     </div>
-  </t-drawer>
+  </StandardDetailDrawer>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { AnalyticsExceptionCounts, AnalyticsExceptionItem } from '@/api/invoice-analytics'
+import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 
 const props = defineProps<{
   visible: boolean

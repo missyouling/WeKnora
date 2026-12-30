@@ -16,10 +16,11 @@
     ③ 空态说明「为什么没有」，而不是干巴巴的「暂无数据」。
 -->
 <template>
-  <t-drawer
-    :visible="visible" size="480px" placement="right" :footer="false"
-    :header="header" :close-btn="true" data-analytics-drill-drawer
-    @close="emit('update:visible', false)"
+  <StandardDetailDrawer
+    :visible="visible" :title="header" mode="form" width="480px" :min-width="360"
+    hide-footer storage-key="weknora-analytics-drill-drawer-width"
+    data-analytics-drill-drawer
+    @update:visible="emit('update:visible', $event)"
   >
     <div class="dd" data-analytics-drill-body>
       <div class="dd__meta">
@@ -66,12 +67,13 @@
         </article>
       </div>
     </div>
-  </t-drawer>
+  </StandardDetailDrawer>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AnalyticsDrillRecord, AnalyticsTableRow } from '@/api/invoice-analytics'
+import StandardDetailDrawer from '@/components/business/StandardDetailDrawer.vue'
 
 const props = withDefaults(defineProps<{
   visible: boolean

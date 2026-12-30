@@ -787,6 +787,7 @@ func contractBatchesHaveText(batches []string) bool {
 //  1. 提取引导（guide）注入类型枚举约束——已停用分类不得出现在发给 LLM 的 Schema 选项中；
 //  2. 写库前的「停用分类隔离」——OCR/规则结果命中已停用分类（如普通/专用被禁用后
 //     的存量值）或当前分类库不存在的类型时，一律降级「其它票据」。
+//
 // invoiceCategoryNamesCache 缓存已启用发票分类名（第 116.6 轮）。
 //
 // 为什么必须缓存：该查询实测 221~500ms（跨洋往返），而它挂在
@@ -3308,8 +3309,10 @@ func (h *BusinessExtractHandler) UpdateInvoiceMetadata(c *gin.Context) {
 	// 规则：只对**本次新增的票号**（旧记录里没有的）做重复校验 —— 编辑已有票
 	// （票号未变）直接放行；新增/导入票号仍保留校验。读旧票号失败时放行（fail-open），
 	// 避免因读库异常误拦用户保存。
+	var oldKnow *types.Knowledge
 	prevNos := map[string]bool{}
-	if oldKnow, kerr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID); kerr == nil && len(oldKnow.CustomMetadata) > 0 {
+	if oldK, kerr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID); kerr == nil && len(oldK.CustomMetadata) > 0 {
+		oldKnow = oldK
 		var oldMeta struct {
 			Invoices []struct {
 				InvoiceNo string `json:"invoice_no"`
@@ -3370,6 +3373,13 @@ func (h *BusinessExtractHandler) UpdateInvoiceMetadata(c *gin.Context) {
 			service.ReconcileInvoiceFinancialsForDocument(invMeta.Invoices)
 			// 第 117-B12 轮：所属期格式校验（非 YYYY-MM 清空，避免脏值进入分析引擎）
 			service.NormalizeInvoiceAccountingPeriods(invMeta.Invoices)
+			// 第 117-B12.5 轮：详情保存锁定收窄（后端权威兜底）——
+			// 仅实际改为非默认值才锁定；未改所属期 / 改回分类默认值 / 清空一律不锁。
+			var prevInvoiceMeta []byte
+			if oldKnow != nil {
+				prevInvoiceMeta = oldKnow.CustomMetadata
+			}
+			service.ReconcileInvoiceAccountingPeriodsOnSave(&invMeta, prevInvoiceMeta, h.invoiceAccountingPeriodRule(ctx))
 			invMeta.ExtractIssues = service.RevalidateInvoiceIssues(&invMeta)
 			if raw, merr := json.Marshal(invMeta); merr == nil {
 				body.CustomMetadata = raw
@@ -3498,10 +3508,11 @@ func kindOf(meta map[string]interface{}) string {
 // 背景（真实事故，连续复发 3 次）：`invoice_category` 是 116 之后上传弹窗写入的
 // 新权威键，前端按新协议重提时会传 `{"scope":"invoice","invoice_category":"电话费"}`。
 // 但本入口过去只解析 `cert_type`，于是：
-//   · 前端传的 `invoice_category` 被完全丢弃；
-//   · worker 侧 `certType` 为空 → 只走 `legacyFleetCertType`（仅读
-//     `fleet_cert_type`）兜底 → 拿不到分类；
-//   · 最终 `applyInvoiceUserCategoryPrecedence` 走降级分支，把票判回「其它发票」。
+//
+//	· 前端传的 `invoice_category` 被完全丢弃；
+//	· worker 侧 `certType` 为空 → 只走 `legacyFleetCertType`（仅读
+//	  `fleet_cert_type`）兜底 → 拿不到分类；
+//	· 最终 `applyInvoiceUserCategoryPrecedence` 走降级分支，把票判回「其它发票」。
 //
 // 修复：显式传入的 `invoice_category` 优先于 `cert_type`（两者同义，
 // 新键优先），发票链路统一按解析后的值锁定分类。

@@ -205,7 +205,7 @@ test('R117B-10 点行打开 480px 明细抽屉：懒加载 + 缓存 + 查看详�
   // 第 117-B2 轮：行内子表（5 列再嵌 5 列，票号被截断）→ 480px 抽屉
   assert.match(TABLE, /emit\('open-row', row\.raw\)/, '点行必须上抛 open-row')
   assert.ok(!/expandedRow/.test(TABLE), '不得再在窄表里展开子表')
-  assert.match(DRILL_DRAWER, /size="480px"/, '明细抽屉必须 480px')
+  assert.match(DRILL_DRAWER, /width="480px"/, '明细抽屉必须 480px')
   assert.match(DRILL_DRAWER, /emit\('open-detail', rec\)/, '明细行必须能打开详情')
   assert.match(WORKSPACE, /async function ensureDrill/, '必须懒加载明细')
   assert.match(WORKSPACE, /drillCache\.has\(key\)/, '同一行明细必须缓存（避免重复请求）')
@@ -470,8 +470,8 @@ test('R117B-25 蓝图会话缓存 + 聚合与布局同源（widgets_override）'
 })
 
 test('R117B-26 蓝图抽屉与异常抽屉尺寸：420px / 480px', () => {
-  assert.match(BLUEPRINT_DRAWER, /size="420px"/, '蓝图抽屉组件仍为 420px（第 117-B7 轮起主页面不再挂载它）')
-  assert.match(EX_DRAWER, /size="480px"/, '异常抽屉必须 480px')
+  assert.match(BLUEPRINT_DRAWER, /width="420px"/, '蓝图抽屉组件仍为 420px（第 117-B7 轮起主页面不再挂载它）')
+  assert.match(EX_DRAWER, /width="480px"/, '异常抽屉必须 480px')
   // 第 117-B7 轮：AI 规划抽屉与「重新规划」入口已随工具栏按钮一起下线
   assert.ok(!/regenerateBlueprint/.test(SHELL), '工作台不得再接重新规划动作')
 })

@@ -144,7 +144,7 @@ test('R116B-10 查看处理穿透：提取异常走历史记录，其余打开�
 test('R116B-11 主屏不再有霸屏异常表（异常只允许出现在抽屉）', () => {
   assert.ok(!/data-ia-exceptions/.test(PANEL), '适配层不得再渲染异常长表')
   assert.ok(!/exceptionsSectionRef/.test(PANEL), '不得保留异常区锚点')
-  assert.match(EX_DRAWER, /t-drawer/, '异常必须走右侧抽屉')
+  assert.match(EX_DRAWER, /StandardDetailDrawer/, '异常必须走标准详情抽屉（禁止私写 t-drawer）')
 })
 
 // ---------------------------------------------------------------------------

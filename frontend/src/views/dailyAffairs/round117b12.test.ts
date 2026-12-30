@@ -67,12 +67,13 @@ test('R117B12-4 按所属期筛选：声明式 month 控件 + API 参数下推',
   assert.match(apiCode, /period_to\?: string/, 'API 类型必须声明 period_to')
 })
 
-test('R117B12-5 保存锁定规则：改动 → 锁定；未改保持；清空 → 解锁', () => {
+test('R117B12-5 保存锁定规则（第 117-B12.5 收窄）：仅改为非默认值才锁定；未改保持；改回默认/清空解锁', () => {
   const code = stripComments(MGMT)
   assert.match(code, /const origPeriod = String\(\(now as any\)\.accounting_period \|\| ''\)/, '必须比较原所属期')
   assert.match(code, /const nextPeriod = String\(updated\.accounting_period \|\| ''\)/, '必须比较新所属期')
-  assert.match(code, /updated\.accounting_period_locked = true/, '改动后必须锁定')
-  assert.match(code, /updated\.accounting_period_locked = false/, '清空后必须解锁')
+  assert.match(code, /defaultAccountingPeriod\(/, '必须按分类开关计算默认所属期')
+  assert.match(code, /resolveAccountingPeriodOnSave\(\{/, '必须走统一锁定收窄纯函数')
+  assert.match(code, /updated\.accounting_period_locked = apResolved\.locked/, '锁定标记由收窄结果写入')
 })
 
 test('R117B12-6 字段设置抽屉支持月份类型（所属期控件可配置）', () => {

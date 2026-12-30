@@ -165,10 +165,10 @@ async function runViewport(browser, tag, width, height) {
     tabs.length === MISC_CATS.length && MISC_CATS.every((c) => tabs.includes(c)),
     `tabs=${tabs.join(',')}`)
 
-  // 卡片计数：应与实库概览去重后 14 子分类之和严格相等（161，不再是 43）。
+  // 卡片计数：应与实库概览去重后 14 子分类之和严格相等（实库期望由 psql 同口径生成，不再是 43）。
   const card = await readCardTotal(page, '其它票据')
   ok(`${tag} 顶部「其它票据」卡片张数 = 实库子分类票数之和`,
-    !!card && card.num === EXPECTED_CARD_TOTAL && EXPECTED_CARD_TOTAL === 161 && beforeCard?.num === EXPECTED_CARD_TOTAL,
+    !!card && card.num === EXPECTED_CARD_TOTAL && EXPECTED_CARD_TOTAL >= 161 && beforeCard?.num === EXPECTED_CARD_TOTAL,
     `ui=${card?.raw} expected=${EXPECTED_CARD_TOTAL} before=${beforeCard?.raw}`)
 
   // 逐个点击 14 个子标签：列表有真实数据、API total 与实库计数一致。

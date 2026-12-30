@@ -1336,7 +1336,7 @@ var fleetSubDataTypes = map[string]bool{
 	// 第 77 轮：amount 是独立金额类型（右对齐/千分位/汇总）。
 	// 白名单漏了它会被静默降级成 text —— 真机表现「责任限额的金额显示为单行文本」。
 	"amount": true,
-	"date": true, "array": true, "items": true,
+	"date":   true, "array": true, "items": true,
 	// 第 117-B12.3 轮：月份类型。白名单漏了 month 会把「所属期」静默降级成 text ——
 	// 真机表现「字段定义里选的是月份，保存重开变回单行文本且灰显锁死」。
 	"month": true,
@@ -1538,21 +1538,26 @@ func (h *FleetHandler) UpdateFleetCategory(c *gin.Context) {
 	}
 	// 第 117-B12.3 轮：切换「所属期取上月」后同步重算该分类未锁定票的所属期，
 	// 并失效分析蓝图缓存（保留固定卡片），切回列表/分析立即生效。
-	if apChanged && existing.Scope == "invoice" {
+	// 第 117-B12.5 轮：分类设置**任意保存**都要补齐该分类下「有合法开票日期但
+	// accounting_period 为空」的未锁定记录（不依赖开关是否刚切换）。
+	if existing.Scope == "invoice" {
 		finalName := existing.Name
 		if req.Name != "" {
 			finalName = req.Name
 		}
-		flag := false
+		flag := existing.AccountingPeriodPrevMonth
 		if reqRaw.AccountingPeriodPrevMonth != nil {
 			flag = *reqRaw.AccountingPeriodPrevMonth
 		}
-		if n, rerr := recalculateInvoiceAPForCategory(ctx, h.db, finalName, flag); rerr != nil {
-			logger.Warnf(ctx, "recalc AP after switch failed (%s): %v", finalName, rerr)
+		n, rerr := recalculateInvoiceAPForCategory(ctx, h.db, finalName, flag)
+		if rerr != nil {
+			logger.Warnf(ctx, "recalc AP after save failed (%s): %v", finalName, rerr)
 		} else {
-			logger.Infof(ctx, "recalc AP after switch: category=%s prev=%v rows=%d", finalName, flag, n)
+			logger.Infof(ctx, "recalc AP after save: category=%s prev=%v rows=%d changed=%v", finalName, flag, n, apChanged)
 		}
-		invalidateInvoiceAnalyticsBlueprintCache(ctx, h.db)
+		if n > 0 || apChanged {
+			invalidateInvoiceAnalyticsBlueprintCache(ctx, h.db)
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "已保存"})
 }
