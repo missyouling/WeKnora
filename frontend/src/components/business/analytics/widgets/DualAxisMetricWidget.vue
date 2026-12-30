@@ -78,6 +78,20 @@ function fmtExact(v: number): string {
   return n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
+/**
+ * 用量千分位（第 117-B12.6 轮）：
+ * 市电账单本期电量是整数 kWh（929,130），不需要多余的 `.00`；
+ * 非整数（如油费升数/水费吨数偶有小数）仍保留 2 位小数。
+ */
+function fmtQty(v: number): string {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return ''
+  if (Math.abs(n - Math.round(n)) < 1e-9) {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  }
+  return fmtExact(n)
+}
+
 function fmtWan(v: number): string {
   const n = Number(v) || 0
   const abs = Math.abs(n)
@@ -118,7 +132,8 @@ function buildOption(): EChartsCoreOption {
         const lb = String(list[0]?.axisValue ?? labels[idx] ?? '')
         const year = props.year || new Date().getFullYear()
         const amt = Number(amount[idx]) || 0
-        const rv = Number(right.series[idx]) || 0
+        const rv = Number(right.series[idx])
+        const hasQty = Number.isFinite(rv) && rv > 0
         const dot = (c: string) =>
           `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${c};margin-right:6px"></span>`
         const lines: string[] = [
@@ -132,13 +147,14 @@ function buildOption(): EChartsCoreOption {
           lines.push(`<div style="color:${p.text}">${dot(p.brandDeep)}票据数：${Math.round(rv)} 张</div>`)
         } else {
           lines.push(
-            `<div style="color:${p.text}">${dot(p.brandDeep)}用量：${fmtExact(rv)} ${right.unit}</div>`,
+            `<div style="color:${p.text}">${dot(p.brandDeep)}用量：${hasQty ? fmtQty(rv) : '—'} ${right.unit}</div>`,
           )
-          if (isSingleMetering.value && rv > 0) {
-            // 综合均价：金额（价税合计）/ 用量，4 位小数
-            lines.push(
-              `<div style="color:${p.text};margin-top:2px">综合均价：¥${(amt / rv).toFixed(4)} 元/${right.unit}</div>`,
-            )
+          if (isSingleMetering.value) {
+            // 综合均价：金额（价税合计）/ 用量，4 位小数；无用量时显示 —（不出现 Infinity/NaN）
+            const priceLine = hasQty && Number.isFinite(amt)
+              ? `综合均价：¥${(amt / rv).toFixed(4)} 元/${right.unit}`
+              : `综合均价：— 元/${right.unit}`
+            lines.push(`<div style="color:${p.text};margin-top:2px">${priceLine}</div>`)
           }
         }
         return lines.join('')

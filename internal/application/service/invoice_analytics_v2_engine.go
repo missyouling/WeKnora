@@ -24,6 +24,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -514,6 +515,14 @@ func sortRankItems(items []AnalyticsRankItem) {
 // analyticsRound 保留两位小数（与既有 analytics 一致）。
 func analyticsRound(v float64) float64 {
 	return float64(int64(v*100+0.5*sign(v))) / 100
+}
+
+// analyticsRound4 四舍五入到 4 位小数（第 117-B12.6 轮：电费综合均价 元/kWh）。
+//
+// 均价（约 0.73 元/kWh）如果用 analyticsRound 的 2 位小数会变成 0.73，
+// 与「0.7341」差一个数量级的信息；均价必须保留 4 位。
+func analyticsRound4(v float64) float64 {
+	return math.Round(v*10000) / 10000
 }
 
 // sign 返回浮点符号（用于四舍五入）。

@@ -234,19 +234,26 @@ ORDER BY 1`
 // 第 117-B8 轮拆分：cur 的 period_key 需要带年份（2026-01 / 2026-Q1 / 2026），
 // 而 prev（去年同期）必须映射回本期同一把 key，否则无法 JOIN。
 func periodSuffixExprFor(granularity string) string {
+	return periodSuffixExprForCol(granularity, "d")
+}
+
+// periodSuffixExprForCol 与 periodSuffixExprFor 同口径，但列可指定：
+// 双轴电费 SQL 在「按月聚合后的 ym（YYYY-MM）」上做季/半年/年聚合，
+// substring(ym,6,2) 仍是月份（YYYY-MM 的第 6–7 个字符）。
+func periodSuffixExprForCol(granularity, col string) string {
 	switch granularity {
 	case "quarter":
 		// '-Q' + 季度号
-		return `('-Q' || ((CAST(substring(d,6,2) AS int) - 1) / 3 + 1)::text)`
+		return `('-Q' || ((CAST(substring(` + col + `,6,2) AS int) - 1) / 3 + 1)::text)`
 	case "half_year":
 		// '-H' + 半年号
-		return `('-H' || ((CAST(substring(d,6,2) AS int) - 1) / 6 + 1)::text)`
+		return `('-H' || ((CAST(substring(` + col + `,6,2) AS int) - 1) / 6 + 1)::text)`
 	case "year":
 		// 年度粒度只有一年一柱：后缀为空，key 即年份本身
 		return `''`
 	default:
 		// '-MM'
-		return `('-' || substring(d,6,2))`
+		return `('-' || substring(` + col + `,6,2))`
 	}
 }
 

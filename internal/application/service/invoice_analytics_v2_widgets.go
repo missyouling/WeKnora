@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -216,18 +217,126 @@ FROM expanded
 GROUP BY 1
 ORDER BY 1`
 
+// ---------------------------------------------------------------------------
+// 第 117-B12.6 轮：电费「电量与金额」双轴 —— 发票管金额，市电账单管电量
+// ---------------------------------------------------------------------------
+
+const (
+	// analyticsElectricityCategory 电费分类（发票侧金额来源）。
+	analyticsElectricityCategory = "电费发票"
+	// analyticsUtilityBillCertType 市电账单（电量来源）的 fleet_cert_type 标识。
+	analyticsUtilityBillCertType = "市电账单"
+	// analyticsUtilityBillKind 市电账单的 knowledge kind。
+	analyticsUtilityBillKind = "utility_bill"
+)
+
+// isElectricityDualAxisScope 判断当前双轴图是否是「电费视角」。
+//
+// 业务口径（第 117-B12.6）：只有电费发票的电量来自同租户「市电账单」的
+// 本期电量（kWh）；水/气/油费仍走各自发票明细口径、混合视角（能耗卡片）
+// 汇总各子分类明细口径，均不得套用市电电量（否则会把水吨数/油升数
+// 与电度数混算）。
+func isElectricityDualAxisScope(scope AnalyticsScope, cardCats []string) bool {
+	if strings.TrimSpace(scope.Category) == analyticsElectricityCategory {
+		return true
+	}
+	if scope.Type == "card" && len(cardCats) == 1 &&
+		strings.TrimSpace(cardCats[0]) == analyticsElectricityCategory {
+		return true
+	}
+	return false
+}
+
+// analyticsDualAxisElectricitySQL 电费专用量价双轴聚合（PostgreSQL 100% 库内）。
+//
+// 口径（防笛卡尔积翻倍铁律）：
+//   - inv_m：发票按所属期（scoped.d 由 accounting_period 映射为 YYYY-MM-01）
+//     先聚合出**月度金额**（同一所属期多张电费发票金额相加）；
+//   - util_m：同 tenant 有效市电账单按账单周期（bill_period）聚合出**唯一月度电量**
+//     （同一账单月的重复文件取 MAX，绝不重复累加）；
+//   - joined：两张月度表按月份主键 LEFT JOIN —— 绝不先 JOIN 发票明细再 SUM，
+//     因此同一月 2 张电费发票不会把电量翻倍；
+//   - 外层再按目标粒度（月/季/半年/年）对「月度金额」「月度电量」分别 SUM，
+//     均价 = 周期总金额 / 周期总电量（总电量为 0 时安全返回 0，不除零）。
+//
+// 参数：kbID, tenantID, from, to [+ 视角/排除条件]
+// 输出：每期一行（period_key, amt, qty, price）
+const analyticsDualAxisElectricitySQL = `
+WITH %s,
+scoped AS (
+  SELECT * FROM dedup
+  WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s
+),
+inv_m AS (
+  SELECT substring(d,1,7) AS ym,
+         COALESCE(sum(total_amount), 0) AS amt
+  FROM scoped
+  WHERE substring(d,1,7) ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
+  GROUP BY 1
+),
+util_m AS (
+  SELECT r->>'bill_period' AS ym,
+         COALESCE(MAX(
+           -- 注意：本 SQL 走 GORM Raw，字面量问号会被当成绑定占位符
+           -- （正则里的问号曾被替换成参数导致 kwh 恒 0）；此处改用
+           -- 竖线分支表达整数或小数，SQL 内零问号。
+           CASE WHEN btrim(COALESCE(r->>'total_kwh','')) ~ '^[0-9]+$'
+                  OR btrim(COALESCE(r->>'total_kwh','')) ~ '^[0-9]+\.[0-9]+$'
+                THEN (r->>'total_kwh')::numeric ELSE 0 END
+         ), 0) AS kwh
+  FROM knowledges k
+  CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(k.custom_metadata->'records')='array'
+         THEN k.custom_metadata->'records' ELSE '[]'::jsonb END
+  ) r
+  WHERE k.deleted_at IS NULL
+    AND k.tenant_id = $2
+    AND COALESCE(k.custom_metadata->>'kind','') = 'utility_bill'
+    AND COALESCE(k.custom_metadata->>'fleet_cert_type','') = '市电账单'
+    AND COALESCE(r->>'bill_period','') ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
+    AND substring(COALESCE(r->>'bill_period',''),1,4) = substring($3,1,4)
+  GROUP BY 1
+),
+joined AS (
+  SELECT i.ym, i.amt, COALESCE(u.kwh, 0) AS kwh
+  FROM inv_m i
+  LEFT JOIN util_m u ON u.ym = i.ym
+)
+SELECT
+  (substring(ym,1,4) || %s) AS period_key,
+  COALESCE(sum(amt), 0) AS amt,
+  COALESCE(sum(kwh), 0) AS qty,
+  CASE WHEN COALESCE(sum(kwh), 0) > 0
+       THEN ROUND(COALESCE(sum(amt), 0) / sum(kwh), 4)
+       ELSE 0 END AS price
+FROM joined
+GROUP BY 1
+ORDER BY 1`
+
 // buildDualAxis 双轴（金额 + 数量/均价）。
 func (s *InvoiceAnalyticsService) buildDualAxis(
 	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, cardCats []string,
 	req AnalyticsQueryRequest, w types.BlueprintWidget,
 ) (AnalyticsWidgetData, bool) {
 	gran := req.Granularity
+	electric := isElectricityDualAxisScope(scope, cardCats)
+	// SQLite / 非 PostgreSQL 方言：走 Go 侧同口径兜底（仅测试环境）。
+	// 测试库无市电账单记录时电量安全回落 0（不除零）。
+	if electric && (s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres") {
+		return s.buildElectricityDualAxisFallback(ctx, kbID, tenantID, req, w)
+	}
 	from := fmt.Sprintf("%d-01-01", req.Year)
 	to := fmt.Sprintf("%d-12-31", req.Year)
 	args := []any{kbID, tenantID, from, to}
 	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))
 	args = append(args, scopeArgs...)
-	sqlText := fmt.Sprintf(analyticsDualAxisSQL, analyticsBaseCTE(), scopeSQL, periodExprFor(gran))
+	var sqlText string
+	if electric {
+		sqlText = fmt.Sprintf(analyticsDualAxisElectricitySQL,
+			analyticsBaseCTE(), scopeSQL, periodSuffixExprForCol(gran, "ym"))
+	} else {
+		sqlText = fmt.Sprintf(analyticsDualAxisSQL, analyticsBaseCTE(), scopeSQL, periodExprFor(gran))
+	}
 
 	var rows []struct {
 		PeriodKey string  `gorm:"column:period_key"`
@@ -255,10 +364,172 @@ func (s *InvoiceAnalyticsService) buildDualAxis(
 		if idx, ok := byKey[key]; ok {
 			data.Current[i] = analyticsRound(rows[idx].Amt)
 			data.Quantity[i] = analyticsRound(rows[idx].Qty)
-			data.AvgUnitPrice[i] = analyticsRound(rows[idx].Price)
+			if electric {
+				// 综合均价（元/kWh）必须保留 4 位小数（2 位会把 0.7341 截成 0.73）。
+				data.AvgUnitPrice[i] = analyticsRound4(rows[idx].Price)
+			} else {
+				data.AvgUnitPrice[i] = analyticsRound(rows[idx].Price)
+			}
 		}
 	}
 	return data, true
+}
+
+// assembleElectricityDualAxisData 把「月度金额 + 月度电量」装配为双轴结果。
+//
+// 与 analyticsDualAxisElectricitySQL 同口径：先按 ym 归入目标分期键
+// （月/季/半年/年），再分别对金额与电量求和，均价 = 总金额 / 总电量。
+// 缺市电账单的期间电量为 0、均价为 0（前端显示 —），绝不除零。
+func assembleElectricityDualAxisData(
+	w types.BlueprintWidget, gran string, year int,
+	invoiceMonthly, utilityMonthly map[string]float64,
+) AnalyticsWidgetData {
+	labels := periodLabelsFor(gran, year)
+	data := AnalyticsWidgetData{ID: w.ID, Type: w.Type, Labels: labels}
+	data.Current = make([]float64, len(labels))
+	data.Quantity = make([]float64, len(labels))
+	data.AvgUnitPrice = make([]float64, len(labels))
+	amtByKey := make(map[string]float64, len(invoiceMonthly))
+	for ym, amt := range invoiceMonthly {
+		if key := periodKeyOf(ym+"-01", gran, year); key != "" {
+			amtByKey[key] += amt
+		}
+	}
+	kwhByKey := make(map[string]float64, len(utilityMonthly))
+	for ym, kwh := range utilityMonthly {
+		if key := periodKeyOf(ym+"-01", gran, year); key != "" {
+			kwhByKey[key] += kwh
+		}
+	}
+	for i, lb := range labels {
+		key := periodKeyForLabel(lb, year, gran)
+		amt := amtByKey[key]
+		kwh := kwhByKey[key]
+		data.Current[i] = analyticsRound(amt)
+		data.Quantity[i] = analyticsRound(kwh)
+		if kwh > 0 {
+			data.AvgUnitPrice[i] = analyticsRound4(amt / kwh)
+		}
+	}
+	return data
+}
+
+// buildElectricityDualAxisFallback 是电费双轴的 SQLite 兼容兜底（仅测试方言）。
+//
+// 生产 PostgreSQL 走单条库内聚合 SQL；SQLite（Go 白名单单测）不支持
+// jsonb_array_elements/LATERAL，因此这里读取同租户的 knowledges 元数据在 Go
+// 侧按同一口径汇总（月度先聚合、再按目标周期求和）。测试库无市电账单时
+// utilityMonthly 为空 → 电量为 0、均价为 0。
+func (s *InvoiceAnalyticsService) buildElectricityDualAxisFallback(
+	ctx context.Context, kbID string, tenantID uint64, req AnalyticsQueryRequest, w types.BlueprintWidget,
+) (AnalyticsWidgetData, bool) {
+	if s.db == nil {
+		return AnalyticsWidgetData{}, false
+	}
+	var rows []struct {
+		KnowledgeBaseID string `gorm:"column:knowledge_base_id"`
+		CustomMetadata  []byte `gorm:"column:custom_metadata"`
+	}
+	err := s.db.WithContext(ctx).Table("knowledges").
+		Select("knowledge_base_id, custom_metadata").
+		Where("deleted_at IS NULL AND tenant_id = ?", tenantID).
+		Scan(&rows).Error
+	if err != nil {
+		return AnalyticsWidgetData{}, false
+	}
+	invoiceMonthly := map[string]float64{}
+	utilityMonthly := map[string]float64{}
+	seenInvoiceNo := map[string]bool{}
+	for _, row := range rows {
+		if len(row.CustomMetadata) == 0 {
+			continue
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(row.CustomMetadata, &meta); err != nil {
+			continue
+		}
+		kind := strings.TrimSpace(energyString(meta, "kind"))
+		if kind == analyticsUtilityBillKind &&
+			strings.TrimSpace(energyString(meta, "fleet_cert_type")) == analyticsUtilityBillCertType {
+			recs, _ := meta["records"].([]any)
+			for _, rv := range recs {
+				rec, ok := rv.(map[string]any)
+				if !ok {
+					continue
+				}
+				ym := strings.TrimSpace(energyString(rec, "bill_period"))
+				if !isElectricityYearMonth(ym) {
+					continue
+				}
+				kwh, _ := energyNumber(rec, "total_kwh")
+				if kwh > utilityMonthly[ym] { // 同月重复账单取 MAX，与 SQL 一致
+					utilityMonthly[ym] = kwh
+				}
+			}
+			continue
+		}
+		if kind != "invoice" || row.KnowledgeBaseID != kbID {
+			continue
+		}
+		fileCat := strings.TrimSpace(energyString(meta, "invoice_category"))
+		if fileCat == "" {
+			fileCat = strings.TrimSpace(energyString(meta, "fleet_cert_type"))
+		}
+		invs, _ := meta["invoices"].([]any)
+		for _, iv := range invs {
+			inv, ok := iv.(map[string]any)
+			if !ok {
+				continue
+			}
+			cat := fileCat
+			if cat == "" {
+				cat = strings.TrimSpace(energyString(inv, "category"))
+			}
+			if cat != analyticsElectricityCategory {
+				continue
+			}
+			no := strings.TrimSpace(energyString(inv, "invoice_no"))
+			if no != "" {
+				if seenInvoiceNo[no] {
+					continue
+				}
+				seenInvoiceNo[no] = true
+			}
+			ap := strings.TrimSpace(energyString(inv, "accounting_period"))
+			if !isElectricityYearMonth(ap) {
+				ap = ""
+				if d := strings.TrimSpace(energyString(inv, "invoice_date")); len(d) >= 7 {
+					ap = d[:7]
+				}
+			}
+			if !isElectricityYearMonth(ap) {
+				continue
+			}
+			amt, _ := energyNumber(inv, "total_amount")
+			invoiceMonthly[ap] += amt
+		}
+	}
+	if len(invoiceMonthly) == 0 {
+		return AnalyticsWidgetData{}, false
+	}
+	return assembleElectricityDualAxisData(w, req.Granularity, req.Year, invoiceMonthly, utilityMonthly), true
+}
+
+// isElectricityYearMonth 判断 YYYY-MM（月份 01–12）。
+func isElectricityYearMonth(v string) bool {
+	if len(v) != 7 || v[4] != '-' {
+		return false
+	}
+	for i := 0; i < 4; i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	if v[5] < '0' || v[5] > '9' || v[6] < '0' || v[6] > '9' {
+		return false
+	}
+	m := int(v[5]-'0')*10 + int(v[6]-'0')
+	return m >= 1 && m <= 12
 }
 
 // analyticsMultiSeriesSQL 多对象分期走势。
@@ -454,7 +725,7 @@ func (s *InvoiceAnalyticsService) buildLinkedTable(
 				RowKey:    "p:" + periodKeyForLabel(lb, req.Year, gran),
 				PeriodKey: periodKeyForLabel(lb, req.Year, gran),
 				Label:     lb, Current: cur, Previous: prev,
-				Diff: analyticsRound(cur - prev),
+				Diff:  analyticsRound(cur - prev),
 				Count: cnt,
 			}
 			if i < len(pc.YoYPcts) {
@@ -530,7 +801,7 @@ func (s *InvoiceAnalyticsService) buildLinkedTableFromCache(
 			RowKey:    "p:" + periodKeyForLabel(lb, req.Year, gran),
 			PeriodKey: periodKeyForLabel(lb, req.Year, gran),
 			Label:     lb, Current: cur, Previous: prev,
-			Diff: analyticsRound(cur - prev),
+			Diff:  analyticsRound(cur - prev),
 			Count: cnt,
 		}
 		if i < len(pc.YoYPcts) {
@@ -615,10 +886,11 @@ type breakdownSpec struct {
 // resolveBreakdownSpec 决定当前视角该按什么拆列。
 //
 // 规则（与业务层级一一对应）：
-//   · module:all       → 按一级卡片拆（能耗 / 通行费 / 其它 …）
-//   · card:{id} 多子类 → 按该卡下的子分类拆（电费 / 水费 / 气费 / 油费）
-//   · cat:通行费发票   → 按车牌拆（当前年度全部有效车牌）
-//   · 其它单子分类     → 不拆（列已够满，再拆只剩重复信息）
+//
+//	· module:all       → 按一级卡片拆（能耗 / 通行费 / 其它 …）
+//	· card:{id} 多子类 → 按该卡下的子分类拆（电费 / 水费 / 气费 / 油费）
+//	· cat:通行费发票   → 按车牌拆（当前年度全部有效车牌）
+//	· 其它单子分类     → 不拆（列已够满，再拆只剩重复信息）
 func (s *InvoiceAnalyticsService) resolveBreakdownSpec(
 	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope,
 	req AnalyticsQueryRequest,

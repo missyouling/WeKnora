@@ -164,9 +164,12 @@ test('R117B9-7 双轴 Tooltip：金额带元、用量按视角语义单位、单
   for (const unit of ['kWh', '升', '吨', 'm³', '单位']) {
     assert.ok(DUAL.includes(unit), `用量单位映射缺少 ${unit}`)
   }
-  assert.match(DUAL, /用量：\$\{fmtExact\(rv\)\} \$\{right\.unit\}/, '用量行必须带语义单位')
+  // 第 117-B12.6 轮：用量改为整数千分位（kWh 不再带 .00），且无用量时显示 —（不出现 Infinity/NaN）
+  assert.match(DUAL, /用量：\$\{hasQty \? fmtQty\(rv\) : '—'\} \$\{right\.unit\}/, '用量行必须带语义单位，无用量显示 —')
   assert.match(DUAL, /综合均价：¥\$\{\(amt \/ rv\)\.toFixed\(4\)\} 元\/\$\{right\.unit\}/, '综合均价必须 4 位小数 + 元/单位')
-  assert.match(DUAL, /isSingleMetering\.value && rv > 0/, '仅在单一计量视角且用量 > 0 时显示均价')
+  assert.match(DUAL, /const hasQty = Number\.isFinite\(rv\) && rv > 0/, '必须先判定用量 > 0')
+  assert.match(DUAL, /isSingleMetering\.value\)/, '单一计量视角补综合均价（无用量时也显示 — 占位）')
+  assert.match(DUAL, /综合均价：— 元\/\$\{right\.unit\}/, '无用量时综合均价必须优雅显示 —')
   assert.match(DUAL, /\^\(电费发票\|水费发票\|气费发票\|油费发票\)\$/, '单一计量视角限定电/水/气/油')
   assert.match(RENDERER, /:category="scopeCategory"/, '渲染器必须把视角分类传给双轴图')
 })
