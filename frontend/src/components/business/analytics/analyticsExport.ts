@@ -117,15 +117,11 @@ export interface AnalyticsExportInput {
  * Sheet 1：当前视角对比汇总表。
  *
  * 列顺序与页面联动表一致：期间 → 本期 → 同期 → 增减 → 同比 → 环比 → 张数；
- * 行内带 `quantity / avg_unit_price`（电费量价）时自动追加两列；
  * 有维度矩阵时在其下方追加矩阵区块（通行费车牌）。
+ * （第 117-B12.7 轮：原电费用量/均价附加列随双轴图一并下线。）
  */
 export function buildComparisonSheet(input: AnalyticsExportInput): (string | number)[][] {
-  const hasQty = input.tableRows.some((r) => (r.quantity || 0) > 0)
-  const hasPrice = input.tableRows.some((r) => (r.avg_unit_price || 0) > 0)
   const header: string[] = ['期间', '本期（元）', '同期（元）', '增减（元）', '同比', '环比', '票据数（张）']
-  if (hasQty) header.push('用量')
-  if (hasPrice) header.push('均价（元）')
 
   const rows: (string | number)[][] = [
     [`${input.scopeLabel} · ${input.year} 年 · ${granLabel(input.granularity)} · ${input.basisLabel}`],
@@ -141,8 +137,6 @@ export function buildComparisonSheet(input: AnalyticsExportInput): (string | num
       growth(r.mom_pct),
       num(r.count),
     ]
-    if (hasQty) line.push(num(r.quantity))
-    if (hasPrice) line.push(num(r.avg_unit_price))
     rows.push(line)
   }
   if (input.tableTotal) {
@@ -156,8 +150,6 @@ export function buildComparisonSheet(input: AnalyticsExportInput): (string | num
       '',
       num(t.count),
     ]
-    if (hasQty) line.push('')
-    if (hasPrice) line.push('')
     rows.push(line)
   }
 
@@ -250,8 +242,10 @@ export function buildAskSheet(
     previous?: number[]
     yoy_pct?: (number | null)[]
     mom_pct?: (number | null)[]
-    quantity?: number[]
-    avg_unit_price?: number[]
+    cum_current?: (number | null)[]
+    cum_previous?: (number | null)[]
+    cum_delta?: (number | null)[]
+    cum_yoy_pct?: (number | null)[]
     series?: { name: string; values: number[] }[]
     rank_items?: { name: string; label?: string; amount: number; ratio: number; count: number }[]
     breakdown?: { name: string; amount: number; ratio: number; count: number }[]
@@ -285,12 +279,21 @@ export function buildAskSheet(
       if (!(d.series || []).length) rows.push(['当前视角没有可导出的对象数据'])
       return { name, rows }
     }
-    case 'dual_axis_metric': {
+    case 'cumulative_compare': {
       const labels = d.labels || []
-      const rows: (string | number)[][] = [['期间', '金额（元）', '用量', '均价（元）']]
+      const nullableNum = (v: number | null | undefined) =>
+        v === null || v === undefined || !Number.isFinite(Number(v)) ? '' : num(v)
+      const rows: (string | number)[][] = [['期间', '本年累计（元）', '去年同期累计（元）', '累计差额（元）', '累计同比']]
       labels.forEach((lb, i) => {
-        rows.push([str(lb), num(d.current?.[i]), num(d.quantity?.[i]), num(d.avg_unit_price?.[i])])
+        rows.push([
+          str(lb),
+          nullableNum(d.cum_current?.[i]),
+          nullableNum(d.cum_previous?.[i]),
+          nullableNum(d.cum_delta?.[i]),
+          growth(d.cum_yoy_pct?.[i]),
+        ])
       })
+      if (!labels.length) rows.push(['当前视角没有可导出的累计数据', '', '', '', ''])
       return { name, rows }
     }
     case 'linked_compare_table': {

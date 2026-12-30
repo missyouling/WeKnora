@@ -198,7 +198,7 @@ func TestRound117C_AskRuleRouterCoverage(t *testing.T) {
 		{"供应商集中度怎么样", types.WidgetTypeDimensionRank},
 		{"分类占比结构", types.WidgetTypeBreakdownDonut},
 		{"税率构成是什么样", types.WidgetTypeBreakdownDonut},
-		{"电量与金额是否同步", types.WidgetTypeDualAxis},
+		{"年度累计支出对比如何", types.WidgetTypeCumulativeCompare},
 		{"列一下本月明细清单", types.WidgetTypeLinkedTable},
 	}
 	for _, c := range cases {
@@ -242,8 +242,7 @@ func TestRound117C_AskRuleRouterFallsBackWhenDimensionUnusable(t *testing.T) {
 	}
 	for _, q := range []string{"供应商排名", "车牌走势", "电量与单价对比"} {
 		spec := RuleWidgetSpecForQuestion(q, p, "month")
-		if spec.Type == types.WidgetTypeDimensionRank || spec.Type == types.WidgetTypeMultiSeries ||
-			spec.Type == types.WidgetTypeDualAxis {
+		if spec.Type == types.WidgetTypeDimensionRank || spec.Type == types.WidgetTypeMultiSeries {
 			t.Fatalf("问题 %q 在基数不足的视角下不应产出 %s（会得到空图）", q, spec.Type)
 		}
 	}
@@ -307,11 +306,14 @@ func TestRound117C_AskAnswerSummaryNeverNaN(t *testing.T) {
 			}},
 		},
 		{
-			name: "双轴",
-			spec: types.BlueprintWidget{Type: types.WidgetTypeDualAxis},
+			name: "年度累计",
+			spec: types.BlueprintWidget{Type: types.WidgetTypeCumulativeCompare},
 			data: AnalyticsWidgetData{
-				Current: []float64{100, 200}, Quantity: []float64{10, 20},
-				AvgUnitPrice: []float64{10, 10},
+				Labels:      []string{"1月", "2月", "3月"},
+				CumCurrent:  []*float64{fp117c(100), fp117c(250), nil},
+				CumPrevious: []*float64{fp117c(90), fp117c(220), fp117c(300)},
+				CumDelta:    []*float64{fp117c(10), fp117c(30), nil},
+				CumYoyPct:   []*float64{fp117c(11.1), fp117c(13.6), nil},
 			},
 		},
 		{
@@ -348,7 +350,7 @@ func TestRound117C_AskTitleMatchesType(t *testing.T) {
 	cases := map[string]string{
 		types.WidgetTypePeriodCompare:  "分期支出与同比",
 		types.WidgetTypeMultiSeries:    "多对象分期走势",
-		types.WidgetTypeDualAxis:       "金额与用量双轴",
+		types.WidgetTypeCumulativeCompare: "年度累计支出对比",
 		types.WidgetTypeLinkedTable:    "明细清单",
 		types.WidgetTypeBreakdownDonut: "支出构成",
 	}
@@ -394,3 +396,4 @@ func TestRound117C_PinnedWidgetsNormalized(t *testing.T) {
 		t.Fatal("空输入应返回 nil（前端据此渲染「无固定卡片」）")
 	}
 }
+func fp117c(v float64) *float64 { return &v }

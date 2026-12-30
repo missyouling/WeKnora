@@ -33,7 +33,7 @@ const FILTER = read('AnalyticsFilterBar.vue')
 const RENDERER = read('BlueprintRenderer.vue')
 const CARD = read('AnalyticsCard.vue')
 const PERIOD = read('widgets/PeriodCompareWidget.vue')
-const DUAL = read('widgets/DualAxisMetricWidget.vue')
+const CUM = read('widgets/CumulativeCompareWidget.vue')
 const DONUT = read('widgets/BreakdownDonutWidget.vue')
 const TABLE = read('widgets/LinkedCompareTableWidget.vue')
 const REPORT = read('overlays/AnalyticsReportDialog.vue')
@@ -115,21 +115,17 @@ test('R117B10-5 报告弹窗按钮文案精确为「打印」「导出」', () =
 })
 
 // ---------------------------------------------------------------------------
-// ⑤ 双轴图数值标签
+// ⑤ 年度累计支出对比数值标签
 // ---------------------------------------------------------------------------
 
-test('R117B10-6 双轴图：金额柱内顶部 + 折线点上方 + hideOverlap 兜底', () => {
-  const code = stripComments(DUAL)
-  assert.match(code, /position: 'insideTop'/, '金额标签必须放柱体内部靠顶')
-  assert.match(code, /distance: 6/, '金额标签必须留 6px 内边距')
-  assert.match(code, /position: 'top'/, '用量标签必须在折线点上方')
-  assert.match(code, /distance: 10/, '用量标签必须抬高 10px 避开柱顶')
-  assert.match(code, /textBorderWidth: 2/, '用量标签必须有 2px 画布色描边防穿透')
-  assert.match(code, /labelLayout: \{ hideOverlap: true \}/, '必须有 hideOverlap 兜底')
-  // 两个系列的 position 必须不同（都用 top 就是重叠根因）
-  const inside = code.indexOf("position: 'insideTop'")
-  const top = code.indexOf("position: 'top'")
-  assert.ok(inside > 0 && top > inside, '两系列标签位置必须错开')
+test('R117B10-6 年度累计图：节点数值标签 + hideOverlap 兜底', () => {
+  const code = stripComments(CUM)
+  assert.match(code, /showValueLabel\?: boolean/, '必须提供数值标签开关 prop')
+  assert.match(code, /showValueLabel:\s*false/, '数值标签默认关闭')
+  assert.match(code, /position: 'top'/, '节点标签必须在折线点上方')
+  assert.match(code, /distance: 6/, '节点标签必须留 6px 间距')
+  assert.match(code, /labelLayout: \{ hideOverlap: true \}/, '必须有 hideOverlap 兜底防重叠')
+  assert.match(code, /axisMoney\(v\)/, '节点标签必须使用简洁金额（如 68.2万）')
 })
 
 // ---------------------------------------------------------------------------

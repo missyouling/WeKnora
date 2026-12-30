@@ -189,7 +189,7 @@ function labelOf(id: string): string {
   const map: Record<string, string> = {
     primary: '月度支出走势',
     period: '月度支出走势',
-    dual: '用量与金额',
+    cumulative: '年度累计支出对比',
     multi: '车牌通行费',
     trend: '支出走势',
     donut: '分类占比',

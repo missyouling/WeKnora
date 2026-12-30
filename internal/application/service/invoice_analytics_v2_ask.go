@@ -17,6 +17,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -298,7 +299,7 @@ func normalizeAskSpec(in *types.BlueprintWidget, profile AnalyticsScopeProfile) 
 		allowedFields[f] = struct{}{}
 	}
 	switch in.Type {
-	case types.WidgetTypePeriodCompare, types.WidgetTypeMultiSeries, types.WidgetTypeDualAxis,
+	case types.WidgetTypePeriodCompare, types.WidgetTypeMultiSeries, types.WidgetTypeCumulativeCompare,
 		types.WidgetTypeDimensionRank, types.WidgetTypeBreakdownDonut, types.WidgetTypeLinkedTable:
 	default:
 		return &types.BlueprintWidget{}
@@ -325,14 +326,6 @@ func normalizeAskSpec(in *types.BlueprintWidget, profile AnalyticsScopeProfile) 
 	} else {
 		in.TableMode = ""
 	}
-	if in.Type == types.WidgetTypeDualAxis {
-		if in.DualAxis == nil {
-			in.DualAxis = &types.DualAxisSpec{LeftMetric: "total_amount", RightMetric: "quantity"}
-		}
-		if !profile.HasItemsQuantity && profile.HasItemsPrice {
-			in.DualAxis.RightMetric = "avg_unit_price"
-		}
-	}
 	if in.Type == types.WidgetTypeBreakdownDonut && strings.TrimSpace(in.Dimension) == "" {
 		in.Dimension = "category"
 	}
@@ -357,8 +350,8 @@ type askRule struct {
 }
 
 var askRules = []askRule{
-	// ① 量价（最具体，容易被「金额」这种泛词抢走，所以排最前）
-	{keywords: []string{"电量", "用量", "单价", "量价", "度数", "吨位", "立方"}, typ: types.WidgetTypeDualAxis},
+	// ① 年度累计支出对比（YTD）—— 原「量价双轴」已下线。
+	{keywords: []string{"累计", "年度累计", "累计支出", "ytd", "进度"}, typ: types.WidgetTypeCumulativeCompare},
 	// ② 车牌 / 车辆
 	{keywords: []string{"车牌", "车辆", "车号"}, typ: types.WidgetTypeMultiSeries, dimension: "plate_no"},
 	// ③ 税率
@@ -410,9 +403,6 @@ func RuleWidgetSpecForQuestion(
 				continue
 			}
 		}
-		if rule.typ == types.WidgetTypeDualAxis && !profile.HasItemsQuantity && !profile.HasItemsPrice {
-			continue
-		}
 		if rule.typ == types.WidgetTypeMultiSeries && profile.PlateCardinality < 2 {
 			continue
 		}
@@ -454,8 +444,8 @@ func containsAny(s string, keys []string) bool {
 // askTitleOf 给积木一个贴合语义的短标题（临时卡片头部）。
 func askTitleOf(spec types.BlueprintWidget) string {
 	switch spec.Type {
-	case types.WidgetTypeDualAxis:
-		return "金额与用量双轴"
+	case types.WidgetTypeCumulativeCompare:
+		return "年度累计支出对比"
 	case types.WidgetTypeMultiSeries:
 		return "多对象分期走势"
 	case types.WidgetTypeDimensionRank:
@@ -498,8 +488,8 @@ func askAnswerSummary(
 		return summaryRank(d, unit)
 	case types.WidgetTypeBreakdownDonut:
 		return summaryBreakdown(d, unit)
-	case types.WidgetTypeDualAxis:
-		return summaryDual(d)
+	case types.WidgetTypeCumulativeCompare:
+		return summaryCumulative(d)
 	case types.WidgetTypeMultiSeries:
 		return summarySeries(d, unit)
 	case types.WidgetTypeLinkedTable:
@@ -595,25 +585,39 @@ func summaryBreakdown(d AnalyticsWidgetData, unit string) string {
 	return out
 }
 
-func summaryDual(d AnalyticsWidgetData) string {
-	var amount, qty, priceWeighted float64
-	var priceCount int
-	for i, v := range d.Current {
-		amount += v
-		if i < len(d.Quantity) {
-			qty += d.Quantity[i]
-		}
-		if i < len(d.AvgUnitPrice) && d.AvgUnitPrice[i] > 0 {
-			priceWeighted += d.AvgUnitPrice[i]
-			priceCount++
+// summaryCumulative 总结年度累计支出对比：取最后一个有累计值的期（未来空期为 nil）。
+func summaryCumulative(d AnalyticsWidgetData) string {
+	last := -1
+	for i, v := range d.CumCurrent {
+		if v != nil {
+			last = i
 		}
 	}
-	if amount == 0 && qty == 0 {
-		return "当前视角没有可用的金额与用量数据。"
+	if last < 0 {
+		return "当前视角没有可用的累计支出数据。"
 	}
-	out := fmt.Sprintf("金额合计 %.2f 元，用量合计 %.2f。", amount, qty)
-	if priceCount > 0 {
-		out += fmt.Sprintf("各期均价均值 %.2f 元。", priceWeighted/float64(priceCount))
+	cur := *d.CumCurrent[last]
+	label := ""
+	if last < len(d.Labels) {
+		label = d.Labels[last]
+	}
+	out := fmt.Sprintf("截至%s，本年累计支出 %.2f 元。", label, cur)
+	var prev float64
+	hasPrev := last < len(d.CumPrevious) && d.CumPrevious[last] != nil && *d.CumPrevious[last] > 0
+	if hasPrev {
+		prev = *d.CumPrevious[last]
+	}
+	if hasPrev {
+		delta := cur - prev
+		pct := delta / prev * 100
+		verb := "超支"
+		if delta < 0 {
+			verb = "节省"
+		}
+		out += fmt.Sprintf("去年同期累计 %.2f 元，累计%s %.2f 元（%+.1f%%）。",
+			prev, verb, math.Abs(delta), pct)
+	} else {
+		out += "去年同期暂无累计数据。"
 	}
 	return out
 }

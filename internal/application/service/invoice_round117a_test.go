@@ -220,30 +220,62 @@ func TestRound117A_ExcludeTopOptionWhenDominant(t *testing.T) {
 	}
 }
 
-// TestRound117A_DualAxisRequiresQuantity 无数量/均价时不生成双轴图。
-func TestRound117A_DualAxisRequiresQuantity(t *testing.T) {
-	// 无数量 → 不应有 dual_axis。
+// TestRound117A_CumulativeCompareReplacesDualAxis 第 117-B12.7 轮：
+// 双轴图全面下线，原右 6 列位置统一替换为「年度累计支出对比」。
+func TestRound117A_CumulativeCompareReplacesDualAxis(t *testing.T) {
+	// 即使有数量/均价也不得再生成 dual_axis；应生成 cumulative_compare。
 	p := AnalyticsScopeProfile{
 		ScopeKey: "cat:快递费", ScopeType: "category", Title: "快递费",
-		HasItemsQuantity: false, HasItemsPrice: false, SellerCardinality: 3,
+		HasItemsQuantity: true, HasItemsPrice: true, SellerCardinality: 3,
 	}
 	bp := BuildRuleBlueprint(p)
+	hasDual, hasCum := false, false
 	for _, w := range bp.Widgets {
 		if w.Type == types.WidgetTypeDualAxis {
-			t.Fatal("无数量/均价时不得生成双轴图（右轴会全 0）")
+			hasDual = true
+		}
+		if w.Type == types.WidgetTypeCumulativeCompare && w.Slot == types.SlotAuxRight6 {
+			hasCum = true
 		}
 	}
-	// 有数量 → 应生成。
-	p.HasItemsQuantity = true
-	bp2 := BuildRuleBlueprint(p)
-	found := false
+	if hasDual {
+		t.Fatal("双轴图已全面下线，不得再生成 dual_axis")
+	}
+	if !hasCum {
+		t.Fatal("原双轴右 6 列位置必须替换为年度累计支出对比")
+	}
+	// 没有数量/均价同样生成年度累计支出对比（财务金额口径不依赖明细数量）。
+	p2 := AnalyticsScopeProfile{ScopeKey: "cat:电话费", ScopeType: "category", Title: "电话费", SellerCardinality: 1}
+	bp2 := BuildRuleBlueprint(p2)
+	found2 := false
 	for _, w := range bp2.Widgets {
 		if w.Type == types.WidgetTypeDualAxis {
-			found = true
+			t.Fatal("任何视角都不得再生成 dual_axis")
+		}
+		if w.Type == types.WidgetTypeCumulativeCompare && w.Slot == types.SlotAuxRight6 {
+			found2 = true
 		}
 	}
-	if !found {
-		t.Fatal("有数量时应生成量价双轴图")
+	if !found2 {
+		t.Fatal("单供应商分类也必须生成年度累计支出对比")
+	}
+	// 通行费视角仍保留车牌多折线（不被累计图挤掉）。
+	p3 := AnalyticsScopeProfile{
+		ScopeKey: "cat:通行费发票", ScopeType: "category", Title: "通行费发票", Category: "通行费发票",
+		PlateCardinality: 8, SellerCardinality: 1,
+	}
+	bp3 := BuildRuleBlueprint(p3)
+	hasPlate := false
+	for _, w := range bp3.Widgets {
+		if w.Type == types.WidgetTypeMultiSeries && w.Dimension == "plate_no" {
+			hasPlate = true
+		}
+		if w.Type == types.WidgetTypeDualAxis {
+			t.Fatal("通行费不得生成双轴")
+		}
+	}
+	if !hasPlate {
+		t.Fatal("通行费视角必须保留车牌排行（多序列）")
 	}
 }
 

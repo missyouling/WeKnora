@@ -103,7 +103,7 @@ test('R116_5-7 全文不存在「专项对比分析」（不得回退到固定�
 
 test('R116_5-8 6 种积木类型在类型层与渲染层一一对应', () => {
   for (const t of [
-    'period_compare', 'multi_series_trend', 'dual_axis_metric',
+    'period_compare', 'multi_series_trend', 'cumulative_compare',
     'dimension_rank', 'breakdown_donut', 'linked_compare_table',
   ]) {
     assert.ok(API_TYPES.includes(t), `类型定义必须包含 ${t}`)
@@ -115,7 +115,7 @@ test('R116_5-9 每个积木都有真实图表/DOM 锚点（供 E2E 断言）', (
   const anchors = [
     ['widgets/PeriodCompareWidget.vue', 'data-period-compare-chart'],
     ['widgets/MultiSeriesTrendWidget.vue', 'data-multi-series-chart'],
-    ['widgets/DualAxisMetricWidget.vue', 'data-dual-axis-chart'],
+    ['widgets/CumulativeCompareWidget.vue', 'data-cumulative-compare-chart'],
     ['widgets/DimensionRankWidget.vue', 'data-dimension-rank'],
     ['widgets/BreakdownDonutWidget.vue', 'data-breakdown-donut-chart'],
     ['widgets/LinkedCompareTableWidget.vue', 'data-linked-compare-table'],

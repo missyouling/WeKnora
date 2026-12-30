@@ -84,7 +84,7 @@ test('R116-2 standard/index.ts 覆盖全部已定型中台组件', () => {
     // 已随「视角分组下拉并入工具栏」一起下线（组件与导出都已删除）。
     'StandardSmartAnalytics',
     'AnalyticsMetricStrip', 'BlueprintRenderer',
-    'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'DualAxisMetricWidget',
+    'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'CumulativeCompareWidget',
     'DimensionRankWidget', 'BreakdownDonutWidget', 'LinkedCompareTableWidget',
     'AnalyticsExceptionDrawer', 'AnalyticsBlueprintDrawer', 'AnalyticsReportDialog',
   ]

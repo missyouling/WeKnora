@@ -135,7 +135,7 @@ type 只能取以下之一：
 - dimension_rank      维度排行（问「排行/排名/前几/最多/供应商」时用）
 - breakdown_donut     构成占比（问「占比/构成/结构/分布」时用）
 - multi_series_trend  多对象走势（问「车牌对比/各分类走势」时用）
-- dual_axis_metric    量价双轴（问「用量/电量/油量/均价」时用）
+- cumulative_compare   年度累计支出对比（问「累计/年度累计/YTD」时用）
 - linked_compare_table 明细表（问「明细/清单/列表」时用）
 
 dimension 只能取以下之一（不适用就填空字符串）：
@@ -286,8 +286,8 @@ func normalizeAskWidgetType(t string) string {
 		return types.WidgetTypeBreakdownDonut
 	case "multi_series_trend", "multi_series", "series", "多序列":
 		return types.WidgetTypeMultiSeries
-	case "dual_axis_metric", "dual_axis", "dual", "双轴", "量价":
-		return types.WidgetTypeDualAxis
+	case "cumulative_compare", "cumulative", "ytd", "累计", "年度累计":
+		return types.WidgetTypeCumulativeCompare
 	case "linked_compare_table", "table", "list", "明细", "表格":
 		return types.WidgetTypeLinkedTable
 	}

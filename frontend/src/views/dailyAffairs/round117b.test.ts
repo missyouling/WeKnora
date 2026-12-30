@@ -83,7 +83,7 @@ test('R117B-1 标准入口导出工作台与全部子组件', () => {
     // 第 117-B7 轮：`AnalyticsScopeBar` / `AnalyticsControlBar` 已下线并从导出移除。
     'StandardSmartAnalytics', 'AnalyticsCard', 'AnalyticsDrillDrawer',
     'AnalyticsMetricStrip', 'BlueprintRenderer',
-    'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'DualAxisMetricWidget',
+    'PeriodCompareWidget', 'MultiSeriesTrendWidget', 'CumulativeCompareWidget',
     'DimensionRankWidget', 'BreakdownDonutWidget', 'LinkedCompareTableWidget',
     'AnalyticsExceptionDrawer', 'AnalyticsBlueprintDrawer', 'AnalyticsReportDialog',
   ]
@@ -283,7 +283,7 @@ const SAMPLE_INPUT: AnalyticsExportInput = {
     {
       row_key: 'p:2026-01', period_key: '2026-01', label: '1月',
       current: 120000.5, previous: 100000, diff: 20000.5,
-      yoy_pct: 20.0, mom_pct: null, count: 55, quantity: 1200, avg_unit_price: 100.0,
+      yoy_pct: 20.0, mom_pct: null, count: 55,
     },
     {
       row_key: 'p:2026-02', period_key: '2026-02', label: '2月',
@@ -318,9 +318,9 @@ test('R117B-14 导出恰好 2 个 Sheet，且表头与页面联动表一致', ()
   for (const col of ['期间', '本期（元）', '同期（元）', '增减（元）', '同比', '环比', '票据数（张）']) {
     assert.ok(header.includes(col), `汇总表必须有「${col}」列`)
   }
-  // 电费场景带用量/均价列
-  assert.ok(header.includes('用量'), '有 quantity 时必须追加「用量」列')
-  assert.ok(header.includes('均价（元）'), '有 avg_unit_price 时必须追加「均价」列')
+  // 第 117-B12.7 轮：用量/均价列随双轴图下线，汇总表固定 7 列。
+  assert.ok(!header.includes('用量'), '不得再导出「用量」列')
+  assert.ok(!header.includes('均价'), '不得再导出「均价」列')
 })
 
 test('R117B-15 导出零 NaN / undefined / null（含缺失值行与合计行）', () => {

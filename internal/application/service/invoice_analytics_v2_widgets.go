@@ -54,8 +54,8 @@ func (s *InvoiceAnalyticsService) buildWidgetData(
 		return s.buildDimensionRank(ctx, kbID, tenantID, scope, cardCats, req, w)
 	case types.WidgetTypeBreakdownDonut:
 		return s.buildBreakdown(ctx, kbID, tenantID, scope, cardCats, req, w)
-	case types.WidgetTypeDualAxis:
-		return s.buildDualAxis(ctx, kbID, tenantID, scope, cardCats, req, w)
+	case types.WidgetTypeCumulativeCompare:
+		return s.buildCumulativeCompare(ctx, kbID, tenantID, scope, cardCats, req, w)
 	case types.WidgetTypeMultiSeries:
 		return s.buildMultiSeries(ctx, kbID, tenantID, scope, cardCats, req, w)
 	case types.WidgetTypeLinkedTable:
@@ -189,243 +189,304 @@ func (s *InvoiceAnalyticsService) buildBreakdown(
 	return AnalyticsWidgetData{ID: w.ID, Type: w.Type, Breakdown: items}, true
 }
 
-// analyticsDualAxisSQL 量价双轴聚合。
-//
-// 参数：kbID, tenantID, from, to [+ 视角/排除条件]
-// 输出：每期一行（period_key, amt, qty, price）
-const analyticsDualAxisSQL = `
-WITH %s,
-scoped AS (
-  SELECT * FROM dedup
-  WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s
-),
-expanded AS (
-  SELECT
-    %s AS period_key,
-    s.total_amount,
-    COALESCE((it->>'qty')::numeric, 0)   AS qty,
-    COALESCE((it->>'amount')::numeric, 0) AS line_amount
-  FROM scoped s
-  LEFT JOIN LATERAL jsonb_array_elements(COALESCE(s.items,'[]'::jsonb)) it ON TRUE
-)
-SELECT
-  period_key,
-  COALESCE(sum(DISTINCT total_amount), 0) AS amt,
-  COALESCE(sum(qty), 0) AS qty,
-  CASE WHEN sum(qty) > 0 THEN COALESCE(sum(line_amount), 0) / sum(qty) ELSE 0 END AS price
-FROM expanded
-GROUP BY 1
-ORDER BY 1`
-
 // ---------------------------------------------------------------------------
-// 第 117-B12.6 轮：电费「电量与金额」双轴 —— 发票管金额，市电账单管电量
+// 第 117-B12.7 轮：年度累计支出对比（YTD，cumulative_compare）
+//
+// 全面下线「用量与金额 / 电量与金额」双轴图（含对能耗管理账单模块的跨模块
+// 查询），发票分析回归 100% 独立自洽的财务金额口径：
+//   · 本期金额：当前视角按所属期（analyticsEffectiveDateSQL 產出的 d）聚合；
+//   · 去年同期：上一年度同口径聚合后映射到本期分期键；
+//   · 逐期累计：PostgreSQL 窗口函数 SUM() OVER (ORDER BY idx) 计算 cum_current /
+//     cum_previous；累计差额 / 累计同比在库内同步计算；
+//   · 智能截断：定位本年最后一个 amt > 0 的期序号 last_active_idx，
+//     其后未来空期的 cum_current / cum_delta / cum_yoy_pct 返回 NULL。
 // ---------------------------------------------------------------------------
 
-const (
-	// analyticsElectricityCategory 电费分类（发票侧金额来源）。
-	analyticsElectricityCategory = "电费发票"
-	// analyticsUtilityBillCertType 市电账单（电量来源）的 fleet_cert_type 标识。
-	analyticsUtilityBillCertType = "市电账单"
-	// analyticsUtilityBillKind 市电账单的 knowledge kind。
-	analyticsUtilityBillKind = "utility_bill"
-)
-
-// isElectricityDualAxisScope 判断当前双轴图是否是「电费视角」。
-//
-// 业务口径（第 117-B12.6）：只有电费发票的电量来自同租户「市电账单」的
-// 本期电量（kWh）；水/气/油费仍走各自发票明细口径、混合视角（能耗卡片）
-// 汇总各子分类明细口径，均不得套用市电电量（否则会把水吨数/油升数
-// 与电度数混算）。
-func isElectricityDualAxisScope(scope AnalyticsScope, cardCats []string) bool {
-	if strings.TrimSpace(scope.Category) == analyticsElectricityCategory {
-		return true
+// cumulativePeriodCount 该粒度下的期数（月 12 / 季 4 / 半年 2 / 年 1）。
+func cumulativePeriodCount(granularity string) int {
+	switch granularity {
+	case "quarter":
+		return 4
+	case "half_year":
+		return 2
+	case "year":
+		return 1
+	default:
+		return 12
 	}
-	if scope.Type == "card" && len(cardCats) == 1 &&
-		strings.TrimSpace(cardCats[0]) == analyticsElectricityCategory {
-		return true
-	}
-	return false
 }
 
-// analyticsDualAxisElectricitySQL 电费专用量价双轴聚合（PostgreSQL 100% 库内）。
+// cumulativePeriodsCTE 生成当前查询年的完整期网格（PostgreSQL generate_series）。
 //
-// 口径（防笛卡尔积翻倍铁律）：
-//   - inv_m：发票按所属期（scoped.d 由 accounting_period 映射为 YYYY-MM-01）
-//     先聚合出**月度金额**（同一所属期多张电费发票金额相加）；
-//   - util_m：同 tenant 有效市电账单按账单周期（bill_period）聚合出**唯一月度电量**
-//     （同一账单月的重复文件取 MAX，绝不重复累加）；
-//   - joined：两张月度表按月份主键 LEFT JOIN —— 绝不先 JOIN 发票明细再 SUM，
-//     因此同一月 2 张电费发票不会把电量翻倍；
-//   - 外层再按目标粒度（月/季/半年/年）对「月度金额」「月度电量」分别 SUM，
-//     均价 = 周期总金额 / 周期总电量（总电量为 0 时安全返回 0，不除零）。
+// 必须产出完整网格而不是只产出有数据的期：这样「未来空月」才有对应的行，
+// 才能在库内把 cum_current 截断为 NULL；缺月也能沿用前值累计，不中断 X 轴。
+func cumulativePeriodsCTE(granularity string) string {
+	switch granularity {
+	case "quarter":
+		return `SELECT g AS idx, (substring($3,1,4) || '-Q' || g::text) AS period_key FROM generate_series(1, 4) AS g`
+	case "half_year":
+		return `SELECT g AS idx, (substring($3,1,4) || '-H' || g::text) AS period_key FROM generate_series(1, 2) AS g`
+	case "year":
+		return `SELECT 1 AS idx, substring($3,1,4) AS period_key`
+	default:
+		return `SELECT g AS idx, (substring($3,1,4) || '-' || lpad(g::text, 2, '0')) AS period_key FROM generate_series(1, 12) AS g`
+	}
+}
+
+// analyticsCumulativeCompareSQL 年度累计支出对比（PostgreSQL 100% 库内聚合）。
 //
-// 参数：kbID, tenantID, from, to [+ 视角/排除条件]
-// 输出：每期一行（period_key, amt, qty, price）
-const analyticsDualAxisElectricitySQL = `
+// 参数：kbID, tenantID, from, to, prevFrom, prevTo [+ 视角/排除条件，$7 起]
+// 输出：每期一行（idx, period_key, amt, prev_amt, cum_current, cum_previous,
+// cum_delta, cum_yoy_pct）。
+//
+// 注意：本 SQL 经 GORM Raw 执行，文本中**不得出现任何字面量问号**。
+const analyticsCumulativeCompareSQL = `
 WITH %s,
 scoped AS (
   SELECT * FROM dedup
   WHERE COALESCE(d,'') >= $3 AND COALESCE(d,'') <= $4 %s
 ),
-inv_m AS (
-  SELECT substring(d,1,7) AS ym,
+cur AS (
+  SELECT %s AS period_key,
          COALESCE(sum(total_amount), 0) AS amt
   FROM scoped
-  WHERE substring(d,1,7) ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
   GROUP BY 1
 ),
-util_m AS (
-  SELECT r->>'bill_period' AS ym,
-         COALESCE(MAX(
-           -- 注意：本 SQL 走 GORM Raw，字面量问号会被当成绑定占位符
-           -- （正则里的问号曾被替换成参数导致 kwh 恒 0）；此处改用
-           -- 竖线分支表达整数或小数，SQL 内零问号。
-           CASE WHEN btrim(COALESCE(r->>'total_kwh','')) ~ '^[0-9]+$'
-                  OR btrim(COALESCE(r->>'total_kwh','')) ~ '^[0-9]+\.[0-9]+$'
-                THEN (r->>'total_kwh')::numeric ELSE 0 END
-         ), 0) AS kwh
-  FROM knowledges k
-  CROSS JOIN LATERAL jsonb_array_elements(
-    CASE WHEN jsonb_typeof(k.custom_metadata->'records')='array'
-         THEN k.custom_metadata->'records' ELSE '[]'::jsonb END
-  ) r
-  WHERE k.deleted_at IS NULL
-    AND k.tenant_id = $2
-    AND COALESCE(k.custom_metadata->>'kind','') = 'utility_bill'
-    AND COALESCE(k.custom_metadata->>'fleet_cert_type','') = '市电账单'
-    AND COALESCE(r->>'bill_period','') ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
-    AND substring(COALESCE(r->>'bill_period',''),1,4) = substring($3,1,4)
+prev AS (
+  SELECT %s AS period_key,
+         COALESCE(sum(total_amount), 0) AS amt
+  FROM dedup
+  WHERE COALESCE(d,'') >= $5 AND COALESCE(d,'') <= $6 %s
   GROUP BY 1
+),
+periods AS (
+  %s
 ),
 joined AS (
-  SELECT i.ym, i.amt, COALESCE(u.kwh, 0) AS kwh
-  FROM inv_m i
-  LEFT JOIN util_m u ON u.ym = i.ym
+  SELECT p.idx, p.period_key,
+         COALESCE(c.amt, 0) AS amt,
+         COALESCE(pr.amt, 0) AS prev_amt
+  FROM periods p
+  LEFT JOIN cur c ON c.period_key = p.period_key
+  LEFT JOIN prev pr ON pr.period_key = p.period_key
+),
+running AS (
+  SELECT idx, period_key, amt, prev_amt,
+         sum(amt) OVER (ORDER BY idx) AS cum_cur,
+         sum(prev_amt) OVER (ORDER BY idx) AS cum_prev
+  FROM joined
+),
+active AS (
+  SELECT COALESCE(max(idx) FILTER (WHERE amt > 0), 0) AS last_active_idx FROM running
 )
-SELECT
-  (substring(ym,1,4) || %s) AS period_key,
-  COALESCE(sum(amt), 0) AS amt,
-  COALESCE(sum(kwh), 0) AS qty,
-  CASE WHEN COALESCE(sum(kwh), 0) > 0
-       THEN ROUND(COALESCE(sum(amt), 0) / sum(kwh), 4)
-       ELSE 0 END AS price
-FROM joined
-GROUP BY 1
-ORDER BY 1`
+SELECT r.idx, r.period_key,
+       r.amt, r.prev_amt,
+       CASE WHEN r.idx <= a.last_active_idx THEN r.cum_cur ELSE NULL END AS cum_current,
+       r.cum_prev AS cum_previous,
+       CASE WHEN r.idx <= a.last_active_idx THEN r.cum_cur - r.cum_prev ELSE NULL END AS cum_delta,
+       CASE WHEN r.idx <= a.last_active_idx AND r.cum_prev > 0
+            THEN ROUND((r.cum_cur - r.cum_prev) / r.cum_prev * 100, 1)
+            ELSE NULL END AS cum_yoy_pct
+FROM running r CROSS JOIN active a
+ORDER BY r.idx`
 
-// buildDualAxis 双轴（金额 + 数量/均价）。
-func (s *InvoiceAnalyticsService) buildDualAxis(
+// analyticsCumulativeRow 是累计对比 SQL 的单行结果。
+type analyticsCumulativeRow struct {
+	Idx         int      `gorm:"column:idx"`
+	PeriodKey   string   `gorm:"column:period_key"`
+	Amt         float64  `gorm:"column:amt"`
+	PrevAmt     float64  `gorm:"column:prev_amt"`
+	CumCurrent  *float64 `gorm:"column:cum_current"`
+	CumPrevious float64  `gorm:"column:cum_previous"`
+	CumDelta    *float64 `gorm:"column:cum_delta"`
+	CumYoyPct   *float64 `gorm:"column:cum_yoy_pct"`
+}
+
+// cumulativeLabels 该粒度下的 X 轴标签。按年粒度只保留查询年这一期（YTD 语义）。
+func cumulativeLabels(granularity string, year int) []string {
+	if granularity == "year" {
+		return []string{fmt.Sprintf("%d", year)}
+	}
+	return periodLabelsFor(granularity, year)
+}
+
+// assembleCumulativeRows 把 SQL 行装配为前端契约（按 idx 1..N 对齐标签）。
+func assembleCumulativeRows(
+	w types.BlueprintWidget, granularity string, year int, rows []analyticsCumulativeRow,
+) AnalyticsWidgetData {
+	labels := cumulativeLabels(granularity, year)
+	n := len(labels)
+	data := AnalyticsWidgetData{ID: w.ID, Type: w.Type, Labels: labels}
+	data.CumCurrent = make([]*float64, n)
+	data.CumPrevious = make([]*float64, n)
+	data.CumDelta = make([]*float64, n)
+	data.CumYoyPct = make([]*float64, n)
+	for _, r := range rows {
+		if r.Idx < 1 || r.Idx > n {
+			continue
+		}
+		i := r.Idx - 1
+		if r.CumCurrent != nil {
+			v := analyticsRound(*r.CumCurrent)
+			data.CumCurrent[i] = &v
+		}
+		prev := analyticsRound(r.CumPrevious)
+		data.CumPrevious[i] = &prev
+		if r.CumDelta != nil {
+			v := analyticsRound(*r.CumDelta)
+			data.CumDelta[i] = &v
+		}
+		if r.CumYoyPct != nil {
+			v := analyticsRound1(*r.CumYoyPct)
+			data.CumYoyPct[i] = &v
+		}
+	}
+	return data
+}
+
+// analyticsRound1 四舍五入到 1 位小数（累计同比 %）。
+func analyticsRound1(v float64) float64 {
+	if v >= 0 {
+		return float64(int64(v*10+0.5)) / 10
+	}
+	return -float64(int64(-v*10+0.5)) / 10
+}
+
+// assembleCumulativeFromAmounts 用逐期本期金额/同期金额装配累计对比结果。
+//
+// 与 PostgreSQL SQL 同口径：逐期累加、last_active_idx 之后截断为 null；
+// 累计同比在 cum_previous > 0 时保留 1 位小数，否则 null。
+func assembleCumulativeFromAmounts(
+	w types.BlueprintWidget, granularity string, year int, cur, prev []float64,
+) AnalyticsWidgetData {
+	labels := cumulativeLabels(granularity, year)
+	n := len(labels)
+	data := AnalyticsWidgetData{ID: w.ID, Type: w.Type, Labels: labels}
+	data.CumCurrent = make([]*float64, n)
+	data.CumPrevious = make([]*float64, n)
+	data.CumDelta = make([]*float64, n)
+	data.CumYoyPct = make([]*float64, n)
+	lastActive := 0
+	for i := 0; i < n; i++ {
+		var a float64
+		if i < len(cur) {
+			a = cur[i]
+		}
+		if a > 0 {
+			lastActive = i + 1
+		}
+	}
+	var cumCur, cumPrev float64
+	for i := 0; i < n; i++ {
+		if i < len(cur) {
+			cumCur += cur[i]
+		}
+		if i < len(prev) {
+			cumPrev += prev[i]
+		}
+		pv := analyticsRound(cumPrev)
+		data.CumPrevious[i] = &pv
+		if i+1 <= lastActive {
+			cv := analyticsRound(cumCur)
+			dv := analyticsRound(cumCur - cumPrev)
+			data.CumCurrent[i] = &cv
+			data.CumDelta[i] = &dv
+			if cumPrev > 0 {
+				yoy := analyticsRound1((cumCur - cumPrev) / cumPrev * 100)
+				data.CumYoyPct[i] = &yoy
+			}
+		}
+	}
+	return data
+}
+
+// buildCumulativeCompare 年度累计支出对比（100% 库内聚合；SQLite 测试走 Go 兜底）。
+func (s *InvoiceAnalyticsService) buildCumulativeCompare(
 	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, cardCats []string,
 	req AnalyticsQueryRequest, w types.BlueprintWidget,
 ) (AnalyticsWidgetData, bool) {
-	gran := req.Granularity
-	electric := isElectricityDualAxisScope(scope, cardCats)
-	// SQLite / 非 PostgreSQL 方言：走 Go 侧同口径兜底（仅测试环境）。
-	// 测试库无市电账单记录时电量安全回落 0（不除零）。
-	if electric && (s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres") {
-		return s.buildElectricityDualAxisFallback(ctx, kbID, tenantID, req, w)
+	gran := normalizeGranularity(req.Granularity)
+	if s.db == nil || s.db.Dialector == nil || s.db.Dialector.Name() != "postgres" {
+		return s.buildCumulativeCompareFallback(ctx, kbID, tenantID, scope, cardCats, req, w)
 	}
 	from := fmt.Sprintf("%d-01-01", req.Year)
 	to := fmt.Sprintf("%d-12-31", req.Year)
-	args := []any{kbID, tenantID, from, to}
+	prevFrom := fmt.Sprintf("%d-01-01", req.Year-1)
+	prevTo := fmt.Sprintf("%d-12-31", req.Year-1)
+	args := []any{kbID, tenantID, from, to, prevFrom, prevTo}
 	scopeSQL, scopeArgs := scopeFilterForCard(scope, cardCats, req.ExcludeCategories, len(args))
 	args = append(args, scopeArgs...)
-	var sqlText string
-	if electric {
-		sqlText = fmt.Sprintf(analyticsDualAxisElectricitySQL,
-			analyticsBaseCTE(), scopeSQL, periodSuffixExprForCol(gran, "ym"))
-	} else {
-		sqlText = fmt.Sprintf(analyticsDualAxisSQL, analyticsBaseCTE(), scopeSQL, periodExprFor(gran))
-	}
-
-	var rows []struct {
-		PeriodKey string  `gorm:"column:period_key"`
-		Amt       float64 `gorm:"column:amt"`
-		Qty       float64 `gorm:"column:qty"`
-		Price     float64 `gorm:"column:price"`
-	}
+	prevExpr := "(substring($3,1,4) || " + periodSuffixExprFor(gran) + ")"
+	sqlText := fmt.Sprintf(analyticsCumulativeCompareSQL,
+		analyticsBaseCTE(), scopeSQL, periodExprFor(gran), prevExpr, scopeSQL,
+		cumulativePeriodsCTE(gran))
+	var rows []analyticsCumulativeRow
 	if err := s.db.WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
 		return AnalyticsWidgetData{}, false
 	}
 	if len(rows) == 0 {
 		return AnalyticsWidgetData{}, false
 	}
-	byKey := make(map[string]int, len(rows))
-	for i, r := range rows {
-		byKey[r.PeriodKey] = i
+	return assembleCumulativeRows(w, gran, req.Year, rows), true
+}
+
+// cumulativePeriodIdx 把月份（1..12）映射到该粒度的 1 基期序号。
+func cumulativePeriodIdx(month int, granularity string) int {
+	if month < 1 || month > 12 {
+		return 0
 	}
-	labels := periodLabelsFor(gran, req.Year)
-	data := AnalyticsWidgetData{ID: w.ID, Type: w.Type, Labels: labels}
-	data.Current = make([]float64, len(labels))
-	data.Quantity = make([]float64, len(labels))
-	data.AvgUnitPrice = make([]float64, len(labels))
-	for i, lb := range labels {
-		key := periodKeyForLabel(lb, req.Year, gran)
-		if idx, ok := byKey[key]; ok {
-			data.Current[i] = analyticsRound(rows[idx].Amt)
-			data.Quantity[i] = analyticsRound(rows[idx].Qty)
-			if electric {
-				// 综合均价（元/kWh）必须保留 4 位小数（2 位会把 0.7341 截成 0.73）。
-				data.AvgUnitPrice[i] = analyticsRound4(rows[idx].Price)
-			} else {
-				data.AvgUnitPrice[i] = analyticsRound(rows[idx].Price)
+	switch granularity {
+	case "quarter":
+		return (month-1)/3 + 1
+	case "half_year":
+		return (month-1)/6 + 1
+	case "year":
+		return 1
+	default:
+		return month
+	}
+}
+
+// cumulativeScopeMatch 判断某个分类是否在当前视角范围内。
+func cumulativeScopeMatch(scope AnalyticsScope, cardCats []string, exclude []string, cat string) bool {
+	for _, ex := range exclude {
+		if ex != "" && ex == cat {
+			return false
+		}
+	}
+	switch scope.Type {
+	case "category":
+		return scope.Category == "" || cat == scope.Category
+	case "card":
+		if len(cardCats) == 0 {
+			return true
+		}
+		for _, c := range cardCats {
+			if c == cat {
+				return true
 			}
 		}
+		return false
+	default:
+		return true
 	}
-	return data, true
 }
 
-// assembleElectricityDualAxisData 把「月度金额 + 月度电量」装配为双轴结果。
+// buildCumulativeCompareFallback 是累计对比的 SQLite 兼容兜底（仅非 PostgreSQL 方言）。
 //
-// 与 analyticsDualAxisElectricitySQL 同口径：先按 ym 归入目标分期键
-// （月/季/半年/年），再分别对金额与电量求和，均价 = 总金额 / 总电量。
-// 缺市电账单的期间电量为 0、均价为 0（前端显示 —），绝不除零。
-func assembleElectricityDualAxisData(
-	w types.BlueprintWidget, gran string, year int,
-	invoiceMonthly, utilityMonthly map[string]float64,
-) AnalyticsWidgetData {
-	labels := periodLabelsFor(gran, year)
-	data := AnalyticsWidgetData{ID: w.ID, Type: w.Type, Labels: labels}
-	data.Current = make([]float64, len(labels))
-	data.Quantity = make([]float64, len(labels))
-	data.AvgUnitPrice = make([]float64, len(labels))
-	amtByKey := make(map[string]float64, len(invoiceMonthly))
-	for ym, amt := range invoiceMonthly {
-		if key := periodKeyOf(ym+"-01", gran, year); key != "" {
-			amtByKey[key] += amt
-		}
-	}
-	kwhByKey := make(map[string]float64, len(utilityMonthly))
-	for ym, kwh := range utilityMonthly {
-		if key := periodKeyOf(ym+"-01", gran, year); key != "" {
-			kwhByKey[key] += kwh
-		}
-	}
-	for i, lb := range labels {
-		key := periodKeyForLabel(lb, year, gran)
-		amt := amtByKey[key]
-		kwh := kwhByKey[key]
-		data.Current[i] = analyticsRound(amt)
-		data.Quantity[i] = analyticsRound(kwh)
-		if kwh > 0 {
-			data.AvgUnitPrice[i] = analyticsRound4(amt / kwh)
-		}
-	}
-	return data
-}
-
-// buildElectricityDualAxisFallback 是电费双轴的 SQLite 兼容兜底（仅测试方言）。
-//
-// 生产 PostgreSQL 走单条库内聚合 SQL；SQLite（Go 白名单单测）不支持
-// jsonb_array_elements/LATERAL，因此这里读取同租户的 knowledges 元数据在 Go
-// 侧按同一口径汇总（月度先聚合、再按目标周期求和）。测试库无市电账单时
-// utilityMonthly 为空 → 电量为 0、均价为 0。
-func (s *InvoiceAnalyticsService) buildElectricityDualAxisFallback(
-	ctx context.Context, kbID string, tenantID uint64, req AnalyticsQueryRequest, w types.BlueprintWidget,
+// 与生产 SQL 同口径：读取同租户同知识库发票元数据 → 按所属期归入本期/去年同期
+// 的期序号 → 逐期累加、未来空期截断为 null。生产库始终走单条 PostgreSQL SQL。
+func (s *InvoiceAnalyticsService) buildCumulativeCompareFallback(
+	ctx context.Context, kbID string, tenantID uint64, scope AnalyticsScope, cardCats []string,
+	req AnalyticsQueryRequest, w types.BlueprintWidget,
 ) (AnalyticsWidgetData, bool) {
 	if s.db == nil {
 		return AnalyticsWidgetData{}, false
 	}
+	gran := normalizeGranularity(req.Granularity)
+	n := cumulativePeriodCount(gran)
+	cur := make([]float64, n)
+	prev := make([]float64, n)
 	var rows []struct {
 		KnowledgeBaseID string `gorm:"column:knowledge_base_id"`
 		CustomMetadata  []byte `gorm:"column:custom_metadata"`
@@ -437,38 +498,16 @@ func (s *InvoiceAnalyticsService) buildElectricityDualAxisFallback(
 	if err != nil {
 		return AnalyticsWidgetData{}, false
 	}
-	invoiceMonthly := map[string]float64{}
-	utilityMonthly := map[string]float64{}
-	seenInvoiceNo := map[string]bool{}
+	seen := map[string]bool{}
 	for _, row := range rows {
-		if len(row.CustomMetadata) == 0 {
+		if row.KnowledgeBaseID != kbID || len(row.CustomMetadata) == 0 {
 			continue
 		}
 		var meta map[string]any
 		if err := json.Unmarshal(row.CustomMetadata, &meta); err != nil {
 			continue
 		}
-		kind := strings.TrimSpace(energyString(meta, "kind"))
-		if kind == analyticsUtilityBillKind &&
-			strings.TrimSpace(energyString(meta, "fleet_cert_type")) == analyticsUtilityBillCertType {
-			recs, _ := meta["records"].([]any)
-			for _, rv := range recs {
-				rec, ok := rv.(map[string]any)
-				if !ok {
-					continue
-				}
-				ym := strings.TrimSpace(energyString(rec, "bill_period"))
-				if !isElectricityYearMonth(ym) {
-					continue
-				}
-				kwh, _ := energyNumber(rec, "total_kwh")
-				if kwh > utilityMonthly[ym] { // 同月重复账单取 MAX，与 SQL 一致
-					utilityMonthly[ym] = kwh
-				}
-			}
-			continue
-		}
-		if kind != "invoice" || row.KnowledgeBaseID != kbID {
+		if strings.TrimSpace(energyString(meta, "kind")) != "invoice" {
 			continue
 		}
 		fileCat := strings.TrimSpace(energyString(meta, "invoice_category"))
@@ -485,38 +524,52 @@ func (s *InvoiceAnalyticsService) buildElectricityDualAxisFallback(
 			if cat == "" {
 				cat = strings.TrimSpace(energyString(inv, "category"))
 			}
-			if cat != analyticsElectricityCategory {
+			if cat == "" {
+				cat = strings.TrimSpace(energyString(inv, "invoice_type"))
+			}
+			if !cumulativeScopeMatch(scope, cardCats, req.ExcludeCategories, cat) {
 				continue
 			}
 			no := strings.TrimSpace(energyString(inv, "invoice_no"))
 			if no != "" {
-				if seenInvoiceNo[no] {
+				if seen[no] {
 					continue
 				}
-				seenInvoiceNo[no] = true
+				seen[no] = true
 			}
-			ap := strings.TrimSpace(energyString(inv, "accounting_period"))
-			if !isElectricityYearMonth(ap) {
-				ap = ""
-				if d := strings.TrimSpace(energyString(inv, "invoice_date")); len(d) >= 7 {
-					ap = d[:7]
+			ym := strings.TrimSpace(energyString(inv, "accounting_period"))
+			if !isCumulativeYearMonth(ym) {
+				d := strings.TrimSpace(energyString(inv, "invoice_date"))
+				if len(d) >= 7 {
+					ym = d[:7]
 				}
 			}
-			if !isElectricityYearMonth(ap) {
+			if !isCumulativeYearMonth(ym) {
+				continue
+			}
+			y := 0
+			m := 0
+			for i := 0; i < 4; i++ {
+				y = y*10 + int(ym[i]-'0')
+			}
+			m = int(ym[5]-'0')*10 + int(ym[6]-'0')
+			idx := cumulativePeriodIdx(m, gran)
+			if idx < 1 || idx > n {
 				continue
 			}
 			amt, _ := energyNumber(inv, "total_amount")
-			invoiceMonthly[ap] += amt
+			if y == req.Year {
+				cur[idx-1] += amt
+			} else if y == req.Year-1 {
+				prev[idx-1] += amt
+			}
 		}
 	}
-	if len(invoiceMonthly) == 0 {
-		return AnalyticsWidgetData{}, false
-	}
-	return assembleElectricityDualAxisData(w, req.Granularity, req.Year, invoiceMonthly, utilityMonthly), true
+	return assembleCumulativeFromAmounts(w, gran, req.Year, cur, prev), true
 }
 
-// isElectricityYearMonth 判断 YYYY-MM（月份 01–12）。
-func isElectricityYearMonth(v string) bool {
+// isCumulativeYearMonth 判断 YYYY-MM（月份 01–12）。
+func isCumulativeYearMonth(v string) bool {
 	if len(v) != 7 || v[4] != '-' {
 		return false
 	}

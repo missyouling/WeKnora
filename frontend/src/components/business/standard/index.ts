@@ -166,7 +166,7 @@ export { default as BlueprintRenderer } from '../analytics/BlueprintRenderer.vue
 /** 六个标准分析积木（单一职责，只吃数据、只抛事件）。 */
 export { default as PeriodCompareWidget } from '../analytics/widgets/PeriodCompareWidget.vue'
 export { default as MultiSeriesTrendWidget } from '../analytics/widgets/MultiSeriesTrendWidget.vue'
-export { default as DualAxisMetricWidget } from '../analytics/widgets/DualAxisMetricWidget.vue'
+export { default as CumulativeCompareWidget } from '../analytics/widgets/CumulativeCompareWidget.vue'
 export { default as DimensionRankWidget } from '../analytics/widgets/DimensionRankWidget.vue'
 export { default as BreakdownDonutWidget } from '../analytics/widgets/BreakdownDonutWidget.vue'
 export { default as LinkedCompareTableWidget } from '../analytics/widgets/LinkedCompareTableWidget.vue'

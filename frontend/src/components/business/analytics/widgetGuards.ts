@@ -21,8 +21,9 @@ export function isWidgetEmpty(widget: BlueprintWidget, data: AnalyticsWidgetData
   if (!data) return true
   switch (widget.type) {
     case 'period_compare':
-    case 'dual_axis_metric':
       return !hasPositive(data.current)
+    case 'cumulative_compare':
+      return !hasPositive(data.cum_current)
     case 'multi_series_trend':
       return !(data.series || []).some((s) => hasPositive(s.values))
     case 'dimension_rank':

@@ -39,11 +39,11 @@ export type AnalyticsBasis = 'total' | 'amount'
 /** 12 列栅格的 4 个对称槽位。 */
 export type BlueprintSlot = 'primary_12' | 'table_12' | 'aux_left_6' | 'aux_right_6'
 
-/** 6 种受控积木类型。 */
+/** 6 种受控积木类型（第 117-B12.7 轮：dual_axis_metric 下线，替换为 cumulative_compare）。 */
 export type BlueprintWidgetType =
   | 'period_compare'
   | 'multi_series_trend'
-  | 'dual_axis_metric'
+  | 'cumulative_compare'
   | 'dimension_rank'
   | 'breakdown_donut'
   | 'linked_compare_table'
@@ -84,12 +84,6 @@ export interface ExcludeTopOption {
   label: string
 }
 
-/** 双轴图指标配置。 */
-export interface DualAxisSpec {
-  left_metric: string
-  right_metric: string
-}
-
 /** 蓝图里的一个积木。 */
 export interface BlueprintWidget {
   id: string
@@ -101,7 +95,6 @@ export interface BlueprintWidget {
   top_n?: number
   show_mean_line?: boolean
   exclude_top_option?: ExcludeTopOption
-  dual_axis?: DualAxisSpec
   table_mode?: 'period' | 'category' | 'dimension_matrix'
   drill_dimension?: string
 }
@@ -165,8 +158,6 @@ export interface AnalyticsTableRow {
   yoy_pct: number | null
   mom_pct: number | null
   count: number
-  quantity?: number
-  avg_unit_price?: number
   /** 本行金额占当前视角总计的百分比（0~100，后端算，前端不重算）。 */
   share_pct?: number
   /** 动态拆分列的行内取值（与 breakdown_columns 同序）。 */
@@ -206,8 +197,11 @@ export interface AnalyticsWidgetData {
   mom_pct?: (number | null)[]
   mean_value?: number | null
   series?: AnalyticsSeries[]
-  quantity?: number[]
-  avg_unit_price?: number[]
+  /** 年度累计支出对比（第 117-B12.7 轮）：未来空期为 null（折线自然断开）。 */
+  cum_current?: (number | null)[]
+  cum_previous?: (number | null)[]
+  cum_delta?: (number | null)[]
+  cum_yoy_pct?: (number | null)[]
   rank_items?: AnalyticsRankItem[]
   cr5_ratio?: number | null
   breakdown?: AnalyticsRankItem[]
@@ -527,7 +521,7 @@ export function widgetTypeLabel(t: string): string {
   const map: Record<string, string> = {
     period_compare: '分期同比',
     multi_series_trend: '多对象走势',
-    dual_axis_metric: '量价双轴',
+    cumulative_compare: '年度累计对比',
     dimension_rank: '维度排行',
     breakdown_donut: '构成环形',
     linked_compare_table: '联动对比表',

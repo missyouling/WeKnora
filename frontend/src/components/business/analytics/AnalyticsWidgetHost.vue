@@ -22,9 +22,9 @@
       :widget-id="spec.id" :data="payload" :hover-index="hoverIndex"
       @hover="(i) => emit('hover', i)" @leave="emit('leave')"
     />
-    <DualAxisMetricWidget
-      v-else-if="spec.type === 'dual_axis_metric'"
-      :widget-id="spec.id" :data="payload" :right-metric="rightMetric" :hover-index="hoverIndex"
+    <CumulativeCompareWidget
+      v-else-if="spec.type === 'cumulative_compare'"
+      :widget-id="spec.id" :data="payload" :hover-index="hoverIndex"
       @hover="(i) => emit('hover', i)" @leave="emit('leave')"
     />
     <DimensionRankWidget
@@ -55,7 +55,7 @@ import type {
 } from '@/api/invoice-analytics'
 import PeriodCompareWidget from './widgets/PeriodCompareWidget.vue'
 import MultiSeriesTrendWidget from './widgets/MultiSeriesTrendWidget.vue'
-import DualAxisMetricWidget from './widgets/DualAxisMetricWidget.vue'
+import CumulativeCompareWidget from './widgets/CumulativeCompareWidget.vue'
 import DimensionRankWidget from './widgets/DimensionRankWidget.vue'
 import BreakdownDonutWidget from './widgets/BreakdownDonutWidget.vue'
 import LinkedCompareTableWidget from './widgets/LinkedCompareTableWidget.vue'
@@ -72,11 +72,9 @@ const props = withDefaults(defineProps<{
   data: AnalyticsWidgetData | null
   showPrevYear?: boolean
   hoverIndex?: number
-  rightMetric?: 'quantity' | 'avg_unit_price' | 'count'
 }>(), {
   showPrevYear: true,
   hoverIndex: -1,
-  rightMetric: 'quantity',
 })
 
 const emit = defineEmits<{

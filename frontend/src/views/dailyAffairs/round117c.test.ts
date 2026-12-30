@@ -81,7 +81,7 @@ test('R117C-4 积木分发器覆盖全部 6 种积木（问数条已下线，分
   // 断言跟着改到 `spec.type`，语义不变（仍要求覆盖全部 6 种积木）。
   assert.match(HOST, /spec\.type === 'period_compare'/, '分发器必须覆盖全部 6 种积木')
   for (const t of [
-    'multi_series_trend', 'dual_axis_metric', 'dimension_rank',
+    'multi_series_trend', 'cumulative_compare', 'dimension_rank',
     'breakdown_donut', 'linked_compare_table',
   ]) {
     assert.ok(HOST.includes(t), `分发器缺少 ${t}`)
@@ -216,8 +216,14 @@ test('R117C-16 六种积木都能摊平成表且零 NaN/undefined', () => {
       data: { breakdown: [{ name: '电费发票', amount: 100, ratio: 60, count: 2 }] },
     },
     {
-      spec: { type: 'dual_axis_metric', title: '双轴' },
-      data: { labels: ['1月'], current: [10], quantity: [5], avg_unit_price: [2] },
+      spec: { type: 'cumulative_compare', title: '年度累计支出对比' },
+      data: {
+        labels: ['1月', '2月', '3月'],
+        cum_current: [100, 250, null],
+        cum_previous: [90, 220, 300],
+        cum_delta: [10, 30, null],
+        cum_yoy_pct: [11.1, 13.6, null],
+      },
     },
     {
       spec: { type: 'multi_series_trend', title: '走势' },

@@ -72,12 +72,12 @@
               <span class="bp__toggle-label">数值</span>
             </label>
             <label
-              v-else-if="card.view.widget.type === 'dual_axis_metric'"
-              class="bp__toggle" data-analytics-dual-value-toggle
-              role="switch" :aria-checked="showDualValueLabel ? 'true' : 'false'"
-              title="在柱体与折线关键点显示数值"
+              v-else-if="card.view.widget.type === 'cumulative_compare'"
+              class="bp__toggle" data-analytics-cumulative-value-toggle
+              role="switch" :aria-checked="showCumulativeValueLabel ? 'true' : 'false'"
+              title="在折线节点显示累计金额"
             >
-              <t-switch :value="showDualValueLabel" size="small" @change="onToggleDualValueLabel" />
+              <t-switch :value="showCumulativeValueLabel" size="small" @change="onToggleCumulativeValueLabel" />
               <span class="bp__toggle-label">数值</span>
             </label>
             <!--
@@ -104,11 +104,10 @@
             :show-value-label="showValueLabel" :year="year"
             @hover="onHover" @leave="emit('leave')" @select="onSelectPeriod"
           />
-          <DualAxisMetricWidget
-            v-else-if="card.view.widget.type === 'dual_axis_metric'"
+          <CumulativeCompareWidget
+            v-else-if="card.view.widget.type === 'cumulative_compare'"
             :widget-id="card.view.widget.id" :data="asPeriod(card.view)"
-            :right-metric="rightMetricOf(card.view)" :hover-index="hoverIndex"
-            :show-value-label="showDualValueLabel" :category="scopeCategory" :year="year"
+            :show-value-label="showCumulativeValueLabel" :hover-index="hoverIndex" :year="year"
             @hover="onHover" @leave="emit('leave')"
           />
           <MultiSeriesTrendWidget
@@ -255,7 +254,7 @@ import type { AnalyticsWidgetView } from './useAnalyticsWorkspace'
 import { isDeadRing, isWidgetEmpty } from './widgetGuards'
 import PeriodCompareWidget from './widgets/PeriodCompareWidget.vue'
 import MultiSeriesTrendWidget from './widgets/MultiSeriesTrendWidget.vue'
-import DualAxisMetricWidget from './widgets/DualAxisMetricWidget.vue'
+import CumulativeCompareWidget from './widgets/CumulativeCompareWidget.vue'
 import DimensionRankWidget from './widgets/DimensionRankWidget.vue'
 import BreakdownDonutWidget from './widgets/BreakdownDonutWidget.vue'
 import LinkedCompareTableWidget from './widgets/LinkedCompareTableWidget.vue'
@@ -513,7 +512,6 @@ const primaryTitle = computed(() => {
 const primaryMeta = computed(() => {
   const view = primary.value
   if (!view) return '元'
-  if (view.widget.type === 'dual_axis_metric') return `元 · 右轴${dualAxisUnit.value}`
   if (view.widget.type === 'multi_series_trend') return '元'
   const base = props.showPrevYear ? '元 · 灰柱为去年同期' : '元'
   // 第 117-B12.1 轮：分析归属月统一按「所属期」（全分类默认取开票前一月），
@@ -551,7 +549,7 @@ function auxTitle(view: AnalyticsWidgetView): string {
     if (dim === 'plate_no') return '车牌占比'
     return '分类占比'
   }
-  if (view.widget.type === 'dual_axis_metric') return dualAxisTitle.value
+  if (view.widget.type === 'cumulative_compare') return '年度累计支出对比'
   if (view.widget.type === 'multi_series_trend') {
     return dim === 'plate_no' ? '车牌通行费' : '多对象走势'
   }
@@ -588,30 +586,10 @@ const utilityAccrualHint = computed(() => /^(电费发票|水费发票|气费发
 const excludeVisible = computed(() => !!props.excludeOption && !scopeCategory.value)
 
 /**
- * 双轴图标题：按计量语义映射，绝不写死「电量与均价」。
- *
- * 旧版四张辅助卡统一叫「电量与均价」，于是在油费视角显示「电量」——
- * 油费根本没有电量。标题必须说该视角自己的计量对象。
+ * 年度累计支出对比副标题（第 117-B12.7 轮定版）：
+ * 明确单位、两条线的语义与归属口径（按所属期）。
  */
-const dualAxisTitle = computed(() => {
-  const c = scopeCategory.value
-  if (/电费/.test(c)) return '电量与金额'
-  if (/油费/.test(c)) return '油量与金额'
-  if (/水费|气费/.test(c)) return '用量与金额'
-  if (/快递|办公|电话|收据/.test(c)) return '数量与金额'
-  // 整卡（能耗 / 其它票据 / 全局）：卡内混合多种计量，用中性词
-  return '用量与金额'
-})
-
-/** 双轴右轴的单位语义（与标题同源）。 */
-const dualAxisUnit = computed(() => {
-  const c = scopeCategory.value
-  if (/电费/.test(c)) return '用电量'
-  if (/油费/.test(c)) return '加油量'
-  if (/水费|气费/.test(c)) return '用量'
-  if (/快递|办公|电话|收据/.test(c)) return '数量'
-  return '用量'
-})
+const cumulativeMeta = '元 · 实线本年累计 / 灰虚线去年同期 · 按所属期'
 
 /** 辅助卡说明：集中度写成「前5占 91.8%」（不出现 CR5）。 */
 function auxMeta(view: AnalyticsWidgetView): string {
@@ -620,7 +598,7 @@ function auxMeta(view: AnalyticsWidgetView): string {
     if (share !== null) return `前5占 ${share.toFixed(1)}%`
     return '元'
   }
-  if (view.widget.type === 'dual_axis_metric') return `元 · 右轴${dualAxisUnit.value}`
+  if (view.widget.type === 'cumulative_compare') return cumulativeMeta
   return '元'
 }
 
@@ -651,12 +629,6 @@ function asTable(view: AnalyticsWidgetView): AnalyticsWidgetData {
 
 function tableModeOf(view: AnalyticsWidgetView): 'period' | 'category' | 'dimension_matrix' {
   return view.widget.table_mode || 'period'
-}
-
-function rightMetricOf(view: AnalyticsWidgetView): 'quantity' | 'avg_unit_price' | 'count' {
-  const m = view.widget.dual_axis?.right_metric
-  if (m === 'avg_unit_price' || m === 'count') return m
-  return 'quantity'
 }
 
 /**
@@ -705,11 +677,11 @@ function onToggleValueLabel(v: any) {
   showValueLabel.value = !!v
 }
 
-/** 双轴图「数值」开关（第 117-B9 轮，默认关闭）。 */
-const showDualValueLabel = ref(false)
+/** 年度累计支出对比「数值」开关（第 117-B12.7 轮，默认关闭，与左图一致）。 */
+const showCumulativeValueLabel = ref(false)
 
-function onToggleDualValueLabel(v: any) {
-  showDualValueLabel.value = !!v
+function onToggleCumulativeValueLabel(v: any) {
+  showCumulativeValueLabel.value = !!v
 }
 
 function onHover(index: number) {

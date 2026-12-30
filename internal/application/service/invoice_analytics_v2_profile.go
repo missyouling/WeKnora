@@ -414,22 +414,16 @@ func BuildRuleBlueprint(p AnalyticsScopeProfile) types.AnalyticsBlueprint {
 		}
 	}
 
-	// 右辅助位优先级（第 117-A 轮修正）：
-	//   **有量价语义 → 双轴优先；否则车牌多折线；否则供应商排行**。
+	// 右辅助位优先级（第 117-B12.7 轮）：
+	//   ① 通行费视角 → 车牌多折线（保持不变）；
+	//   ② 其余全部视角 → 年度累计支出对比（cumulative_compare）。
 	//
-	// 判据是「该视角是否真的有 qty/price 语义」，而不是「有没有车牌」：
-	//   · 电费/水费/气费/油费：明细里有用量与单价 → 双轴图信息量最高
-	//     （能看出「单价涨了还是用量涨了」），必须优先；
-	//   · 通行费：`items` 里没有 qty/price 的概念（一次通行一个金额），
-	//     但 `plate_no` 维度信息量极高 → 车牌多折线优先。
-	// 旧实现一律让车牌优先，导致电费视角丢掉了最有价值的量价双轴。
+	// 为什么下线双轴：原「用量与金额 / 电量与金额」依赖发票明细 items.qty 或
+	// 能耗管理市电账单，口径复杂且部分为估算；发票分析已统一为纯财务金额口径，
+	// 右 6 列统一用「本年累计 vs 去年同期累计」回答「今年比去年花得多还是少」。
+	// 多供应商视角的左 6 列仍是「供应商排行」（保持不变）。
 	rightFilled := false
-	// ① 通行费视角 → 车牌多折线优先。
-	//
-	// 判据必须是**分类名**而不是「plate 基数 ≥ 2」：
-	// 实测电费票据里也有一小部分带 plate 字段（如充电桩电费），
-	// 只看基数会让电费视角误抢车牌图、丢掉最有价值的量价双轴。
-	// 「是否通行费」才是「车牌是本视角核心维度」的准确信号。
+	// ① 通行费视角 → 车牌多折线优先（判据必须是分类名：电费票据也可能带 plate）。
 	isToll := p.Category == "通行费发票" || p.CardID == "invoice-card-toll"
 	if isToll && p.PlateCardinality >= 2 {
 		bp.Widgets = append(bp.Widgets, types.BlueprintWidget{
@@ -438,15 +432,11 @@ func BuildRuleBlueprint(p AnalyticsScopeProfile) types.AnalyticsBlueprint {
 		})
 		rightFilled = true
 	}
-	// ② 有量价语义 → 双轴（电费/水费/气费/油费的核心看点）。
-	if !rightFilled && (p.HasItemsQuantity || p.HasItemsPrice) {
-		spec := &types.DualAxisSpec{LeftMetric: "total_amount", RightMetric: "quantity"}
-		if !p.HasItemsQuantity && p.HasItemsPrice {
-			spec.RightMetric = "avg_unit_price"
-		}
+	// ② 其余视角 → 年度累计支出对比（YTD）。
+	if !rightFilled {
 		bp.Widgets = append(bp.Widgets, types.BlueprintWidget{
-			ID: "w_aux_dual", Type: types.WidgetTypeDualAxis,
-			Slot: types.SlotAuxRight6, Title: "金额与用量双轴", DualAxis: spec,
+			ID: "w_aux_cumulative", Type: types.WidgetTypeCumulativeCompare,
+			Slot: types.SlotAuxRight6, Title: "年度累计支出对比",
 		})
 		rightFilled = true
 	}
@@ -515,10 +505,8 @@ func ruleRecommendedQuestions(p AnalyticsScopeProfile) []string {
 	}
 	if p.SellerCardinality >= 2 {
 		out = append(out, fmt.Sprintf("%s的供应商集中度如何？前 5 家占了多少？", name))
-	} else if p.HasItemsQuantity {
-		out = append(out, fmt.Sprintf("%s的用量与金额是否同步变化？单价有无上涨？", name))
 	} else {
-		out = append(out, fmt.Sprintf("%s有哪些异常票据需要复核？", name))
+		out = append(out, fmt.Sprintf("%s的年度累计支出与去年同期相比如何？", name))
 	}
 	return out
 }

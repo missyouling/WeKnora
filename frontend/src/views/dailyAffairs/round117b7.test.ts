@@ -27,7 +27,7 @@ const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue
 const TABLE = read('../../components/business/analytics/widgets/LinkedCompareTableWidget.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
 const PERIOD = read('../../components/business/analytics/widgets/PeriodCompareWidget.vue')
-const DUAL = read('../../components/business/analytics/widgets/DualAxisMetricWidget.vue')
+const CUM = read('../../components/business/analytics/widgets/CumulativeCompareWidget.vue')
 const SERIES = read('../../components/business/analytics/widgets/MultiSeriesTrendWidget.vue')
 const STD_INDEX = read('../../components/business/standard/index.ts')
 
@@ -226,10 +226,10 @@ test('R117B7-11 环形图：浮窗关闭 + 半径放大 + 表头三列', () => {
 // ⑧ 柱图去掉十字横线 / Y 轴蓝块
 // ---------------------------------------------------------------------------
 
-test('R117B7-12 柱图/双轴/多序列：axisPointer 不再 cross，Y 轴指针关闭', () => {
+test('R117B7-12 柱图/年度累计/多序列：axisPointer 不再 cross，Y 轴指针关闭', () => {
   for (const [name, src, want] of [
     ['PeriodCompare', PERIOD, 'shadow'],
-    ['DualAxis', DUAL, 'shadow'],
+    ['CumulativeCompare', CUM, 'line'],
     ['MultiSeries', SERIES, 'line'],
   ] as const) {
     assert.ok(!/type:\s*'cross'/.test(stripComments(src)), `${name} 不得再用 cross 十字准星`)

@@ -24,7 +24,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -92,9 +91,14 @@ type AnalyticsWidgetData struct {
 	MeanValue *float64 `json:"mean_value,omitempty"`
 	// 多序列（multi_series_trend）
 	Series []AnalyticsSeries `json:"series,omitempty"`
-	// 双轴（dual_axis_metric）
-	Quantity      []float64 `json:"quantity,omitempty"`
-	AvgUnitPrice  []float64 `json:"avg_unit_price,omitempty"`
+	// 年度累计支出对比（cumulative_compare，第 117-B12.7 轮）
+	//
+	// 未来空期（本年最后一个有金额的期之后）cum_current / cum_delta / cum_yoy_pct
+	// 返回 null（JSON null → 折线自然断开，不把累计画成水平直线）。
+	CumCurrent  []*float64 `json:"cum_current,omitempty"`
+	CumPrevious []*float64 `json:"cum_previous,omitempty"`
+	CumDelta    []*float64 `json:"cum_delta,omitempty"`
+	CumYoyPct   []*float64 `json:"cum_yoy_pct,omitempty"`
 	// 排行（dimension_rank）
 	RankItems []AnalyticsRankItem `json:"rank_items,omitempty"`
 	CR5Ratio  *float64           `json:"cr5_ratio,omitempty"`
@@ -142,8 +146,6 @@ type AnalyticsTableRow struct {
 	YoYPct         *float64 `json:"yoy_pct"`
 	MoMPct         *float64 `json:"mom_pct"`
 	Count          int      `json:"count"`
-	Quantity       float64  `json:"quantity,omitempty"`
-	AvgUnitPrice   float64  `json:"avg_unit_price,omitempty"`
 	// SharePct 本行金额占当前视角总计的百分比（0~100，第 117-B4 轮新增）。
 	//
 	// 为什么由后端算：占比的分母是「当前视角 + 当前口径 + 当前剔除条件」下的总计，
@@ -515,14 +517,6 @@ func sortRankItems(items []AnalyticsRankItem) {
 // analyticsRound 保留两位小数（与既有 analytics 一致）。
 func analyticsRound(v float64) float64 {
 	return float64(int64(v*100+0.5*sign(v))) / 100
-}
-
-// analyticsRound4 四舍五入到 4 位小数（第 117-B12.6 轮：电费综合均价 元/kWh）。
-//
-// 均价（约 0.73 元/kWh）如果用 analyticsRound 的 2 位小数会变成 0.73，
-// 与「0.7341」差一个数量级的信息；均价必须保留 4 位。
-func analyticsRound4(v float64) float64 {
-	return math.Round(v*10000) / 10000
 }
 
 // sign 返回浮点符号（用于四舍五入）。

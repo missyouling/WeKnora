@@ -156,17 +156,13 @@ test('R117B3-8 「不含电费」只在包含电费的视角出现', () => {
     '剔除分类不在本视角时必须隐藏开关')
 })
 
-test('R117B3-9 双轴图标题按计量语义映射，禁止写死「电量与均价」', () => {
+test('R117B3-9 双轴图已下线：右 6 列统一替换为年度累计支出对比', () => {
   const code = stripComments(RENDERER)
-  assert.ok(!/电量与均价/.test(code), '不得再写死「电量与均价」')
-  assert.match(code, /dualAxisTitle/, '必须有 dualAxisTitle 映射')
-  assert.match(code, /电量与金额/, '电费视角必须叫「电量与金额」')
-  assert.match(code, /油量与金额/, '油费视角必须叫「油量与金额」')
-  assert.match(code, /数量与金额/, '快递等计件分类必须叫「数量与金额」')
-  // 右轴单位同源
-  assert.match(code, /dualAxisUnit/, '右轴单位必须与标题同源')
-  assert.match(code, /用电量/, '电费右轴必须是「用电量」')
-  assert.match(code, /加油量/, '油费右轴必须是「加油量」')
+  assert.ok(!/dualAxisTitle|dualAxisUnit|电量与金额|用量与金额|电量与均价/.test(code),
+    '渲染器不得残留双轴标题/单位映射')
+  assert.match(RENDERER, /年度累计支出对比/, '辅助卡必须是年度累计支出对比')
+  assert.match(RENDERER, /实线本年累计 \/ 灰虚线去年同期 · 按所属期/, '副标题必须为口径定版文案')
+  assert.match(RENDERER, /CumulativeCompareWidget/, '必须渲染 CumulativeCompareWidget')
 })
 
 test('R117B3-10 供应商排行重名时回退完整名称', () => {

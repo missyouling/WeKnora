@@ -48,7 +48,10 @@ type AnalyticsBlueprint struct {
 const (
 	WidgetTypePeriodCompare  = "period_compare"   // 分期同比并列柱 + 增幅折线
 	WidgetTypeMultiSeries    = "multi_series_trend" // 多对象分期走势对比
-	WidgetTypeDualAxis       = "dual_axis_metric"  // 量价/双指标双轴
+	// WidgetTypeCumulativeCompare 年度累计支出对比（YTD，第 117-B12.7 轮替代双轴图）。
+	WidgetTypeCumulativeCompare = "cumulative_compare"
+	// WidgetTypeDualAxis 已下线（第 117-B12.7 轮全面停用），仅保留常量兼容旧数据识别。
+	WidgetTypeDualAxis       = "dual_axis_metric"
 	WidgetTypeDimensionRank  = "dimension_rank"    // 维度横向进度排行 + CR5
 	WidgetTypeBreakdownDonut = "breakdown_donut"   // 构成环形 + 右侧排行
 	WidgetTypeLinkedTable    = "linked_compare_table" // 与主图双向联动的对比表
@@ -85,8 +88,6 @@ type BlueprintWidget struct {
 	ShowMeanLine bool `json:"show_mean_line,omitempty"`
 	// ExcludeTopOption 当单一分类占比过高时提供的「剔除该分类」开关。
 	ExcludeTopOption *ExcludeTopOption `json:"exclude_top_option,omitempty"`
-	// DualAxis 双轴图的指标配置（左轴金额 / 右轴数量或均价）。
-	DualAxis *DualAxisSpec `json:"dual_axis,omitempty"`
 	// TableMode linked_compare_table 的模式：period | category | dimension_matrix。
 	TableMode string `json:"table_mode,omitempty"`
 	// DrillDimension 表格行内展开原始票据时使用的维度。
@@ -97,14 +98,6 @@ type BlueprintWidget struct {
 type ExcludeTopOption struct {
 	Category string `json:"category"`
 	Label    string `json:"label"`
-}
-
-// DualAxisSpec 双轴图配置。
-type DualAxisSpec struct {
-	// LeftMetric 左轴指标（固定 total_amount / amount）。
-	LeftMetric string `json:"left_metric"`
-	// RightMetric 右轴指标：quantity（明细数量/电量）| avg_unit_price（加权均价）| count（票数）。
-	RightMetric string `json:"right_metric"`
 }
 
 // AnalyticsBlueprintRecord 是 da_analytics_blueprints 的持久化行。

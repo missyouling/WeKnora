@@ -51,7 +51,6 @@
           <AnalyticsWidgetHost
             :widget="view.widget" :data="asData(view)"
             :show-prev-year="showPrevYear" :hover-index="hoverIndex"
-            :right-metric="rightMetricOf(view)"
             @hover="(idx) => emit('hover', idx)" @leave="emit('leave')"
             @open-row="(row: AnalyticsTableRow) => emit('open-row', row)"
             @select-row="(row: AnalyticsTableRow) => emit('select-category', row.label)"
@@ -126,13 +125,10 @@ function metaOf(view: AnalyticsWidgetView): string {
     if (share !== null) return `前5占 ${share.toFixed(1)}%`
     return '元'
   }
+  if (view.widget.type === 'cumulative_compare') {
+    return '元 · 实线本年累计 / 灰虚线去年同期 · 按所属期'
+  }
   return '元'
-}
-
-function rightMetricOf(view: AnalyticsWidgetView): 'quantity' | 'avg_unit_price' | 'count' {
-  const m = view.widget.dual_axis?.right_metric
-  if (m === 'avg_unit_price' || m === 'count') return m
-  return 'quantity'
 }
 </script>
 

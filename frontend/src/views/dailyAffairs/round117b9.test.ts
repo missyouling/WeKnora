@@ -4,8 +4,8 @@
 //   ① 工具栏上提到大卡下方、顺序 粒度→年份→视角→同比、灰底容器左对齐
 //   ② 历史记录卡正常态恢复默认品牌绿（不再挂 is-ok-surface）
 //   ③ 4 张 KPI 统一模板：60px + 4px 缓冲、同比箭头语义色、0 项+正常微标
-//   ④ 柱图本期/去年同期双系列同步数值标签 + 双轴图数值开关
-//   ⑤ 精细 Tooltip：金额带「元」/同比箭头与差额 / 用量单位与综合均价
+//   ④ 柱图本期/去年同期双系列同步数值标签 + 年度累计图数值开关（第 117-B12.7 替代双轴）
+//   ⑤ 精细 Tooltip：金额带「元」/同比箭头与差额 / 累计对比同比与超支节省语义
 //   ⑥ 环形图引线标签（42%/62% + 16/22/smooth 0.15 + 富文本）
 //   ⑦ 表格条件冻结首列（仅横向溢出时 fixed + 右侧分隔线）
 //   ⑧ 单分类分期对比：左 42% 占比环 + 右 58% 紧凑五列表（含占比）
@@ -24,7 +24,7 @@ const FILTER = read('../../components/business/analytics/AnalyticsFilterBar.vue'
 const STRIP = read('../../components/business/analytics/AnalyticsMetricStrip.vue')
 const RENDERER = read('../../components/business/analytics/BlueprintRenderer.vue')
 const PERIOD = read('../../components/business/analytics/widgets/PeriodCompareWidget.vue')
-const DUAL = read('../../components/business/analytics/widgets/DualAxisMetricWidget.vue')
+const CUM = read('../../components/business/analytics/widgets/CumulativeCompareWidget.vue')
 const DONUT = read('../../components/business/analytics/widgets/BreakdownDonutWidget.vue')
 const TABLE = read('../../components/business/analytics/widgets/LinkedCompareTableWidget.vue')
 const MGMT = read('./InvoiceManagement.vue')
@@ -126,20 +126,20 @@ test('R117B9-4 4 张 KPI 小卡统一模板：60px + 4px 缓冲 + 同比箭头�
 // ④ 数值标签：本期+去年双系列 & 双轴图开关
 // ---------------------------------------------------------------------------
 
-test('R117B9-5 柱图双系列同步数值标签；双轴图补数值开关（默认关闭）', () => {
+test('R117B9-5 柱图双系列同步数值标签；年度累计图补数值开关（默认关闭）', () => {
   // PeriodCompare：本期与去年同期都调用 valueLabelConfig
   const calls = (stripComments(PERIOD).match(/label:\s*valueLabelConfig\(p\.text,\s*labels\.length\)/g) || []).length
   assert.equal(calls, 2, `本期与去年同期两个柱状系列都必须挂数值标签，实际 ${calls}`)
   assert.match(PERIOD, /fontSize:\s*10/, '数值标签必须 10px 紧凑字号')
   assert.match(PERIOD, /rotate:\s*vertical \? 90 : 0/, '≥8 根柱必须旋转避让双柱标签')
-  // 双轴图
-  assert.match(DUAL, /showValueLabel\?: boolean/, '双轴图必须有数值标签 prop')
-  assert.match(DUAL, /showValueLabel:\s*false/, '双轴图数值开关默认关闭')
-  assert.match(DUAL, /label:\s*showLabel/, '双轴柱体与折线都必须受数值开关控制')
-  // 渲染器给双轴图提供独立开关
-  assert.match(RENDERER, /data-analytics-dual-value-toggle/, '双轴图卡片头必须有数值开关锚点')
-  assert.match(RENDERER, /:show-value-label="showDualValueLabel"/, '必须把开关传给双轴图')
-  assert.match(RENDERER, /const showDualValueLabel = ref\(false\)/, '双轴图开关默认关闭')
+  // 年度累计支出对比（第 117-B12.7 轮替代双轴）
+  assert.match(CUM, /showValueLabel\?: boolean/, '年度累计图必须有数值标签 prop')
+  assert.match(CUM, /showValueLabel:\s*false/, '年度累计图数值开关默认关闭')
+  assert.match(CUM, /label:\s*valueLabel\(/, '两条折线都必须受数值开关控制')
+  // 渲染器给年度累计图提供独立开关
+  assert.match(RENDERER, /data-analytics-cumulative-value-toggle/, '年度累计卡片头必须有数值开关锚点')
+  assert.match(RENDERER, /:show-value-label="showCumulativeValueLabel"/, '必须把开关传给年度累计图')
+  assert.match(RENDERER, /const showCumulativeValueLabel = ref\(false\)/, '年度累计开关默认关闭')
 })
 
 // ---------------------------------------------------------------------------
@@ -157,21 +157,20 @@ test('R117B9-6 分期柱图 Tooltip：年份期间 + 精确金额（元）+ 同�
   assert.match(code, /同比变化：--/, '去年同期为 0 时显示 --')
 })
 
-test('R117B9-7 双轴 Tooltip：金额带元、用量按视角语义单位、单一计量补综合均价', () => {
-  const code = stripComments(DUAL)
-  assert.match(code, /金额：¥\$\{fmtExact\(amt\)\} 元/, '金额行必须带货币与「元」')
-  // 视角单位映射
-  for (const unit of ['kWh', '升', '吨', 'm³', '单位']) {
-    assert.ok(DUAL.includes(unit), `用量单位映射缺少 ${unit}`)
-  }
-  // 第 117-B12.6 轮：用量改为整数千分位（kWh 不再带 .00），且无用量时显示 —（不出现 Infinity/NaN）
-  assert.match(DUAL, /用量：\$\{hasQty \? fmtQty\(rv\) : '—'\} \$\{right\.unit\}/, '用量行必须带语义单位，无用量显示 —')
-  assert.match(DUAL, /综合均价：¥\$\{\(amt \/ rv\)\.toFixed\(4\)\} 元\/\$\{right\.unit\}/, '综合均价必须 4 位小数 + 元/单位')
-  assert.match(DUAL, /const hasQty = Number\.isFinite\(rv\) && rv > 0/, '必须先判定用量 > 0')
-  assert.match(DUAL, /isSingleMetering\.value\)/, '单一计量视角补综合均价（无用量时也显示 — 占位）')
-  assert.match(DUAL, /综合均价：— 元\/\$\{right\.unit\}/, '无用量时综合均价必须优雅显示 —')
-  assert.match(DUAL, /\^\(电费发票\|水费发票\|气费发票\|油费发票\)\$/, '单一计量视角限定电/水/气/油')
-  assert.match(RENDERER, /:category="scopeCategory"/, '渲染器必须把视角分类传给双轴图')
+test('R117B9-7 年度累计 Tooltip：本年累计 / 去年同期累计 / 累计变化箭头与语义色', () => {
+  const code = stripComments(CUM)
+  assert.match(code, /截至该期本年累计：¥\$\{fmtExact\(cur\)\} 元/, '本年累计必须带精确金额与「元」')
+  assert.match(code, /去年同期累计：¥\$\{fmtExact\(prevVal\)\} 元/, '去年同期累计必须带精确金额与「元」')
+  assert.match(code, /const up = delta > 0/, '累计变化必须按正负判方向')
+  assert.match(code, /const arrow = up \? '↑' : '↓'/, '累计变化必须带上下箭头')
+  assert.match(code, /const verb = up \? '超支' : '节省'/, '必须带超支/节省语义')
+  assert.match(code, /Math\.abs\(pv\)\.toFixed\(1\)/, '累计同比百分比保留 1 位小数')
+  assert.match(code, /累计变化：\$\{arrow\} \$\{verb\}/, '累计变化行必须带箭头与语义')
+  // 禁用 cross 十字线；无去年同期数据时不渲染灰线
+  assert.match(code, /axisPointer: \{ type: 'line' \}/, 'axisPointer 必须为 line（禁 cross）')
+  assert.match(code, /confine: true/, 'Tooltip 必须 confine 在图表内')
+  assert.match(code, /if \(hasPrev\.value\)/, '无去年同期数据时灰线不得干扰主线')
+  assert.ok(!/kWh|吨|用量与金额|电量与金额/.test(code), '年度累计图不得残留用量/电量语义')
 })
 
 // ---------------------------------------------------------------------------

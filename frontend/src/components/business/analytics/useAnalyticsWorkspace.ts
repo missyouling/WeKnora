@@ -70,7 +70,7 @@ const EMPTY_COUNTS: AnalyticsExceptionCounts = {
 const SLOT_FALLBACK: Record<string, 'primary_12' | 'table_12' | 'aux_left_6' | 'aux_right_6'> = {
   period_compare: 'primary_12',
   linked_compare_table: 'table_12',
-  dual_axis_metric: 'aux_left_6',
+  cumulative_compare: 'aux_right_6',
   multi_series_trend: 'aux_right_6',
   dimension_rank: 'aux_left_6',
   breakdown_donut: 'aux_right_6',

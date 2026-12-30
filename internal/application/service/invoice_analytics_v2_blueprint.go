@@ -49,6 +49,16 @@ func (s *InvoiceAnalyticsService) EnsureBlueprintSchema(ctx context.Context) {
 	}
 	if err := s.db.WithContext(ctx).AutoMigrate(&types.AnalyticsBlueprintRecord{}); err != nil {
 		logger.Warnf(ctx, "ensure da_analytics_blueprints schema failed: %v", err)
+		return
+	}
+	// 第 117-B12.7 轮：全部下线 dual_axis_metric（用量与金额 / 电量与金额）。
+	// 旧蓝图缓存里仍带 dual_axis_metric 的记录立即失效（清空 schema_hash 触发
+	// 下次进入自动重建为 cumulative_compare）；幂等，重建后不再命中。
+	if err := s.db.WithContext(ctx).Model(&types.AnalyticsBlueprintRecord{}).
+		Where("blueprint_json LIKE ? OR pinned_widgets_json LIKE ?",
+			"%dual_axis_metric%", "%dual_axis_metric%").
+		Update("schema_hash", "").Error; err != nil {
+		logger.Warnf(ctx, "invalidate legacy dual_axis blueprints failed: %v", err)
 	}
 }
 
@@ -202,7 +212,7 @@ func sanitizeBlueprintWith(
 
 	validType := map[string]struct{}{
 		types.WidgetTypePeriodCompare: {}, types.WidgetTypeMultiSeries: {},
-		types.WidgetTypeDualAxis: {}, types.WidgetTypeDimensionRank: {},
+		types.WidgetTypeCumulativeCompare: {}, types.WidgetTypeDimensionRank: {},
 		types.WidgetTypeBreakdownDonut: {}, types.WidgetTypeLinkedTable: {},
 	}
 	validSlot := map[string]struct{}{
@@ -241,20 +251,6 @@ func sanitizeBlueprintWith(
 				if card > 12 {
 					continue
 				}
-			}
-		case types.WidgetTypeDualAxis:
-			// 无量价数据时不画双轴（右轴会是一条全 0 的线）—— 同样只在严格模式判。
-			if strict && !profile.HasItemsQuantity && !profile.HasItemsPrice {
-				continue
-			}
-			if w.DualAxis == nil {
-				w.DualAxis = &types.DualAxisSpec{LeftMetric: "total_amount", RightMetric: "quantity"}
-			}
-			if w.DualAxis.LeftMetric == "" {
-				w.DualAxis.LeftMetric = "total_amount"
-			}
-			if w.DualAxis.RightMetric == "" {
-				w.DualAxis.RightMetric = "quantity"
 			}
 		case types.WidgetTypeMultiSeries:
 			// 多序列至少要有 2 个对象才有对比意义。
@@ -462,7 +458,15 @@ func pinnedFromRecord(rec *types.AnalyticsBlueprintRecord) []types.BlueprintWidg
 	if err := json.Unmarshal([]byte(rec.PinnedWidgetsJSON), &out); err != nil {
 		return nil
 	}
-	return out
+	// 第 117-B12.7 轮：旧固定卡里的 dual_axis 一并剔除（已下线，不再渲染）。
+	kept := out[:0]
+	for _, w := range out {
+		if w.Type == types.WidgetTypeDualAxis {
+			continue
+		}
+		kept = append(kept, w)
+	}
+	return kept
 }
 
 // loadPinnedSpecs 取某视角已固定的分析卡（无记录时返回 nil）。
@@ -491,7 +495,7 @@ func normalizePinnedWidgets(
 	}
 	validType := map[string]struct{}{
 		types.WidgetTypePeriodCompare: {}, types.WidgetTypeMultiSeries: {},
-		types.WidgetTypeDualAxis: {}, types.WidgetTypeDimensionRank: {},
+		types.WidgetTypeCumulativeCompare: {}, types.WidgetTypeDimensionRank: {},
 		types.WidgetTypeBreakdownDonut: {}, types.WidgetTypeLinkedTable: {},
 	}
 	seen := map[string]struct{}{}
