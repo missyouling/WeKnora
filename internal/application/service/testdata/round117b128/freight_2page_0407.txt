@@ -1,0 +1,106 @@
+0|电子发票（增值税专用发票）  
+![](resource://eo88dCPH1OGahwRiSDXNdw)
+
+货物运输服务
+
+![](resource://HnE2cKVezx2e66v3LwDO-A)
+
+发票号码：26127000000163856450
+
+开票日期：2026年04月07日
+
+共2页 第1页
+
+<table>
+<tr><td>购买方信息</td><td colspan="3">名称:重庆星达铜业有限公司统一社会信用代码/纳税人识别号:91500227MA5U54AJ0A</td><td>销售方信息</td><td colspan="3">名称:啦啦(天津)汽车科技有限公司统一社会信用代码/纳税人识别号:91120118MA06URTX41</td></tr>
+<tr><td colspan="2">项目名称</td><td>单位</td><td>数量</td><td>单价</td><td>金额</td><td>税率/征收率</td><td>税额</td></tr>
+
+1|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>36.35</td><td>36.35</td><td>9%</td><td>3.27</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>55.22</td><td>55.22</td><td>9%</td><td>4.97</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>97.44</td><td>97.44</td><td>9%</td><td>8.77</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>104.54</td><td>104.54</td><td>9%</td><td>9.41</td></tr>
+
+2|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>110.77</td><td>110.77</td><td>9%</td><td>9.97</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>134.94</td><td>134.94</td><td>9%</td><td>12.14</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>152.57</td><td>152.57</td><td>9%</td><td>13.73</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>155.25</td><td>155.25</td><td>9%</td><td>13.97</td></tr>
+
+3|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>163.79</td><td>163.79</td><td>9%</td><td>14.74</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>163.85</td><td>163.85</td><td>9%</td><td>14.75</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>189.27</td><td>189.27</td><td>9%</td><td>17.03</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>191.55</td><td>191.55</td><td>9%</td><td>17.24</td></tr>
+
+4|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>224.19</td><td>224.19</td><td>9%</td><td>20.18</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>226.64</td><td>226.64</td><td>9%</td><td>20.40</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>232.14</td><td>232.14</td><td>9%</td><td>20.89</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>237.59</td><td>237.59</td><td>9%</td><td>21.38</td></tr>
+
+5|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>296.98</td><td>296.98</td><td>9%</td><td>26.73</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>300.67</td><td>300.67</td><td>9%</td><td>27.06</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>332.99</td><td>332.99</td><td>9%</td><td>29.97</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>369.34</td><td>369.34</td><td>9%</td><td>33.24</td></tr>
+
+6|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>473.23</td><td>473.23</td><td>9%</td><td>42.59</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>484.16</td><td>484.16</td><td>9%</td><td>43.57</td></tr>
+<tr><td colspan="8">合计 ¥4733.47 ¥426.00</td></tr>
+<tr><td colspan="2">运输工具种类</td><td>运输工具牌号</td><td colspan="2">起运地</td><td colspan="2">到达地</td><td>运输货物名称</td></tr>
+
+7|<tr><td colspan="2">公路运输</td><td>渝AA31895</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆璧山区</td><td>装修建材</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AAP8825</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆大渡口区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AAB9355</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆北碚区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝A1UM29</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆江津区</td><td>其他</td></tr>
+
+8|<tr><td colspan="2">公路运输</td><td>渝AC19C1</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆巴南区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AAJ7526</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆江津区</td><td>物流快递</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝B706WC</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆大足区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AAN8658</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆巴南区</td><td>其他</td></tr>
+
+9|<tr><td colspan="2">公路运输</td><td>渝ABC3416</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆江津区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AAF9639</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆巴南区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ADH5800</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆璧山区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ABV7363</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆市江津区</td><td>其他</td></tr>
+
+10|<tr><td colspan="2">公路运输</td><td>渝ABV7363</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆大足区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝B599MB</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆北碚区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AAU6528</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆渝北区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ABV7363</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆江津区</td><td>其他</td></tr>
+
+11|<tr><td colspan="2">公路运输</td><td>渝AQ528V</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆巴南区</td><td>其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ADH9678</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆荣昌区</td><td>电子产品</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AB18655</td><td colspan="2">重庆璧山区</td><td colspan="2">重庆璧山区</td><td>其他</td></tr></table>
+
+开票人：谢一宽
+
+![](resource://-lChfaLTnBCKvYDrY4pwmQ)
+
+货物运输服务
+
+电子发票  
+![](resource://sMWZZSyJ43aVCR1jpxN4aQ)
+
+发票号码：26127000000163856450
+
+开票日期：2026年04月07日
+
+共2页 第2页
+12|发票号码：26127000000163856450
+
+开票日期：2026年04月07日
+
+共2页 第2页
+
+<table>
+<tr><td>购买方信息</td><td colspan="2">名称:重庆星达铜业有限公司统一社会信用代码/纳税人识别号:91500227MA5U54AJ0A</td><td>销售方信息</td><td colspan="2">名称:啦啦(天津)汽车科技有限公司统一社会信用代码/纳税人识别号:91120118MA06URTX41</td></tr>
+<tr><td colspan="2">运输工具种类</td><td>运输工具牌号</td><td>起运地</td><td>到达地</td><td>运输货物名称</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝BW059P</td><td>重庆璧山区</td><td>重庆江津区</td><td>电器</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ABT7987</td><td>重庆璧山区</td><td>重庆铜梁区</td><td>其他</td></tr>
+
+13|<tr><td colspan="2">公路运输</td><td>渝ABP2139</td><td>重庆璧山区</td><td>重庆綦江区</td><td>电子产品</td></tr>
+<tr><td colspan="2">价税合计(大写)</td><td colspan="4">伍仟壹佰伍拾玖圆肆角柒分 (小写)¥5159.47</td></tr>
+<tr><td>备注</td><td colspan="5"></td></tr></table>
+
+开票人：谢一宽
+14|# Summary
+货拉拉电子发票，记录货物运输服务详情。
+
+该文档为货拉拉提供的电子发票，详细记录了货物运输服务的费用、运输工具、起运地、到达地及运输货物名称等信息。

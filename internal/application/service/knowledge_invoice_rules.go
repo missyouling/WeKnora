@@ -108,6 +108,8 @@ func ExtractInvoiceByRules(chunks []*types.Chunk, docHint string) InvoiceRuleOut
 	if !out.Hit || out.Result == nil {
 		return out
 	}
+	// 第 117-B12.8 轮：跨页同号合并 + 票面「合 计」绝对优先（须在张数统计之前）。
+	ApplyFreightMultipageAndFaceTotals(out.Result, BuildExtractSourceText(chunks))
 	// **张数不足时用 HTML 规则补足**（第 24 轮任务二）。
 	//
 	// 真机事故：一页一票的通行费汇总单（`22d87e28`）被 FlatLayout 命中，

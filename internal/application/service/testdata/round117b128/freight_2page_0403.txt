@@ -1,0 +1,156 @@
+0|电子发票（增值税专用发票）  
+![](resource://gLTodXKtRrzvwXPglaTl4A)
+
+货物运输服务
+
+![](resource://HnE2cKVezx2e66v3LwDO-A)
+
+发票号码：26127000000160393847
+
+开票日期：2026年04月03日
+
+共2页 第1页
+
+<table>
+<tr><td>购 买 方 信 息</td><td colspan="3">名称:重庆星达铜业有限公司统一社会信用代码/纳税人识别号:91500227MA5U54AJ0A</td><td>销 售 方 信 息</td><td colspan="3">名称:啦啦(天津)汽车科技有限公司统一社会信用代码/纳税人识别号:91120118MA06URTX41</td></tr>
+<tr><td colspan="2">项目名称</td><td>单位</td><td>数量</td><td>单价</td><td>金额</td><td>税率/征收率</td><td>税额</td></tr>
+
+1|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>49.84</td><td>49.84</td><td>9%</td><td>4.49</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>55.22</td><td>55.22</td><td>9%</td><td>4.97</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>55.84</td><td>55.84</td><td>9%</td><td>5.03</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>62.59</td><td>62.59</td><td>9%</td><td>5.63</td></tr>
+
+2|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>68.23</td><td>68.23</td><td>9%</td><td>6.14</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>69.59</td><td>69.59</td><td>9%</td><td>6.26</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>73.44</td><td>73.44</td><td>9%</td><td>6.61</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>75.79</td><td>75.79</td><td>9%</td><td>6.82</td></tr>
+
+3|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>78.23</td><td>78.23</td><td>9%</td><td>7.04</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>86.92</td><td>86.92</td><td>9%</td><td>7.82</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>96.08</td><td>96.08</td><td>9%</td><td>8.65</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>109.92</td><td>109.92</td><td>9%</td><td>9.89</td></tr>
+
+4|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>119.59</td><td>119.59</td><td>9%</td><td>10.76</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>120.11</td><td>120.11</td><td>9%</td><td>10.81</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>122.62</td><td>122.62</td><td>9%</td><td>11.04</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>133.76</td><td>133.76</td><td>9%</td><td>12.04</td></tr>
+
+5|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>140.95</td><td>140.95</td><td>9%</td><td>12.69</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>144.72</td><td>144.72</td><td>9%</td><td>13.02</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>157.00</td><td>157.00</td><td>9%</td><td>14.13</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>163.79</td><td>163.79</td><td>9%</td><td>14.74</td></tr>
+
+6|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>163.85</td><td>163.85</td><td>9%</td><td>14.75</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>168.39</td><td>168.39</td><td>9%</td><td>15.16</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>171.76</td><td>171.76</td><td>9%</td><td>15.46</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>173.04</td><td>173.04</td><td>9%</td><td>15.57</td></tr>
+
+7|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>182.38</td><td>182.38</td><td>9%</td><td>16.41</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>184.87</td><td>184.87</td><td>9%</td><td>16.64</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>184.91</td><td>184.91</td><td>9%</td><td>16.64</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>200.31</td><td>200.31</td><td>9%</td><td>18.03</td></tr>
+
+8|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>215.09</td><td>215.09</td><td>9%</td><td>19.36</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>220.49</td><td>220.49</td><td>9%</td><td>19.84</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>230.00</td><td>230.00</td><td>9%</td><td>20.70</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>235.90</td><td>235.90</td><td>9%</td><td>21.23</td></tr>
+
+9|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>237.59</td><td>237.59</td><td>9%</td><td>21.38</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>241.70</td><td>241.70</td><td>9%</td><td>21.75</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>242.26</td><td>242.26</td><td>9%</td><td>21.80</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>254.33</td><td>254.33</td><td>9%</td><td>22.89</td></tr>
+
+10|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>259.00</td><td>259.00</td><td>9%</td><td>23.31</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>294.21</td><td>294.21</td><td>9%</td><td>26.48</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>297.70</td><td>297.70</td><td>9%</td><td>26.79</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>341.70</td><td>341.70</td><td>9%</td><td>30.75</td></tr>
+
+11|<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>360.50</td><td>360.50</td><td>9%</td><td>32.45</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>477.60</td><td>477.60</td><td>9%</td><td>42.98</td></tr>
+<tr><td colspan="2">*运输服务*货物运输费</td><td>次</td><td>1</td><td>537.26</td><td>537.26</td><td>9%</td><td>48.35</td></tr></table>
+
+开票人：谢一宽
+
+电子发票（增值税专用发票）  
+![](resource://6U_1QnkEORdx3MyzUSPoog)
+
+货物运输服务
+
+![](resource://NcCpynmi30ikJxPMDKaViA)
+
+发票号码：26127000000160393847
+
+
+12|货物运输服务
+
+![](resource://NcCpynmi30ikJxPMDKaViA)
+
+发票号码：26127000000160393847
+
+开票日期：2026年04月03日
+
+共2页 第2页
+
+<table>
+<tr><td>购 买 方 信 息</td><td colspan="2">名称:重庆星达铜业有限公司统一社会信用代码/纳税人识别号:91500227MA5U54AJ0A</td><td>销 售 方 信 息</td><td colspan="2">名称:啦啦(天津)汽车科技有限公司统一社会信用代码/纳税人识别号:91120118MA06URTX41</td></tr>
+<tr><td colspan="2">运输工具种类</td><td>运输工具牌号</td><td>起运地</td><td>到达地</td><td>运输货物名称</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABG7139</td><td>重庆璧山区</td><td>重庆九龙坡区</td><td>其他</td></tr>
+
+13|<tr><td></td><td>公路运输</td><td>渝ADA8280</td><td>重庆璧山区</td><td>重庆大渡口区</td><td>汽摩配件</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AB17685</td><td>重庆璧山区</td><td>重庆九龙坡区</td><td>电子产品</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AX6V16</td><td>重庆璧山区</td><td>重庆九龙坡区</td><td>装修建材</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ADV0831</td><td>重庆璧山区</td><td>重庆市巴南区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>苏DDA3006</td><td>重庆璧山区</td><td>重庆巴南区</td><td>其他</td></tr>
+
+14|<tr><td></td><td>公路运输</td><td>渝ADW2129</td><td>重庆璧山区</td><td>重庆巴南区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AL6W38</td><td>重庆璧山区</td><td>重庆璧山区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABM8158</td><td>重庆璧山区</td><td>重庆巴南区</td><td>机器设备</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ADN3809</td><td>重庆璧山区</td><td>重庆江津区</td><td>小商品</td></tr>
+<tr><td></td><td>公路运输</td><td>渝A2WC82</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+
+15|<tr><td></td><td>公路运输</td><td>渝AX19F7</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝BXS679</td><td>重庆璧山区</td><td>重庆巴南区</td><td>小商品</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABP9731</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABE7297</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AFM0519</td><td>重庆璧山区</td><td>重庆北碚区</td><td>其他</td></tr>
+
+16|<tr><td></td><td>公路运输</td><td>渝ADH5800</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AB95967</td><td>重庆璧山区</td><td>重庆璧山区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝BQ529Q</td><td>重庆璧山区</td><td>重庆永川区</td><td>汽摩配件</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABC3416</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AAF9639</td><td>重庆璧山区</td><td>重庆巴南区</td><td>其他</td></tr>
+
+17|<tr><td></td><td>公路运输</td><td>渝ABV7363</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABV7363</td><td>重庆璧山区</td><td>重庆大渡口区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABV7363</td><td>重庆璧山区</td><td>重庆市巴南区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABS7000</td><td>重庆璧山区</td><td>重庆江津区</td><td>汽摩配件</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AAZ3650</td><td>重庆璧山区</td><td>重庆江津区</td><td>装修建材</td></tr>
+
+18|<tr><td></td><td>公路运输</td><td>川ABW5212</td><td>重庆璧山区</td><td>重庆璧山区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AAF9639</td><td>重庆璧山区</td><td>重庆璧山区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AGL3108</td><td>重庆璧山区</td><td>重庆市北碚区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABS7000</td><td>重庆璧山区</td><td>重庆铜梁区</td><td>汽摩配件</td></tr>
+<tr><td></td><td>公路运输</td><td>甘J8D780</td><td>重庆璧山区</td><td>重庆璧山区</td><td>机器设备</td></tr>
+
+19|<tr><td></td><td>公路运输</td><td>渝AER988</td><td>重庆璧山区</td><td>重庆大渡口区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝B599MB</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABF1089</td><td>重庆璧山区</td><td>重庆江津区</td><td>汽摩配件</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABC3416</td><td>重庆璧山区</td><td>重庆璧山区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AB95967</td><td>重庆璧山区</td><td>重庆江津区</td><td>其他</td></tr>
+
+20|<tr><td></td><td>公路运输</td><td>渝ADA5379</td><td>重庆璧山区</td><td>重庆大渡口区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ACF3879</td><td>重庆璧山区</td><td>重庆荣昌区</td><td>装修建材</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABP8636</td><td>重庆璧山区</td><td>重庆璧山区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝ABE9322</td><td>重庆璧山区</td><td>重庆璧山区</td><td>其他</td></tr>
+<tr><td></td><td>公路运输</td><td>渝AAQ7988</td><td>重庆璧山区</td><td>重庆璧山区</td><td>机器设备</td></tr>
+
+21|<tr><td></td><td>公路运输</td><td>渝ABP1888</td><td>重庆璧山区</td><td>重庆永川区</td><td>装修建材</td></tr>
+<tr><td></td><td>公路运输</td><td>川GYE110</td><td>重庆璧山区</td><td>重庆綦江区</td><td>装修建材</td></tr>
+<tr><td colspan="2">价税合计(大写)</td><td colspan="4">捌仟伍佰陆拾陆圆叁角柒分 (小写)¥8566.37</td></tr>
+<tr><td>备 注</td><td colspan="5"></td></tr></table>
+
+开票人：谢一宽
+22|# Summary
+货物运输服务增值税专用电子发票
+
+该文档为一份增值税专用电子发票，记录了货物运输服务的费用，包括购买方、销售方信息，运输工具种类、牌号、起运地、到达地以及运输货物名称等详细信息。

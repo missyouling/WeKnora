@@ -1,0 +1,60 @@
+0|![](resource://kVnEOI8OfuUk6QII98wbew)
+
+货物运输服务
+
+电子发票  
+![](resource://1CSQILC8B2JVnxCAAM0kCg)
+
+发票号码：26127000000320621820
+
+开票日期：2026年06月28日
+
+<table>
+<tr><td>购 买 方 信 息</td><td colspan="3">名称:重庆星达铜业有限公司统一社会信用代码/纳税人识别号:91500227MA5U54AJ0A</td><td>销 售 方 信 息</td><td colspan="3">名称:啦啦(天津)汽车科技有限公司统一社会信用代码/纳税人识别号:91120118MA06URTX41</td></tr>
+<tr><td colspan="2">项目名称</td><td>单位</td><td>数量</td><td>单价</td><td>金额</td><td>税率/征收率</td><td>税额</td></tr>
+
+1|<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>46.51</td><td>46.51</td><td>9%</td><td>4.19</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>75.68</td><td>75.68</td><td>9%</td><td>6.81</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>103.46</td><td>103.46</td><td>9%</td><td>9.31</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>125.42</td><td>125.42</td><td>9%</td><td>11.29</td></tr>
+
+2|<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>129.64</td><td>129.64</td><td>9%</td><td>11.67</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>149.54</td><td>149.54</td><td>9%</td><td>13.46</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>153.89</td><td>153.89</td><td>9%</td><td>13.85</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>155.25</td><td>155.25</td><td>9%</td><td>13.97</td></tr>
+
+3|<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>200.82</td><td>200.82</td><td>9%</td><td>18.07</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>224.39</td><td>224.39</td><td>9%</td><td>20.20</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>272.25</td><td>272.25</td><td>9%</td><td>24.50</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>287.28</td><td>287.28</td><td>9%</td><td>25.86</td></tr>
+
+4|<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>290.00</td><td>290.00</td><td>9%</td><td>26.10</td></tr>
+<tr><td colspan="2">*交通运输服务*货物运输费</td><td>次</td><td>1</td><td>380.74</td><td>380.74</td><td>9%</td><td>34.27</td></tr>
+<tr><td colspan="8">合 计 ¥2594.87 ¥233.55</td></tr>
+<tr><td colspan="2">运输工具种类</td><td>运输工具牌号</td><td colspan="2">起运地</td><td>到达地</td><td colspan="2">运输货物名称</td></tr>
+
+5|<tr><td colspan="2">公路运输</td><td>渝AC19498</td><td colspan="2">重庆璧山区</td><td>重庆市九龙坡区</td><td colspan="2">物流快递</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AB77319</td><td colspan="2">重庆璧山区</td><td>重庆巴南区</td><td colspan="2">其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>陕AAY0282</td><td colspan="2">重庆璧山区</td><td>重庆大渡口区</td><td colspan="2">其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ABK2301</td><td colspan="2">重庆璧山区</td><td>重庆巴南区</td><td colspan="2">机器设备</td></tr>
+
+6|<tr><td colspan="2">公路运输</td><td>渝AAU6528</td><td colspan="2">重庆璧山区</td><td>重庆大渡口区</td><td colspan="2">其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ABK3931</td><td colspan="2">重庆璧山区</td><td>重庆市江津区</td><td colspan="2">其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝BEG253</td><td colspan="2">重庆璧山区</td><td>重庆江津区</td><td colspan="2">其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝AAF9639</td><td colspan="2">重庆璧山区</td><td>重庆巴南区</td><td colspan="2">其他</td></tr>
+
+7|<tr><td colspan="2">公路运输</td><td>渝ABS2152</td><td colspan="2">重庆璧山区</td><td>重庆北碚区</td><td colspan="2">其他</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝B777MV</td><td colspan="2">重庆璧山区</td><td>重庆市铜梁区</td><td colspan="2">装修建材</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝B86Z59</td><td colspan="2">重庆璧山区</td><td>重庆市大渡口区</td><td colspan="2">铜线</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝ABC3416</td><td colspan="2">重庆璧山区</td><td>重庆荣昌区</td><td colspan="2">其他</td></tr>
+
+8|<tr><td colspan="2">公路运输</td><td>渝B2A226</td><td colspan="2">重庆璧山区</td><td>重庆璧山区</td><td colspan="2">铜线</td></tr>
+<tr><td colspan="2">公路运输</td><td>渝DA6781</td><td colspan="2">重庆璧山区</td><td>重庆璧山区</td><td colspan="2">铜线</td></tr>
+<tr><td colspan="2">价税合计(大写)</td><td colspan="6">贰仟捌佰贰拾捌圆肆角贰分 (小写)¥2828.42</td></tr>
+<tr><td>备注</td><td colspan="7"></td></tr></table>
+
+开票人：谢一宽
+9|# Summary
+货物运输服务电子发票
+
+这份文件是一份货物运输服务的电子发票，详细列出了购买方、销售方信息，运输服务费用，运输工具种类、牌号，起运地和到达地，以及运输货物名称等。
