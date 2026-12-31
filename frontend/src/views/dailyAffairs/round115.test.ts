@@ -101,8 +101,9 @@ test('R115-9 转移弹窗具备二级分组下拉/字段差异提示/异销售�
   assert.match(DLG, /data-ivt-schema-warning/)
   // 异销售方警示条
   assert.match(DLG, /data-ivt-seller-warning/)
-  // 同销售方全迁选项（M > 1 才出现）
-  assert.match(DLG, /filter\(\(s\) => s\.count > 1\)/)
+  // 同销售方全迁选项（第 117-B12.9 轮：优先展示当前所选销售方，不受 count > 1 过滤）
+  assert.match(DLG, /selectedSellerKeys/)
+  assert.ok(DLG.indexOf('selectedSellerKeys') < DLG.indexOf('filter((s) => s.count > 1)'))
   // 不一致时禁用确定
   assert.match(DLG, /disabled: !targetCategory\.value \|\| !!schemaMismatch\.value/)
 })

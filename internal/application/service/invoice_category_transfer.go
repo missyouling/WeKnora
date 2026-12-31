@@ -18,6 +18,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -321,12 +322,64 @@ func invoiceSellerKey(inv InvoiceExtractionItem) string {
 
 // InvoiceTransferRequest 是批量转移接口的请求体。
 type InvoiceTransferRequest struct {
-	// KnowledgeIDs 是参与迁移的源文件 id 列表。
+	// KnowledgeIDs 是参与迁移的源文件 id 列表（same_seller 模式下作为勾选起点，后端自动补全）。
 	KnowledgeIDs []string `json:"knowledge_ids"`
 	// TargetCategory 是目标分类名。
 	TargetCategory string `json:"target_category"`
 	// SellerKey 非空时表示「只迁该销售方的票」（同销售方全迁）。
 	SellerKey string `json:"seller_key"`
+	// TransferMode 为 "same_seller" 时按源分类+销售方扫全量；"single"（或空）仅迁勾选记录。
+	TransferMode string `json:"transfer_mode"`
+	// SourceCategory 是同销售方全迁的源分类（与弹窗统计口径一致）。
+	SourceCategory string `json:"source_category"`
+	// SellerName 是所选销售方的展示名（用于迁移成功提示）。
+	SellerName string `json:"seller_name"`
+}
+
+// ResolveInvoiceTransferFileIDs 决定本次转移真正参与迁移的源文件 id（有序去重）。
+//
+// same_seller 模式：metas 必须是调用方按 source_category 扫出的**源分类全量文件**，
+// 这里只保留命中 sellerKey 的文件，不再受勾选列表 / 列表分页 / 搜索词限制；
+// 其它模式：严格只处理勾选的 knowledgeIDs（single 语义）。
+func ResolveInvoiceTransferFileIDs(
+	mode, sourceCategory, sellerKey string,
+	selectedIDs []string,
+	metas map[string]InvoiceCustomMetadata,
+) []string {
+	if mode != "same_seller" {
+		out := make([]string, 0, len(selectedIDs))
+		seen := make(map[string]bool, len(selectedIDs))
+		for _, id := range selectedIDs {
+			id = strings.TrimSpace(id)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+		return out
+	}
+	key := strings.TrimSpace(sellerKey)
+	cat := strings.TrimSpace(sourceCategory)
+	if key == "" || cat == "" {
+		return nil
+	}
+	ids := make([]string, 0, len(metas))
+	// 保持源分类内已有顺序（按 id 排序保证结果稳定可复现）。
+	for kid, meta := range metas {
+		if !invoiceItemBelongsTo(InvoiceExtractionItem{Category: meta.InvoiceCategory, InvoiceType: meta.FleetCertType}, cat) {
+			continue
+		}
+		for i := range meta.Invoices {
+			inv := meta.Invoices[i]
+			if !invoiceExtractionItemBlank(inv) && invoiceItemBelongsTo(inv, cat) && invoiceSellerMatches(inv, key) {
+				ids = append(ids, kid)
+				break
+			}
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // InvoiceItemBlank 是对 invoiceExtractionItemBlank 的导出包装。

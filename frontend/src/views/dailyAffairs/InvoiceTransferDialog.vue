@@ -44,7 +44,7 @@
         <t-radio-group v-model="scopeMode" data-ivt-scope>
           <t-radio value="selected">仅所选发票（{{ selectedCount }} 张）</t-radio>
           <t-radio v-for="s in sellerOptions" :key="s.key" :value="`seller:${s.key}`">
-            同销售方全迁：{{ s.label }}（{{ s.count }} 张）
+            同销售方全迁：{{ s.label }}（共 {{ s.count }} 张）
           </t-radio>
         </t-radio-group>
       </div>
@@ -136,23 +136,59 @@ const confirmBtn = computed(() => ({
   disabled: !targetCategory.value || !!schemaMismatch.value || submitting.value,
 }))
 
-/** 销售方聚合（同分类下）。 */
+/** 销售方聚合（同分类下全量，不受当前搜索/分页影响）。 */
 const sellerCounts = ref<any[]>([])
-const sellerOptions = computed(() =>
-  sellerCounts.value
-    .filter((s) => s.count > 1)
-    .map((s) => ({
-      key: String(s.seller_key),
+
+/** 从列表行取销售方聚合键：列表行是 camelCase（sellerTaxNo/sellerName），兼容 snake_case。 */
+function rowSellerKey(r: Record<string, any>): string {
+  return String(r.sellerTaxNo || r.seller_tax_no || '').trim() ||
+    String(r.sellerName || r.seller_name || '').trim()
+}
+
+/** 当前所选发票对应的去重销售方 key（税号优先，名称兜底）。 */
+const selectedSellerKeys = computed(() => {
+  const set = new Set<string>()
+  for (const r of props.rows) {
+    const k = rowSellerKey(r)
+    if (k) set.add(k)
+  }
+  return set
+})
+
+/** 转移范围候选项：优先展示当前所选销售方，且显示其在源分类下的真实有效张数。 */
+const sellerOptions = computed(() => {
+  const byKey = new Map<string, { key: string; label: string; count: number }>()
+  for (const s of sellerCounts.value) {
+    const key = String(s.seller_key || '')
+    if (!key) continue
+    byKey.set(key, {
+      key,
       label: String(s.seller_name || s.seller_tax_no || '未知销售方'),
       count: Number(s.count),
-    })),
-)
+    })
+  }
+  const prioritized: Array<{ key: string; label: string; count: number }> = []
+  for (const k of selectedSellerKeys.value) {
+    const hit = byKey.get(k)
+    if (hit) {
+      prioritized.push(hit)
+      byKey.delete(k)
+    } else {
+      const row = props.rows.find((r) => rowSellerKey(r) === k)
+      if (row) {
+        prioritized.push({ key: k, label: String(row.sellerName || row.seller_name || row.sellerTaxNo || row.seller_tax_no || '未知销售方'), count: 1 })
+      }
+    }
+  }
+  const rest = [...byKey.values()].filter((s) => s.count > 1).sort((a, b) => b.count - a.count)
+  return [...prioritized, ...rest]
+})
 
 /** 所选行里出现的销售方数量（用于异销售方警示）。 */
 const mixedSellerCount = computed(() => {
   const set = new Set<string>()
   for (const r of props.rows) {
-    const k = String(r.seller_tax_no || r.seller_name || '').trim()
+    const k = rowSellerKey(r)
     if (k) set.add(k)
   }
   return set.size
@@ -249,14 +285,20 @@ async function submit() {
   submitting.value = true
   try {
     const sellerKey = scopeMode.value.startsWith('seller:') ? scopeMode.value.slice('seller:'.length) : ''
+    const selectedSeller = sellerOptions.value.find((s) => s.key === sellerKey)
+    const transferMode: 'single' | 'same_seller' = sellerKey ? 'same_seller' : 'single'
     const payload = {
       knowledge_ids: Array.from(new Set(props.rows.map((r) => String(r.knowledge_id || r.knowledgeId || '')).filter(Boolean))),
+      transfer_mode: transferMode,
+      source_category: props.sourceCategory,
       target_category: targetCategory.value,
-      ...(sellerKey ? { seller_key: sellerKey } : {}),
+      ...(sellerKey ? { seller_key: sellerKey, seller_name: selectedSeller?.label || '' } : {}),
     }
     const res: any = await batchTransferInvoices(props.kbId, payload)
     const data = res?.data || {}
-    MessagePlugin.success(`已转移 ${data.invoices ?? payload.knowledge_ids.length} 张发票至「${targetCategory.value}」`)
+    MessagePlugin.success(sellerKey
+      ? `已将「${selectedSeller?.label || '该销售方'}」共 ${data.invoices ?? 0} 张发票（${data.files ?? 0} 份文件）转移至「${targetCategory.value}」`
+      : `已转移 ${data.invoices ?? payload.knowledge_ids.length} 张发票至「${targetCategory.value}」`)
     visible.value = false
     emit('done')
   } catch (e: any) {

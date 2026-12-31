@@ -44,7 +44,9 @@ func f64(v float64) *float64 { return &v }
 func TestInvoiceOverviewStats(t *testing.T) {
 	now := time.Now()
 	month := now.Format("2006-01")
-	lastMonth := now.AddDate(0, -1, 0).Format("2006-01")
+	// 不能用 now.AddDate(0,-1,0)：每月 29/30/31 日会因目标月无该日而溢出回本月，
+	// 导致「上月票」被算进本月（真机 12-31 触发 CurrentMonth.Count=2 的假失败）。
+	lastMonth := time.Date(now.Year(), now.Month()-1, 15, 0, 0, 0, 0, now.Location()).Format("2006-01")
 
 	am := f64(100)
 	total := f64(113)

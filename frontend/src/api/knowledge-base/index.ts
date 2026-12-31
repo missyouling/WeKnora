@@ -775,7 +775,14 @@ export function listInvoiceSellerCounts(kbId: string, category: string) {
  */
 export function batchTransferInvoices(
   kbId: string,
-  payload: { knowledge_ids: string[]; target_category: string; seller_key?: string },
+  payload: {
+    knowledge_ids: string[]
+    target_category: string
+    transfer_mode?: 'single' | 'same_seller'
+    source_category?: string
+    seller_key?: string
+    seller_name?: string
+  },
 ) {
   return post(`/api/v1/knowledge-bases/${kbId}/invoices/batch-transfer`, payload);
 }

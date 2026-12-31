@@ -137,13 +137,33 @@ func (h *BusinessExtractHandler) InvoiceBatchTransfer(c *gin.Context) {
 	}
 
 	// 1. 先规划：逐文件算出要迁哪些票、是否需要重算 title。
+	//
+	// 第 117-B12.9 轮：same_seller 模式不再只遍历前端勾选的 knowledge_ids，
+	// 而是按 tenant + kb + source_category 扫出源分类全量文件，再按 seller_key
+	// 过滤，保证「同销售方全迁」真正迁移该销售方在源分类下的全部有效记录。
 	type filePlan struct {
 		meta    service.InvoiceCustomMetadata
 		plan    service.InvoiceTransferPlan
 		srcName string
 	}
-	plans := make([]filePlan, 0, len(body.KnowledgeIDs))
-	for _, kid := range body.KnowledgeIDs {
+	sourceCategory := strings.TrimSpace(body.SourceCategory)
+	planIDs := body.KnowledgeIDs
+	if strings.TrimSpace(body.TransferMode) == "same_seller" {
+		sellerKey := strings.TrimSpace(body.SellerKey)
+		if sourceCategory == "" || sellerKey == "" {
+			c.Error(errors.NewBadRequestError("同销售方全迁必须提供来源分类与销售方"))
+			return
+		}
+		metas, lerr := h.collectInvoiceMetasByCategory(effCtx, effectiveTenantID, kbID, sourceCategory)
+		if lerr != nil {
+			logger.Errorf(ctx, "collect source category metas for same_seller transfer failed: %v", lerr)
+			c.Error(errors.NewInternalServerError("统计源分类发票失败"))
+			return
+		}
+		planIDs = service.ResolveInvoiceTransferFileIDs(body.TransferMode, sourceCategory, sellerKey, body.KnowledgeIDs, metas)
+	}
+	plans := make([]filePlan, 0, len(planIDs))
+	for _, kid := range planIDs {
 		kid = strings.TrimSpace(kid)
 		if kid == "" {
 			continue
@@ -246,8 +266,11 @@ func (h *BusinessExtractHandler) InvoiceBatchTransfer(c *gin.Context) {
 		return
 	}
 
-	logger.Infof(ctx, "invoice batch transfer done: target=%s, files=%d, invoices=%d",
-		target, len(plans), transferred)
+	// 失效受影响的蓝图缓存（源分类与目标分类对应卡片/分类视角），确保大卡计数与分析即时同步。
+	h.invalidateInvoiceTransferBlueprints(effCtx, sourceCategory, target)
+
+	logger.Infof(ctx, "invoice batch transfer done: mode=%s, source=%s, target=%s, files=%d, invoices=%d",
+		body.TransferMode, sourceCategory, target, len(plans), transferred)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
@@ -257,6 +280,27 @@ func (h *BusinessExtractHandler) InvoiceBatchTransfer(c *gin.Context) {
 			"retitled_files":  retitled,
 		},
 	})
+}
+
+// invalidateInvoiceTransferBlueprints 失效转移涉及的卡片与分类视角蓝图缓存。
+func (h *BusinessExtractHandler) invalidateInvoiceTransferBlueprints(
+	ctx context.Context, sourceCategory, targetCategory string,
+) {
+	keys := []string{"card:invoice-card-toll", "card:invoice-card-misc"}
+	seen := map[string]bool{keys[0]: true, keys[1]: true}
+	for _, cat := range []string{sourceCategory, targetCategory} {
+		cat = strings.TrimSpace(cat)
+		key := "cat:" + cat
+		if cat != "" && !seen[key] {
+			keys = append(keys, key)
+			seen[key] = true
+		}
+	}
+	if err := h.db.WithContext(ctx).Exec(
+		"UPDATE da_analytics_blueprints SET schema_hash = '', updated_at = now() WHERE scope_key IN ?", keys,
+	).Error; err != nil {
+		logger.Warnf(ctx, "invalidate analytics blueprints after transfer failed: %v", err)
+	}
 }
 
 // loadKnowledgeForTransfer 读取一份源文件（只要 id / file_name / custom_metadata）。
